@@ -43,14 +43,6 @@ Dans l'assistant (ou l'onglet Tuto), « Installer le plugin dans Stream Deck »,
 
 Tout est enregistré automatiquement dans `%USERPROFILE%\.music-overlay\`.
 
-### Démarrage (Paramètres)
-
-| Réglage | Effet |
-|---|---|
-| Démarrer automatiquement les services | Au lancement, les fonctionnalités activées démarrent seules. Désactivé : tout reste arrêté jusqu'à « Démarrer les services ». |
-| Rester en arrière-plan | Fermer la fenêtre ne quitte pas l'application : elle reste dans la zone de notification (clic gauche : rouvrir, clic droit : Quitter). |
-| Lancer avec Windows | Ouvre l'application à l'ouverture de ta session, directement masquée si « Rester en arrière-plan » est actif. |
-
 ### Plusieurs plateformes à la fois
 
 Active autant de plateformes que tu veux dans le tableau de bord. Tout (Discord, overlay, barre des tâches, Minecraft, Stream Deck) suit **celle qui a démarré une lecture en dernier** ; elle reste la source tant qu'elle joue. Les commandes (lecture, suivant, volume) vont à cette plateforme. Les playlists sont réservées à Deezer. Seul l'onglet **au premier plan** du navigateur est pris en compte quand plusieurs fenêtres sont ouvertes.
@@ -98,16 +90,3 @@ Windows peut afficher deux entrées dans son panneau multimédia (« Brave » et
 - Seuls les paroles (LRCLIB), les pochettes (sites des plateformes) et les mises à jour (GitHub) font des requêtes sur Internet.
 - Les mises à jour ne s'installent que si elles sont signées par la clé de l'éditeur.
 
-## Pour les développeurs
-
-Structure : `src/` (application Rust), `extension/` (extension de navigateur), `minecraft-mod/` (mod Fabric), `streamdeck/` (plugin), `assets/`, `tests/`, `legacy/` (ancien bridge Node.js, conservé pour mémoire).
-
-**Compiler** : installer [Rust](https://rustup.rs), puis `build-windows.bat` (lance les tests et produit `target\release\music-compagnon.exe`). Le mod se compile avec `cd minecraft-mod && gradlew build` (JDK 25). Tests : `cargo test`, et pour l'extension `node extension/tests/hook.test.js` (puis `spotify`, `video`, `background`).
-
-**Publier une version** (mises à jour automatiques) :
-
-1. Une seule fois : `cargo run --release --bin mc-release -- keygen` crée `update_secret_key.txt` (à ne jamais publier) et affiche la clé publique. Colle la clé publique dans `assets/update_public_key.txt` et l'adresse `https://github.com/Tickjo/music-compagnon/releases/latest/download/update.json` dans `assets/update_url.txt`. Ajoute le contenu de `update_secret_key.txt` comme secret `MC_SECRET_KEY` du dépôt (*Settings → Secrets and variables → Actions*).
-2. À chaque version : augmente `version` dans `Cargo.toml`, mets à jour `RELEASE_NOTES.md`, pousse sur `main`, puis crée une release GitHub dont l'étiquette est `v` + la version (par exemple `v1.4.0`).
-3. Le workflow `release.yml` compile, signe et publie `music-compagnon.exe` et `update.json`. Les installations existantes proposent la mise à jour dans l'heure.
-
-Le workflow `build.yml` compile et teste à chaque envoi.
