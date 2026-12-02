@@ -22,7 +22,7 @@ Navigateur (Deezer, Spotify, YouTube, Twitch)
 
 ## Installation
 
-1. Télécharge `music-compagnon.exe` sur la page [Releases](https://github.com/Tickjo/music-compagnon/releases/latest) et place-le dans un dossier à toi (par exemple `Documents\Music Compagnon`). Il n'y a rien à installer.
+1. Télécharge `music-compagnon.exe` sur la page [Releases](https://github.com/Tickjo/music-compagnon/releases/latest) et place-le dans un dossier à toi (il est conseillé de le mettre sur le bureau). Il n'y a rien à installer.
 2. Lance-le. Au premier lancement, un assistant te guide pas à pas :
    1. **Extension du navigateur** : clique sur « Télécharger l'extension », ouvre la page des extensions de ton navigateur (`brave://extensions`, `chrome://extensions`, `edge://extensions`…), active le mode développeur, puis « Charger l'extension non empaquetée » et choisis le dossier.
    2. **Connexion** : copie ton jeton dans l'application et colle-le une fois dans la fenêtre de l'extension.
