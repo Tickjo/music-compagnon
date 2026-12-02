@@ -11,7 +11,7 @@ impl GuiApp {
         let (text, fill) = match &status {
             Status::Available(m) => (format!("Mise à jour disponible : version {} (actuelle : {CURRENT_VERSION}).", m.version), Color32::from_rgb(34, 44, 84)),
             Status::Downloading => ("Téléchargement de la mise à jour…".to_string(), Color32::from_rgb(34, 44, 84)),
-            Status::Installed(v) => (format!("La version {v} est installée. Redémarre Music Compagnon pour l'utiliser."), Color32::from_rgb(26, 58, 40)),
+            Status::Installed(v) => (format!("La version {v} est prête. Redémarre Music Compagnon pour l'installer."), Color32::from_rgb(26, 58, 40)),
             _ => return,
         };
         let mut install = None;
@@ -65,7 +65,7 @@ impl GuiApp {
             ui.label(RichText::new("Mises à jour").size(16.0).strong());
             ui.label(RichText::new(format!("Version installée : {CURRENT_VERSION}")).color(TEXT_DIM));
             let mut on = self.mgr.settings().check_updates;
-            if ui.checkbox(&mut on, "Rechercher automatiquement les mises à jour (au démarrage puis toutes les 6 h)").changed() {
+            if ui.checkbox(&mut on, "Rechercher automatiquement les mises à jour (au démarrage puis toutes les heures)").changed() {
                 self.mgr.set_check_updates(on);
             }
             if !self.mgr.updater.configured() {
@@ -82,7 +82,7 @@ impl GuiApp {
                     Status::UpToDate => ui.label(RichText::new("✔ À jour").color(GREEN)),
                     Status::Available(m) => ui.label(RichText::new(format!("Version {} disponible (voir le bandeau en haut)", m.version)).color(accent())),
                     Status::Downloading => ui.label(RichText::new("Téléchargement…").color(TEXT_DIM)),
-                    Status::Installed(v) => ui.label(RichText::new(format!("Version {v} installée : redémarrage nécessaire")).color(GREEN)),
+                    Status::Installed(v) => ui.label(RichText::new(format!("Version {v} prête : redémarrage nécessaire")).color(GREEN)),
                     Status::Error(e) => ui.label(RichText::new(format!("⚠ {e}")).color(RED)),
                     Status::Idle => ui.label(""),
                 };

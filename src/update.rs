@@ -23,7 +23,11 @@ const KEY_FILE: &str = include_str!("../assets/update_public_key.txt");
 /// Taille maximale acceptée pour un exécutable téléchargé.
 const MAX_DOWNLOAD: usize = 200 * 1024 * 1024;
 /// Intervalle entre deux vérifications automatiques.
-const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+const CHECK_EVERY: Duration = Duration::from_secs(3600);
+/// Délais entre deux essais quand la vérification échoue (réseau pas encore prêt au démarrage de Windows, etc.).
+const RETRY: [u64; 5] = [30, 60, 120, 300, 900];
+/// Préfixe du fichier de mise à jour préparé dans le dossier temporaire.
+const STAGE_PREFIX: &str = "music-compagnon-update-";
 
 /// Annonce publiée par l'éditeur.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,33 +108,74 @@ fn sibling(exe: &Path, ext: &str) -> PathBuf {
     exe.with_file_name(name)
 }
 
-/// Remplace l'exécutable `exe` par `bytes` : écrit `<exe>.new`, renomme l'ancien en `<exe>.old`, place le nouveau.
-/// En cas d'échec, l'ancien exécutable est remis en place. Renvoie le chemin de l'ancien.
-pub fn apply(exe: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
-    let (new, old) = (sibling(exe, ".new"), sibling(exe, ".old"));
-    std::fs::write(&new, bytes).map_err(|e| format!("écriture impossible ({}) : {e}", new.display()))?;
+/// Prépare la nouvelle version dans le dossier temporaire (rien n'est touché à côté de l'ancien exécutable).
+pub fn stage(bytes: &[u8], version: &str) -> Result<PathBuf, String> {
+    let path = std::env::temp_dir().join(format!("{STAGE_PREFIX}{version}.exe"));
+    std::fs::write(&path, bytes).map_err(|e| format!("écriture impossible ({}) : {e}", path.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755));
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
     }
-    let _ = std::fs::remove_file(&old);
-    if let Err(e) = std::fs::rename(exe, &old) {
-        let _ = std::fs::remove_file(&new);
-        return Err(format!("impossible de mettre l'ancienne version de côté : {e} (le dossier est-il protégé en écriture ?)"));
-    }
-    if let Err(e) = std::fs::rename(&new, exe) {
-        let _ = std::fs::rename(&old, exe); // retour arrière
-        let _ = std::fs::remove_file(&new);
-        return Err(format!("impossible de placer la nouvelle version : {e}"));
-    }
-    Ok(old)
+    Ok(path)
 }
 
-/// Supprime l'ancienne version laissée par une mise à jour précédente (au lancement).
+/// Écrit `staged` PAR-DESSUS `target`, dans le même fichier (jamais de renommage ni de suppression) : l'icône du
+/// programme garde sa place sur le Bureau. Attend que l'ancienne instance soit fermée (`wait`) ; en cas d'échec en cours
+/// d'écriture, l'ancien contenu est remis.
+pub fn apply_in_place(staged: &Path, target: &Path, wait: Duration) -> Result<(), String> {
+    use std::io::Write;
+    let new = std::fs::read(staged).map_err(|e| format!("version préparée illisible : {e}"))?;
+    let start = std::time::Instant::now();
+    loop {
+        // tant que l'ancienne instance tourne, Windows refuse l'ouverture en écriture
+        match std::fs::OpenOptions::new().write(true).open(target) {
+            Ok(_) => break,
+            Err(e) if start.elapsed() >= wait => return Err(format!("{} reste verrouillé : {e}", target.display())),
+            Err(_) => std::thread::sleep(Duration::from_millis(250)),
+        }
+    }
+    let old = std::fs::read(target).map_err(|e| format!("ancienne version illisible : {e}"))?;
+    let write = |bytes: &[u8]| -> std::io::Result<()> {
+        let mut f = std::fs::OpenOptions::new().write(true).truncate(true).open(target)?;
+        f.write_all(bytes)?;
+        f.sync_all()
+    };
+    if let Err(e) = write(&new) {
+        let _ = write(&old); // retour arrière
+        return Err(format!("écriture de la nouvelle version impossible : {e}"));
+    }
+    Ok(())
+}
+
+/// Mode « applicateur » (`--apply-update <exécutable>`), lancé depuis la copie préparée : remplace l'exécutable une fois
+/// l'ancienne instance fermée, puis relance le programme. Renvoie le code de sortie.
+pub fn run_helper(target: &Path, log: impl Fn(&str)) -> i32 {
+    let Ok(staged) = std::env::current_exe() else { return 1 };
+    log(&format!("mise à jour : remplacement de {}", target.display()));
+    let res = apply_in_place(&staged, target, Duration::from_secs(60));
+    match &res {
+        Ok(()) => log("mise à jour : nouvelle version écrite"),
+        Err(e) => log(&format!("mise à jour : échec ({e}) ; l'ancienne version est relancée")),
+    }
+    let _ = std::process::Command::new(target).arg("--after-update").spawn();
+    if res.is_ok() { 0 } else { 1 }
+}
+
+/// Supprime les restes d'une mise à jour (copies préparées, anciens `.old`/`.new` des versions précédentes).
 pub fn cleanup_old(exe: &Path) {
     let _ = std::fs::remove_file(sibling(exe, ".old"));
     let _ = std::fs::remove_file(sibling(exe, ".new"));
+    let me = std::env::current_exe().ok();
+    if let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) {
+        for e in rd.flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.starts_with(STAGE_PREFIX) && name.ends_with(".exe") && Some(&p) != me.as_ref() {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -153,6 +198,7 @@ pub struct Updater {
     exe: Option<PathBuf>,
     version: String,
     status: Mutex<Status>,
+    staged: Mutex<Option<PathBuf>>,
     http: reqwest::Client,
 }
 
@@ -164,8 +210,8 @@ impl Updater {
     }
 
     pub fn with(url: String, key: Option<[u8; 32]>, exe: Option<PathBuf>, version: String) -> Arc<Self> {
-        let http = reqwest::Client::builder().timeout(Duration::from_secs(120)).user_agent(format!("MusicCompagnon/{version}")).build().expect("client http");
-        Arc::new(Self { url, key, exe, version, status: Mutex::new(Status::Idle), http })
+        let http = reqwest::Client::builder().timeout(Duration::from_secs(120)).user_agent(format!("MusicCompagnon/{version}")).connect_timeout(Duration::from_secs(15)).build().expect("client http");
+        Arc::new(Self { url, key, exe, version, status: Mutex::new(Status::Idle), staged: Mutex::new(None), http })
     }
 
     /// Adresse et clé renseignées ?
@@ -218,7 +264,7 @@ impl Updater {
         Ok(m)
     }
 
-    /// Télécharge, vérifie et installe la version annoncée. Réussi → l'appelant relance le programme.
+    /// Télécharge et vérifie la version annoncée, puis la prépare. Réussi → l'appelant appelle `relaunch`, qui la met en place.
     pub async fn install(&self, m: &Manifest) -> Result<PathBuf, String> {
         let exe = self.exe.clone().ok_or("chemin de l'exécutable inconnu")?;
         // l'annonce est revérifiée : l'état en mémoire n'est pas une preuve
@@ -240,38 +286,58 @@ impl Updater {
                 return Err("fichier trop volumineux".into());
             }
             verify_payload(m, &bytes)?;
-            apply(&exe, &bytes)
+            stage(&bytes, &m.version)
         }
         .await;
         match &res {
-            Ok(_) => self.set(Status::Installed(m.version.clone())),
+            Ok(p) => {
+                *self.staged.lock().unwrap() = Some(p.clone());
+                self.set(Status::Installed(m.version.clone()));
+            }
             Err(e) => self.set(Status::Error(e.clone())),
         }
         res.map(|_| exe)
     }
 
-    /// Relance le programme (nouvelle version) : `--after-update` lui fait attendre la fin de l'instance actuelle.
+    /// Lance la version préparée en mode applicateur : elle attend la fin de cette instance, remplace l'exécutable sur
+    /// place, puis relance le programme. L'appelant ferme ensuite l'application.
     pub fn relaunch(&self) -> Result<(), String> {
         let exe = self.exe.as_ref().ok_or("chemin de l'exécutable inconnu")?;
-        std::process::Command::new(exe).arg("--after-update").spawn().map(|_| ()).map_err(|e| format!("relance impossible : {e}"))
+        let staged = self.staged.lock().unwrap().clone().ok_or("aucune mise à jour préparée")?;
+        std::process::Command::new(&staged).arg("--apply-update").arg(exe).spawn().map(|_| ()).map_err(|e| format!("relance impossible : {e}"))
     }
 
-    /// Vérification au démarrage (après 20 s) puis toutes les 6 h tant que `enabled()` est vrai.
-    pub fn start_background(self: &Arc<Self>, rt: &tokio::runtime::Handle, enabled: impl Fn() -> bool + Send + Sync + 'static) {
+    /// Vérification peu après le démarrage puis toutes les heures tant que `enabled()` est vrai ; en cas d'échec
+    /// (réseau pas prêt), nouveaux essais rapprochés. Chaque résultat est confié à `log`.
+    pub fn start_background(self: &Arc<Self>, rt: &tokio::runtime::Handle, enabled: impl Fn() -> bool + Send + Sync + 'static, log: impl Fn(&str) + Send + Sync + 'static) {
         if !self.configured() {
-            tracing::info!("mises à jour désactivées (adresse ou clé publique non renseignée)");
+            log("mises à jour désactivées (adresse ou clé publique non renseignée)");
             return;
         }
         let me = self.clone();
         rt.spawn(async move {
-            tokio::time::sleep(Duration::from_secs(20)).await;
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            let mut fails = 0usize;
             loop {
+                let mut wait = CHECK_EVERY;
                 if enabled() && !matches!(me.status(), Status::Installed(_) | Status::Downloading) {
-                    if let Status::Available(m) = me.check().await {
-                        tracing::info!("mise à jour disponible : {} (actuelle : {})", m.version, me.version);
+                    match me.check().await {
+                        Status::Available(m) => {
+                            fails = 0;
+                            log(&format!("mise à jour disponible : {} (actuelle : {})", m.version, me.version));
+                        }
+                        Status::Error(e) => {
+                            wait = Duration::from_secs(RETRY[fails.min(RETRY.len() - 1)]);
+                            fails += 1;
+                            log(&format!("recherche de mise à jour échouée ({e}) ; nouvel essai dans {} s", wait.as_secs()));
+                        }
+                        _ => {
+                            fails = 0;
+                            log("recherche de mise à jour : version à jour");
+                        }
                     }
                 }
-                tokio::time::sleep(CHECK_EVERY).await;
+                tokio::time::sleep(wait).await;
             }
         });
     }
@@ -351,25 +417,36 @@ mod tests {
     }
 
     #[test]
-    fn apply_swaps_the_executable_and_keeps_the_old_one_until_cleanup() {
+    fn apply_in_place_overwrites_the_same_file_and_cleans_up() {
         let dir = std::env::temp_dir().join(format!("mc-upd-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("music-compagnon.exe");
         std::fs::write(&exe, b"ancienne").unwrap();
-        let old = apply(&exe, b"nouvelle").unwrap();
-        assert_eq!(std::fs::read(&exe).unwrap(), b"nouvelle");
-        assert_eq!(std::fs::read(&old).unwrap(), b"ancienne");
-        assert!(!sibling(&exe, ".new").exists());
-        cleanup_old(&exe);
-        assert!(!old.exists());
-        // une seconde mise à jour fonctionne aussi
-        apply(&exe, b"encore").unwrap();
-        assert_eq!(std::fs::read(&exe).unwrap(), b"encore");
-        // exécutable introuvable : erreur, rien de laissé derrière
+        let staged = dir.join("prepare.exe");
+        std::fs::write(&staged, b"nouvelle version, plus longue").unwrap();
+        #[cfg(unix)]
+        let id_before = { use std::os::unix::fs::MetadataExt; std::fs::metadata(&exe).unwrap().ino() };
+        apply_in_place(&staged, &exe, Duration::from_secs(1)).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"nouvelle version, plus longue");
+        // plus court que l'ancien : le fichier est bien tronqué
+        std::fs::write(&staged, b"court").unwrap();
+        apply_in_place(&staged, &exe, Duration::from_secs(1)).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"court");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(std::fs::metadata(&exe).unwrap().ino(), id_before, "même fichier : pas de suppression ni de renommage");
+        }
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert!(!names.iter().any(|n| n.ends_with(".old") || n.ends_with(".new")), "rien d'autre à côté de l'exécutable : {names:?}");
+        // exécutable introuvable : erreur, aucun fichier créé
         let missing = dir.join("absent.exe");
-        assert!(apply(&missing, b"x").is_err());
-        assert!(!sibling(&missing, ".new").exists());
+        assert!(apply_in_place(&staged, &missing, Duration::from_millis(300)).is_err());
+        assert!(!missing.exists());
+        // version préparée absente : erreur, l'exécutable reste intact
+        assert!(apply_in_place(&dir.join("rien.exe"), &exe, Duration::from_millis(300)).is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"court");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -414,8 +491,13 @@ mod tests {
         let Status::Available(m) = st else { panic!("attendu : mise à jour disponible, obtenu {st:?}") };
         assert_eq!(m.version, "1.3.0");
         up.install(&m).await.unwrap();
-        assert_eq!(std::fs::read(&exe).unwrap(), payload);
+        assert_eq!(std::fs::read(&exe).unwrap(), b"v1.2", "l'exécutable n'est pas touché avant le redémarrage");
+        let staged = up.staged.lock().unwrap().clone().expect("version préparée");
+        assert_eq!(std::fs::read(&staged).unwrap(), payload);
         assert!(matches!(up.status(), Status::Installed(v) if v == "1.3.0"));
+        apply_in_place(&staged, &exe, Duration::from_secs(1)).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), payload);
+        let _ = std::fs::remove_file(&staged);
         // fichier altéré côté serveur : refusé, l'exécutable reste intact
         std::fs::write(&exe, b"v1.2").unwrap();
         let tampered = vec![43u8; 5000];

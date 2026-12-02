@@ -1,1 +1,1 @@
-Correctif des tests et publication de test de la mise à jour automatique.
+Mise à jour sur place (l'icône garde sa place sur le Bureau), recherche de mise à jour plus fréquente, réglages de démarrage déplacés dans Paramètres, nouveau README.

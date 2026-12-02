@@ -4,6 +4,18 @@
 use music_compagnon::{config, gui, logbuf::LogBuf, manager::Manager};
 
 fn main() {
+    // Mode applicateur de mise à jour : lancé depuis la copie préparée, avant toute autre initialisation.
+    {
+        let a: Vec<String> = std::env::args().skip(1).collect();
+        if a.first().is_some_and(|x| x == "--apply-update") {
+            let dir = config::config_dir();
+            let code = match a.get(1) {
+                Some(t) => music_compagnon::update::run_helper(std::path::Path::new(t), |m| music_compagnon::startlog::note(&dir, m)),
+                None => 2,
+            };
+            std::process::exit(code);
+        }
+    }
     let logs = LogBuf::default();
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
@@ -62,7 +74,11 @@ fn main() {
     mgr.start();
     {
         let m = mgr.clone();
-        mgr.updater.start_background(rt.handle(), move || m.settings().check_updates);
+        let d = dir.clone();
+        mgr.updater.start_background(rt.handle(), move || m.settings().check_updates, move |msg| {
+            tracing::info!("{msg}");
+            music_compagnon::startlog::note(&d, msg);
+        });
     }
     tracing::info!("Music Compagnon démarré (config : {})", dir.display());
 

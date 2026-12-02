@@ -781,7 +781,11 @@ impl GuiApp {
             |m, on| m.set_feature(Feature::Taskbar, on),
         );
         self.taskbar_settings(ui);
+    }
 
+    /// Les trois réglages de démarrage (page Paramètres).
+    fn startup_settings(&mut self, ui: &mut egui::Ui) {
+        let s = self.mgr.settings();
         ui.add_space(8.0);
         ui.label(RichText::new("Démarrage").size(17.0).strong());
         self.feature_row(
@@ -832,6 +836,9 @@ impl GuiApp {
     fn settings(&mut self, ui: &mut egui::Ui) {
         title(ui, "Paramètres");
         ui.label(RichText::new("Les changements sont enregistrés automatiquement.").color(TEXT_DIM));
+
+        self.startup_settings(ui);
+        ui.add_space(8.0);
 
         card(ui, |ui| {
             ui.label(RichText::new("Communication avec Brave et Minecraft").size(16.0).strong());
