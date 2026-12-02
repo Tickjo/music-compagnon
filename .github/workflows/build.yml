@@ -1,4 +1,4 @@
-# NON TESTÉ (écrit sans accès à GitHub) : compile l'exécutable Windows et le JAR du mod.
+# Compile l'exécutable Windows (tests inclus) et le JAR du mod.
 name: build
 on: [push, workflow_dispatch]
 jobs:
@@ -6,7 +6,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --release
+      - run: cargo test --release --no-fail-fast
       - run: cargo build --release
       - uses: actions/upload-artifact@v4
         with: { name: music-compagnon-windows, path: target/release/music-compagnon.exe }
