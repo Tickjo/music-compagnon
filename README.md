@@ -1,14 +1,7 @@
 # Music Compagnon
 
-Application Windows qui affiche ta musique partout : **statut Discord**, **overlay sur le bureau**, **panneau dans la barre des tâches** et **overlay dans Minecraft**. Elle lit la musique une seule fois, dans ton navigateur (Deezer, Spotify, YouTube ou Twitch), et la distribue à tout le reste. Pas de Node.js, pas de terminal : on lance l'application et tout démarre.
+Application Windows qui affiche ta musique partout : **statut Discord**, **overlay sur le bureau**, **panneau dans la barre des tâches** et **overlay dans Minecraft**. Elle lit la musique une seule fois, dans ton navigateur (Deezer, Spotify, YouTube ou Twitch), et la distribue à tout le reste. On lance l'application et tout démarre.
 
-```
-Navigateur (Deezer, Spotify, YouTube, Twitch)
-      └─ extension ─► Music Compagnon ─┬─► Discord (statut)
-                                       ├─► Overlay + barre des tâches Windows
-                                       ├─► Mod Minecraft (Fabric 1.21.11)
-                                       └─► Stream Deck
-```
 
 ## Ce que ça fait
 
