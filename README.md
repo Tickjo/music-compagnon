@@ -6,7 +6,7 @@ Application Windows qui affiche ta musique partout : **statut Discord**, **overl
 ## Ce que ça fait
 
 - **Discord** : ton titre en cours dans ton statut (« Écoute », « Joue à » ou « Regarde », au choix par plateforme), titre et pochette cliquables, pause visible.
-- **Overlay Windows** : le même que dans Minecraft, toujours au premier plan. 5 styles, couleur unie, dégradé ou arc-en-ciel, taille, opacité, position libre, boutons cliquables, paroles synchronisées.
+- **Overlay Windows** : Toujours au premier plan. 5 styles, couleur unie, dégradé ou arc-en-ciel, taille, opacité, position libre, boutons cliquables, paroles synchronisées. Tout est customisable.
 - **Barre des tâches** : panneau de contrôle (pochette, titre, boutons précédent / lecture / suivant) et publication dans le panneau multimédia de Windows (touches média).
 - **Minecraft** : overlay et menu de contrôle dans le jeu, avec les playlists Deezer.
 - **Stream Deck** : touches de lecture, volume, interrupteurs, réglages de l'overlay.
