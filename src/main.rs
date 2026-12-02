@@ -1,0 +1,79 @@
+// Sous Windows (version release) : pas de fenêtre de terminal. Le journal est affiché dans l'interface.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+use music_compagnon::{config, gui, logbuf::LogBuf, manager::Manager};
+
+fn main() {
+    let logs = LogBuf::default();
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).with_writer(logs.clone()).init();
+
+    let dir = config::config_dir();
+    let (bridge, settings) = match (config::load_bridge(&dir), config::load_settings(&dir)) {
+        (Ok(b), Ok(s)) => (b, s),
+        (Err(e), _) | (_, Err(e)) => {
+            eprintln!("Erreur : lecture de la configuration impossible : {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!(
+            "Music Compagnon\n\n  (sans option)  ouvre l'interface graphique\n  --minimized    démarre masqué dans la zone de notification (Windows)\n  --headless     sans interface (console, Ctrl+C pour quitter)\n  --show-token   affiche le jeton de l'extension Brave\n\nConfiguration : {}",
+            dir.display()
+        );
+        return;
+    }
+    if args.iter().any(|a| a == "--show-token") {
+        println!("{}", bridge.token);
+        return;
+    }
+
+    music_compagnon::startlog::note(&dir, &format!("lancement v{} args={args:?} exe={:?}", music_compagnon::update::CURRENT_VERSION, std::env::current_exe().ok()));
+
+    // Déjà lancée : on met l'instance existante au premier plan (sauf au démarrage automatique, silencieux) et on quitte.
+    // Démarrage automatique / relance après mise à jour : l'ancienne instance peut mettre quelques secondes à se terminer, on patiente.
+    let quiet = args.iter().any(|a| a == "--minimized" || a == "--after-update");
+    let mut first = music_compagnon::single::acquire(!quiet);
+    if !first && quiet {
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            if music_compagnon::single::acquire(false) {
+                first = true;
+                break;
+            }
+        }
+    }
+    if !first {
+        music_compagnon::startlog::note(&dir, "une autre instance tourne déjà : on quitte");
+        return;
+    }
+    // Reste d'une mise à jour précédente (ancien .exe renommé)
+    if let Ok(exe) = std::env::current_exe() {
+        music_compagnon::update::cleanup_old(&exe);
+    }
+
+    music_compagnon::autostart::refresh(settings.launch_with_windows);
+
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("runtime tokio");
+    let mgr = Manager::new(rt.handle().clone(), dir.clone(), bridge, settings);
+    mgr.start();
+    {
+        let m = mgr.clone();
+        mgr.updater.start_background(rt.handle(), move || m.settings().check_updates);
+    }
+    tracing::info!("Music Compagnon démarré (config : {})", dir.display());
+
+    if args.iter().any(|a| a == "--headless") {
+        rt.block_on(async {
+            let _ = tokio::signal::ctrl_c().await;
+        });
+    } else if let Err(e) = gui::run(mgr.clone(), rt.handle().clone(), logs, args.iter().any(|a| a == "--minimized")) {
+        eprintln!("Erreur d'interface : {e}");
+    }
+
+    // Arrêt propre : statut Discord vidé, connexions fermées, port libéré.
+    rt.block_on(mgr.shutdown());
+}

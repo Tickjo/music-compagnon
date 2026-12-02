@@ -1,0 +1,85 @@
+{
+  "manifest_version": 3,
+  "name": "Music Overlay — Deezer, Spotify, YouTube & Twitch",
+  "version": "1.9.0",
+  "description": "Relie Deezer, Spotify Web, YouTube ou Twitch (au choix dans l'application Music Compagnon) au mod Minecraft Music Overlay et à l'overlay Windows (via le pont local).",
+  "permissions": [
+    "storage",
+    "alarms"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://www.deezer.com/*",
+        "*://deezer.com/*"
+      ],
+      "js": [
+        "page/gw.js",
+        "page/hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "*://open.spotify.com/*"
+      ],
+      "js": [
+        "page/spotify.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "*://www.youtube.com/*",
+        "*://music.youtube.com/*"
+      ],
+      "js": [
+        "page/video.js",
+        "page/youtube.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "*://www.twitch.tv/*",
+        "*://twitch.tv/*"
+      ],
+      "js": [
+        "page/video.js",
+        "page/twitch.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "*://www.deezer.com/*",
+        "*://deezer.com/*",
+        "*://open.spotify.com/*",
+        "*://www.youtube.com/*",
+        "*://music.youtube.com/*",
+        "*://www.twitch.tv/*",
+        "*://twitch.tv/*"
+      ],
+      "js": [
+        "content/relay.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Music Overlay"
+  }
+}

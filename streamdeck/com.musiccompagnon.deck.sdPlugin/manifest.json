@@ -1,0 +1,305 @@
+{
+  "SDKVersion": 2,
+  "UUID": "com.musiccompagnon.deck",
+  "Name": "Music Compagnon",
+  "Version": "1.0.0.0",
+  "Author": "Music Compagnon",
+  "Description": "Contrôle la musique (Deezer, Spotify, YouTube, Twitch dans Brave) et l'overlay via l'application Music Compagnon : lecture, volume, plateformes, options, taille, opacité, style, playlists.",
+  "Icon": "imgs/plugin",
+  "CodePath": "bin/plugin.js",
+  "Category": "Music Compagnon",
+  "CategoryIcon": "imgs/category",
+  "Nodejs": {
+    "Version": "20"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Software": {
+    "MinimumVersion": "6.4"
+  },
+  "Actions": [
+    {
+      "UUID": "com.musiccompagnon.deck.playpause",
+      "Name": "Lecture / Pause",
+      "Tooltip": "Lance ou met en pause la musique",
+      "Icon": "imgs/playpause",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/playpause_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.next",
+      "Name": "Titre suivant",
+      "Tooltip": "Passe au titre suivant",
+      "Icon": "imgs/next",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/next_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.previous",
+      "Name": "Titre précédent",
+      "Tooltip": "Revient au titre précédent",
+      "Icon": "imgs/previous",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/previous_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.volup",
+      "Name": "Volume +",
+      "Tooltip": "Monte le volume (pas réglable : 1 à 50 %, 10 % par défaut) ; l'overlay montre le niveau",
+      "Icon": "imgs/volup",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/volup_key",
+          "ShowTitle": false
+        }
+      ],
+      "PropertyInspectorPath": "pi/settings.html"
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.voldown",
+      "Name": "Volume −",
+      "Tooltip": "Baisse le volume (pas réglable : 1 à 50 %, 10 % par défaut) ; l'overlay montre le niveau",
+      "Icon": "imgs/voldown",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/voldown_key",
+          "ShowTitle": false
+        }
+      ],
+      "PropertyInspectorPath": "pi/settings.html"
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.nowplaying",
+      "Name": "En cours de lecture",
+      "Tooltip": "Affiche le titre et la pochette ; appuyer = lecture / pause",
+      "Icon": "imgs/nowplaying",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/nowplaying_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.feat-overlay",
+      "Name": "Interrupteur : Overlay Windows",
+      "Tooltip": "Active / désactive « Overlay Windows » (menu Fonctionnalités de Music Compagnon)",
+      "Icon": "imgs/feature",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/feature_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.feat-discord",
+      "Name": "Interrupteur : Discord Rich Presence",
+      "Tooltip": "Active / désactive « Discord Rich Presence » (menu Fonctionnalités de Music Compagnon)",
+      "Icon": "imgs/feature",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/feature_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.feat-minecraft",
+      "Name": "Interrupteur : Intégration Minecraft",
+      "Tooltip": "Active / désactive « Intégration Minecraft » (menu Fonctionnalités de Music Compagnon)",
+      "Icon": "imgs/feature",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/feature_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.feat-lyrics",
+      "Name": "Interrupteur : Paroles",
+      "Tooltip": "Active / désactive « Paroles » (menu Fonctionnalités de Music Compagnon)",
+      "Icon": "imgs/feature",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/feature_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.feat-taskbar",
+      "Name": "Interrupteur : Barre des tâches Windows",
+      "Tooltip": "Active / désactive « Barre des tâches Windows » (menu Fonctionnalités de Music Compagnon)",
+      "Icon": "imgs/feature",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/feature_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.platform",
+      "Name": "Plateforme (Deezer, Spotify, YouTube, Twitch)",
+      "Tooltip": "Active / désactive une plateforme musicale ; choisis laquelle dans les options de la touche",
+      "Icon": "imgs/platform",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "pi/settings.html",
+      "States": [
+        {
+          "Image": "imgs/platform_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.overlayopt",
+      "Name": "Option de l'overlay",
+      "Tooltip": "Active / désactive une option de l'overlay (pochette, titre, animations…) ; choisis laquelle dans les options de la touche",
+      "Icon": "imgs/overlayopt",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "pi/settings.html",
+      "States": [
+        {
+          "Image": "imgs/overlayopt_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.overlaysize",
+      "Name": "Taille de l'overlay",
+      "Tooltip": "Agrandit ou réduit l'overlay ; sens et pas réglables dans les options de la touche",
+      "Icon": "imgs/overlaysize",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "pi/settings.html",
+      "States": [
+        {
+          "Image": "imgs/overlaysize_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.overlayopacity",
+      "Name": "Opacité de l'overlay",
+      "Tooltip": "Augmente ou diminue l'opacité de l'overlay ; sens et pas réglables dans les options de la touche",
+      "Icon": "imgs/overlayopacity",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "pi/settings.html",
+      "States": [
+        {
+          "Image": "imgs/overlayopacity_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.overlaystyle",
+      "Name": "Style de l'overlay",
+      "Tooltip": "Passe au style d'overlay suivant (ou précédent, dans les options de la touche)",
+      "Icon": "imgs/overlaystyle",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "pi/settings.html",
+      "States": [
+        {
+          "Image": "imgs/overlaystyle_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.overlaymove",
+      "Name": "Déplacer l'overlay",
+      "Tooltip": "Active / termine le mode déplacement de l'overlay (disponible quand « Déplacer en maintenant le clic gauche » est désactivé)",
+      "Icon": "imgs/overlaymove",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "pi/settings.html",
+      "States": [
+        {
+          "Image": "imgs/overlaymove_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.playlists",
+      "Name": "Menu playlists",
+      "Tooltip": "Ouvre le menu des playlists (ou le ramène au premier plan)",
+      "Icon": "imgs/playlists",
+      "Controllers": [
+        "Keypad"
+      ],
+      "PropertyInspectorPath": "pi/settings.html",
+      "States": [
+        {
+          "Image": "imgs/playlists_key",
+          "ShowTitle": false
+        }
+      ]
+    }
+  ]
+}

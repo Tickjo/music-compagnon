@@ -1,0 +1,21 @@
+# NON TESTÉ (écrit sans accès à GitHub) : compile l'exécutable Windows et le JAR du mod.
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  windows-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --release
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with: { name: music-compagnon-windows, path: target/release/music-compagnon.exe }
+  mod-jar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '25' }
+      - run: cd minecraft-mod && chmod +x gradlew && ./gradlew build
+      - uses: actions/upload-artifact@v4
+        with: { name: music-overlay-jar, path: minecraft-mod/build/libs/*.jar }

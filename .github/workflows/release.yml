@@ -1,0 +1,41 @@
+# Publication automatique d'une mise à jour : il suffit de pousser une étiquette (tag) « vX.Y.Z ».
+#   1. augmenter `version` dans Cargo.toml (ex. 1.4.0) et écrire les nouveautés dans RELEASE_NOTES.md
+#   2. git commit, puis :  git tag v1.4.0  &&  git push origin main --tags
+# GitHub compile sous Windows, signe avec le secret MC_SECRET_KEY (Settings → Secrets → Actions) et crée la release
+# avec music-compagnon.exe + update.json.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Vérifier que l'étiquette correspond à la version de Cargo.toml
+        shell: pwsh
+        run: |
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $tag = "${{ github.ref_name }}".TrimStart('v')
+          if ($cargo -ne $tag) { Write-Error "Cargo.toml dit $cargo mais l'étiquette est $tag : corrige l'un des deux."; exit 1 }
+      - name: Compiler
+        run: cargo build --release --bin music-compagnon --bin mc-release
+      - name: Signer
+        shell: pwsh
+        env:
+          MC_SECRET_KEY: ${{ secrets.MC_SECRET_KEY }}
+        run: |
+          $notes = if (Test-Path RELEASE_NOTES.md) { (Get-Content -Raw RELEASE_NOTES.md).Trim() } else { "Nouvelle version" }
+          $ver = "${{ github.ref_name }}".TrimStart('v')
+          $url = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/music-compagnon.exe"
+          Copy-Item target\release\music-compagnon.exe music-compagnon.exe
+          .\target\release\mc-release.exe sign --exe music-compagnon.exe --version $ver --url $url --notes $notes
+      - name: Publier la release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            music-compagnon.exe
+            update.json

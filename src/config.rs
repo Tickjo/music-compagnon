@@ -1,0 +1,850 @@
+//! Configuration persistante.
+//!
+//! - `bridge.json` : MÊME fichier et MÊME format que l'ancien bridge Node (`{ port, token }`) afin que le mod
+//!   Minecraft et l'extension continuent de fonctionner sans changement.
+//! - `compagnon.json` : réglages propres à Music Compagnon (interrupteurs, Discord, démarrage). Sauvegardé à chaque changement.
+//!
+//! Les jetons ne sont jamais écrits dans les journaux.
+
+use rand::RngCore;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+pub const DEFAULT_BRIDGE_PORT: u16 = 47653;
+/// Valeur de `setup_step` quand l'assistant de première installation est terminé.
+pub const SETUP_DONE: u8 = 4;
+/// Application Discord de l'ancien projet (identifiant public, pas un secret).
+pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1504423968210161734";
+/// Applications Discord (identifiants publics) des autres plateformes : leur NOM est celui qu'affiche Discord (« Écoute Spotify »…).
+pub const DEFAULT_DISCORD_CLIENT_ID_SPOTIFY: &str = "1572584915520716850";
+pub const DEFAULT_DISCORD_CLIENT_ID_YOUTUBE: &str = "1572724079423787198";
+pub const DEFAULT_DISCORD_CLIENT_ID_TWITCH: &str = "1572724280112980119";
+
+pub fn config_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("MUSIC_OVERLAY_HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(d);
+    }
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    home.join(".music-overlay")
+}
+
+pub fn random_token(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    rand::thread_rng().fill_bytes(&mut buf);
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Comparaison à temps constant.
+pub fn safe_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BridgeConfig {
+    pub port: u16,
+    pub token: String,
+}
+
+/// Plateforme musicale utilisée comme source par TOUTES les intégrations (overlay, barre des tâches, Discord, Minecraft).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    #[default]
+    Deezer,
+    Spotify,
+    Youtube,
+    Twitch,
+}
+
+impl Platform {
+    pub const ALL: [Platform; 4] = [Platform::Deezer, Platform::Spotify, Platform::Youtube, Platform::Twitch];
+
+    /// Identifiant échangé avec l'extension et le mod (champ `provider` des états).
+    pub fn id(self) -> &'static str {
+        match self {
+            Platform::Deezer => "deezer",
+            Platform::Spotify => "spotify",
+            Platform::Youtube => "youtube",
+            Platform::Twitch => "twitch",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Platform> {
+        Platform::ALL.into_iter().find(|p| p.id() == id)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Platform::Deezer => "Deezer",
+            Platform::Spotify => "Spotify",
+            Platform::Youtube => "YouTube",
+            Platform::Twitch => "Twitch",
+        }
+    }
+
+    /// Identifiant d'application Discord par défaut de la plateforme.
+    pub fn default_discord_id(self) -> &'static str {
+        match self {
+            Platform::Deezer => DEFAULT_DISCORD_CLIENT_ID,
+            Platform::Spotify => DEFAULT_DISCORD_CLIENT_ID_SPOTIFY,
+            Platform::Youtube => DEFAULT_DISCORD_CLIENT_ID_YOUTUBE,
+            Platform::Twitch => DEFAULT_DISCORD_CLIENT_ID_TWITCH,
+        }
+    }
+
+    /// Site à ouvrir dans Brave.
+    pub fn site(self) -> &'static str {
+        match self {
+            Platform::Deezer => "deezer.com",
+            Platform::Spotify => "open.spotify.com",
+            Platform::Youtube => "youtube.com",
+            Platform::Twitch => "twitch.tv",
+        }
+    }
+
+    /// Plateforme d'un état musical (champ `provider`) ; un état sans ce champ vient d'une ancienne extension : Deezer.
+    pub fn of_state(state: &serde_json::Value) -> Platform {
+        match state.get("provider").and_then(serde_json::Value::as_str) {
+            Some("spotify") => Platform::Spotify,
+            Some("youtube") => Platform::Youtube,
+            Some("twitch") => Platform::Twitch,
+            _ => Platform::Deezer,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Plateforme PRÉFÉRÉE : affichée quand plusieurs plateformes sont actives mais qu'aucune ne joue. Quand plusieurs jouent, la
+    /// dernière lancée est la source (voir `state::Hub`). Sauvegardée, conservée au redémarrage.
+    pub platform: Platform,
+    /// Plateformes activées : plusieurs peuvent l'être en même temps (au moins une). Désactivée = absente partout : états
+    /// ignorés, extension et mod prévenus, jamais choisie comme source.
+    pub deezer_enabled: bool,
+    pub spotify_enabled: bool,
+    /// Interrupteurs des fonctionnalités (sauvegardés à chaque changement).
+    pub discord_enabled: bool,
+    /// Paroles synchronisées (service LRCLIB) pour l'overlay Windows et le mod Minecraft.
+    pub lyrics_enabled: bool,
+    pub minecraft_enabled: bool,
+    /// Au lancement de l'application, démarrer automatiquement les services activés.
+    pub autostart_services: bool,
+    /// Lancer Music Compagnon à l'ouverture de session Windows.
+    pub launch_with_windows: bool,
+    /// Vérifier automatiquement si une mise à jour est publiée (annonce signée par l'éditeur).
+    pub check_updates: bool,
+    /// Identifiant d'application Discord de Deezer (l'application principale).
+    pub discord_client_id: String,
+    /// Identifiants d'application Discord de Spotify, YouTube et Twitch : Discord affiche le NOM de l'application (« Écoute
+    /// <nom> »), l'application suit donc la plateforme en cours. Valeurs par défaut fournies ; vide = valeur par défaut.
+    pub discord_client_id_spotify: String,
+    pub discord_client_id_youtube: String,
+    pub discord_client_id_twitch: String,
+    /// Type d'activité Discord : 2 = « Listening ». Voir le README (l'ancienne bibliothèque ignorait ce champ ;
+    /// mettre 0 pour retrouver « Playing »).
+    pub discord_activity_type: u8,
+    /// Type d'activité propre à une plateforme (0 Joue à, 2 Écoute, 3 Regarde) ; absent = `discord_activity_type`.
+    pub discord_activity_types: std::collections::BTreeMap<String, u8>,
+    /// Pendant une pause, garder le statut (« en pause ») au lieu de le retirer après quelques secondes.
+    pub discord_show_paused: bool,
+    /// Raccourcis clavier globaux : identifiant d'action → « Ctrl+Alt+P ». Vide par défaut (aucun raccourci).
+    pub hotkeys: std::collections::BTreeMap<String, String>,
+    /// Pas du volume pour les raccourcis (en %).
+    pub hotkey_volume_step: u8,
+    /// Overlay musical permanent (fenêtre indépendante au-dessus des autres applications). Indépendant de l'overlay Minecraft.
+    pub overlay_enabled: bool,
+    /// Apparence et comportement de l'overlay (mêmes réglages que le mod Minecraft).
+    pub overlay: OverlayConfig,
+    /// Couleur du thème de l'application elle-même (mêmes préréglages que l'overlay Minecraft).
+    pub theme_color: ColorPreset,
+    /// Teinte 0..1 utilisée par le préréglage « Personnalisée » du thème.
+    pub theme_hue: f32,
+    /// Fermer la fenêtre garde l'application active en arrière-plan (icône dans la zone de notification de Windows).
+    pub run_in_background: bool,
+    /// Intégration multimédia native de Windows (SMTC) + titre de la fenêtre dans la barre des tâches.
+    pub taskbar_enabled: bool,
+    /// Panneau de contrôle dans la barre des tâches (actif avec `taskbar_enabled`).
+    pub taskbar: TaskbarConfig,
+    pub youtube_enabled: bool,
+    pub twitch_enabled: bool,
+    /// Assistant de première installation : 0, 1, 2 = étape en cours, 3 = terminé (ou installation déjà existante).
+    pub setup_step: u8,
+}
+
+impl Settings {
+    /// Ramène les valeurs numériques dans leurs plages (fichier édité à la main, ancienne version…).
+    pub fn sanitized(mut self) -> Self {
+        self.overlay = self.overlay.sanitized();
+        self.taskbar = self.taskbar.sanitized();
+        self.theme_hue = clamp_unit(self.theme_hue, 0.75);
+        crate::hotkeys::sanitize(&mut self.hotkeys);
+        self.hotkey_volume_step = self.hotkey_volume_step.clamp(1, 25);
+        // Un identifiant vide ou invalide (fichier d'une ancienne version, saisie effacée) reprend la valeur par défaut.
+        for p in Platform::ALL {
+            let id = match p {
+                Platform::Deezer => &mut self.discord_client_id,
+                Platform::Spotify => &mut self.discord_client_id_spotify,
+                Platform::Youtube => &mut self.discord_client_id_youtube,
+                Platform::Twitch => &mut self.discord_client_id_twitch,
+            };
+            *id = id.trim().to_string();
+            if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+                *id = p.default_discord_id().to_string();
+            }
+        }
+        // Au moins une plateforme active ; la préférée est toujours l'une d'elles.
+        if !Platform::ALL.iter().any(|p| self.platform_allowed(*p)) {
+            self.deezer_enabled = true;
+        }
+        if !self.platform_allowed(self.platform) {
+            self.platform = self.active_platforms()[0];
+        }
+        self
+    }
+}
+
+fn clamp_unit(v: f32, default: f32) -> f32 {
+    if v.is_finite() { v.clamp(0.0, 1.0) } else { default }
+}
+
+/// Préréglages de couleur d'accent : les mêmes que dans le mod Minecraft (`ColorPreset.java`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorPreset {
+    #[default]
+    Violet,
+    Blue,
+    Cyan,
+    Green,
+    Yellow,
+    Orange,
+    Red,
+    Pink,
+    White,
+    Custom,
+}
+
+impl ColorPreset {
+    pub const ALL: [ColorPreset; 10] = [
+        Self::Violet,
+        Self::Blue,
+        Self::Cyan,
+        Self::Green,
+        Self::Yellow,
+        Self::Orange,
+        Self::Red,
+        Self::Pink,
+        Self::White,
+        Self::Custom,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Violet => "Violet",
+            Self::Blue => "Bleu",
+            Self::Cyan => "Cyan",
+            Self::Green => "Vert",
+            Self::Yellow => "Jaune",
+            Self::Orange => "Orange",
+            Self::Red => "Rouge",
+            Self::Pink => "Rose",
+            Self::White => "Blanc",
+            Self::Custom => "Personnalisée",
+        }
+    }
+
+    /// Couleur d'accent RGB. `Custom` : teinte `hue` (0..1), saturation 0,78, luminosité 1 (comme `Color.HSBtoRGB` de Java).
+    pub fn accent(self, hue: f32) -> [u8; 3] {
+        let rgb = |v: u32| [(v >> 16) as u8, (v >> 8) as u8, v as u8];
+        match self {
+            Self::Violet => rgb(0xA238FF),
+            Self::Blue => rgb(0x3B82F6),
+            Self::Cyan => rgb(0x06B6D4),
+            Self::Green => rgb(0x22C55E),
+            Self::Yellow => rgb(0xFACC15),
+            Self::Orange => rgb(0xFB923C),
+            Self::Red => rgb(0xEF4444),
+            Self::Pink => rgb(0xEC4899),
+            Self::White => rgb(0xE5E7EB),
+            Self::Custom => hsb_to_rgb(clamp_unit(hue, 0.75), 0.78, 1.0),
+        }
+    }
+}
+
+/// Même algorithme que `java.awt.Color.HSBtoRGB` (arrondi compris).
+pub fn hsb_to_rgb(hue: f32, saturation: f32, brightness: f32) -> [u8; 3] {
+    let to = |x: f32| (x * 255.0 + 0.5) as u8;
+    if saturation == 0.0 {
+        let v = to(brightness);
+        return [v, v, v];
+    }
+    let h = (hue - hue.floor()) * 6.0;
+    let f = h - h.floor();
+    let p = brightness * (1.0 - saturation);
+    let q = brightness * (1.0 - saturation * f);
+    let t = brightness * (1.0 - saturation * (1.0 - f));
+    let (r, g, b) = match h as i32 {
+        0 => (brightness, t, p),
+        1 => (q, brightness, p),
+        2 => (p, brightness, t),
+        3 => (p, q, brightness),
+        4 => (t, p, brightness),
+        _ => (brightness, p, q),
+    };
+    [to(r), to(g), to(b)]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayPosition {
+    TopLeft,
+    TopCenter,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+    Custom,
+}
+
+impl OverlayPosition {
+    pub const ALL: [OverlayPosition; 7] =
+        [Self::TopLeft, Self::TopCenter, Self::TopRight, Self::BottomLeft, Self::BottomCenter, Self::BottomRight, Self::Custom];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TopLeft => "Haut gauche",
+            Self::TopCenter => "Haut centre",
+            Self::TopRight => "Haut droite",
+            Self::BottomLeft => "Bas gauche",
+            Self::BottomCenter => "Bas centre",
+            Self::BottomRight => "Bas droite",
+            Self::Custom => "Libre",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayStyle {
+    Compact,
+    Minimal,
+    #[default]
+    Classic,
+    Extended,
+    Modern,
+}
+
+/// Type de couleur de l'overlay Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorMode {
+    /// Une seule couleur d'accent (comportement historique).
+    #[default]
+    Solid,
+    /// Dégradé entre deux couleurs, de haut en bas ou de gauche à droite.
+    Gradient,
+    /// Arc-en-ciel qui tourne.
+    Rainbow,
+}
+
+impl ColorMode {
+    pub const ALL: [ColorMode; 3] = [Self::Solid, Self::Gradient, Self::Rainbow];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Solid => "Couleur unie",
+            Self::Gradient => "Dégradé de couleur",
+            Self::Rainbow => "Arc en ciel",
+        }
+    }
+}
+
+/// Sens du dégradé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GradientDir {
+    /// Première couleur en haut, seconde en bas.
+    #[default]
+    Vertical,
+    /// Première couleur à gauche, seconde à droite.
+    Horizontal,
+}
+
+impl GradientDir {
+    pub const ALL: [GradientDir; 2] = [Self::Vertical, Self::Horizontal];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Vertical => "Haut / bas",
+            Self::Horizontal => "Gauche / droite",
+        }
+    }
+}
+
+impl OverlayStyle {
+    pub const ALL: [OverlayStyle; 5] = [Self::Compact, Self::Minimal, Self::Classic, Self::Extended, Self::Modern];
+
+    /// Identifiant stable échangé avec le Stream Deck.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Compact => "compact",
+            Self::Minimal => "minimal",
+            Self::Classic => "classic",
+            Self::Extended => "extended",
+            Self::Modern => "modern",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "Compact",
+            Self::Minimal => "Minimaliste",
+            Self::Classic => "Classique",
+            Self::Extended => "Étendu",
+            Self::Modern => "Moderne",
+        }
+    }
+}
+
+/// Réglages de l'overlay Windows : mêmes champs, mêmes plages et mêmes valeurs par défaut que `ModConfig.java`
+/// (sauf `clickable`, propre à Windows, et `showInMenus`, sans objet hors de Minecraft).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OverlayConfig {
+    pub position: OverlayPosition,
+    /// Position libre (`position == Custom`) : fraction de l'espace libre de l'écran principal (0 = gauche/haut, 1 = droite/bas).
+    pub pos_x: f32,
+    pub pos_y: f32,
+    pub style: OverlayStyle,
+    pub color: ColorPreset,
+    pub custom_hue: f32,
+    /// Type de couleur : unie (`color`), dégradé (`color` → `color2`) ou arc-en-ciel.
+    pub color_mode: ColorMode,
+    /// Seconde couleur du dégradé.
+    pub color2: ColorPreset,
+    pub custom_hue2: f32,
+    pub gradient_dir: GradientDir,
+    /// 0,6 – 2,0.
+    pub scale: f32,
+    /// 0,2 – 1,0.
+    pub opacity: f32,
+    pub animations: bool,
+    pub only_when_playing: bool,
+    pub show_cover: bool,
+    pub show_title: bool,
+    pub show_artist: bool,
+    pub show_album: bool,
+    pub show_progress: bool,
+    pub show_buttons: bool,
+    pub show_service: bool,
+    /// Ligne de paroles en cours sous le lecteur (si des paroles synchronisées existent).
+    pub show_lyrics: bool,
+    /// Les boutons de l'overlay réagissent à la souris. Par défaut les clics le traversent (il ne gêne ni jeu ni application).
+    pub clickable: bool,
+    /// Glisser l'overlay à tout moment en maintenant le clic gauche dessus (il capte alors les clics sur son panneau).
+    pub drag_anywhere: bool,
+    /// Police de l'overlay : nom de la famille installée ; vide = police par défaut de l'application.
+    pub font: String,
+}
+
+impl Default for OverlayConfig {
+    fn default() -> Self {
+        Self {
+            position: OverlayPosition::TopRight,
+            pos_x: 1.0,
+            pos_y: 0.0,
+            style: OverlayStyle::Classic,
+            color: ColorPreset::Violet,
+            custom_hue: 0.75,
+            color_mode: ColorMode::Solid,
+            color2: ColorPreset::Pink,
+            custom_hue2: 0.9,
+            gradient_dir: GradientDir::Vertical,
+            scale: 1.0,
+            opacity: 0.92,
+            animations: true,
+            only_when_playing: false,
+            show_cover: true,
+            show_title: true,
+            show_artist: true,
+            show_album: true,
+            show_progress: true,
+            show_buttons: true,
+            show_service: true,
+            show_lyrics: true,
+            clickable: true,
+            drag_anywhere: true,
+            font: String::new(),
+        }
+    }
+}
+
+impl OverlayConfig {
+    pub fn sanitized(mut self) -> Self {
+        self.pos_x = clamp_unit(self.pos_x, 1.0);
+        self.pos_y = clamp_unit(self.pos_y, 0.0);
+        self.custom_hue = clamp_unit(self.custom_hue, 0.75);
+        self.custom_hue2 = clamp_unit(self.custom_hue2, 0.9);
+        self.scale = if self.scale.is_finite() { self.scale.clamp(0.6, 2.0) } else { 1.0 };
+        self.opacity = if self.opacity.is_finite() { self.opacity.clamp(0.2, 1.0) } else { 0.92 };
+        self.font = self.font.trim().chars().take(120).collect();
+        self
+    }
+}
+
+/// Côté de la barre des tâches où se place le panneau de contrôle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskbarSide {
+    /// À gauche (la place libre de la barre des tâches de Windows 11 aux icônes centrées).
+    #[default]
+    Left,
+    /// À droite, juste avant la zone de notification.
+    Right,
+}
+
+/// Réglages du panneau de contrôle de la barre des tâches Windows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TaskbarConfig {
+    pub side: TaskbarSide,
+    /// Distance au bord (côté choisi), en pixels à 100 % d'échelle : 0 – 1500.
+    pub offset: u32,
+    /// Fine ligne de progression sous le panneau.
+    pub show_progress: bool,
+}
+
+impl Default for TaskbarConfig {
+    fn default() -> Self {
+        Self { side: TaskbarSide::Left, offset: 12, show_progress: true }
+    }
+}
+
+impl TaskbarConfig {
+    pub fn sanitized(mut self) -> Self {
+        self.offset = self.offset.min(1500);
+        self
+    }
+}
+
+impl Settings {
+    /// Type d'activité Discord de la plateforme (valeurs valides : 0, 2, 3).
+    pub fn activity_type_for(&self, p: Platform) -> u8 {
+        let t = self.discord_activity_types.get(p.id()).copied().unwrap_or(self.discord_activity_type);
+        if matches!(t, 0 | 2 | 3) { t } else { 2 }
+    }
+
+    /// Identifiant d'application Discord à utiliser selon la plateforme choisie.
+    pub fn discord_id_for(&self, p: Platform) -> &str {
+        let own = self.discord_override(p);
+        if own.is_empty() { p.default_discord_id() } else { own }
+    }
+
+    /// Identifiant Discord enregistré pour une plateforme (Deezer : l'identifiant principal).
+    pub fn discord_override(&self, p: Platform) -> &str {
+        match p {
+            Platform::Deezer => &self.discord_client_id,
+            Platform::Spotify => &self.discord_client_id_spotify,
+            Platform::Youtube => &self.discord_client_id_youtube,
+            Platform::Twitch => &self.discord_client_id_twitch,
+        }
+    }
+
+    /// La plateforme est-elle activée ?
+    pub fn platform_allowed(&self, p: Platform) -> bool {
+        match p {
+            Platform::Deezer => self.deezer_enabled,
+            Platform::Spotify => self.spotify_enabled,
+            Platform::Youtube => self.youtube_enabled,
+            Platform::Twitch => self.twitch_enabled,
+        }
+    }
+
+    /// Plateformes activées, dans l'ordre d'affichage (jamais vide : Deezer à défaut).
+    pub fn active_platforms(&self) -> Vec<Platform> {
+        let v: Vec<Platform> = Platform::ALL.into_iter().filter(|p| self.platform_allowed(*p)).collect();
+        if v.is_empty() { vec![Platform::Deezer] } else { v }
+    }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            platform: Platform::default(),
+            deezer_enabled: true,
+            spotify_enabled: true,
+            discord_enabled: true,
+            lyrics_enabled: true,
+            minecraft_enabled: true,
+            autostart_services: true,
+            launch_with_windows: false,
+            check_updates: true,
+            discord_client_id: DEFAULT_DISCORD_CLIENT_ID.into(),
+            discord_client_id_spotify: DEFAULT_DISCORD_CLIENT_ID_SPOTIFY.into(),
+            discord_client_id_youtube: DEFAULT_DISCORD_CLIENT_ID_YOUTUBE.into(),
+            discord_client_id_twitch: DEFAULT_DISCORD_CLIENT_ID_TWITCH.into(),
+            discord_activity_type: 2,
+            discord_activity_types: Default::default(),
+            discord_show_paused: true,
+            hotkeys: Default::default(),
+            hotkey_volume_step: 5,
+            overlay_enabled: false,
+            overlay: OverlayConfig::default(),
+            theme_color: ColorPreset::Violet,
+            theme_hue: 0.75,
+            run_in_background: true,
+            taskbar_enabled: false,
+            taskbar: TaskbarConfig::default(),
+            youtube_enabled: false,
+            twitch_enabled: false,
+            setup_step: 0,
+        }
+    }
+}
+
+fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, content)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+/// Charge (ou crée au premier lancement) `bridge.json`.
+pub fn load_bridge(dir: &Path) -> std::io::Result<BridgeConfig> {
+    let file = dir.join("bridge.json");
+    let mut cfg: BridgeConfig = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(BridgeConfig { port: 0, token: String::new() });
+    let mut dirty = false;
+    if cfg.port < 1024 {
+        cfg.port = DEFAULT_BRIDGE_PORT;
+        dirty = true;
+    }
+    if cfg.token.len() < 24 {
+        cfg.token = random_token(24);
+        dirty = true;
+    }
+    if dirty {
+        write_private(&file, &serde_json::to_string_pretty(&cfg).unwrap())?;
+    }
+    Ok(cfg)
+}
+
+pub fn save_settings(dir: &Path, s: &Settings) -> std::io::Result<()> {
+    write_private(&dir.join("compagnon.json"), &serde_json::to_string_pretty(s).unwrap())
+}
+
+pub fn save_bridge(dir: &Path, b: &BridgeConfig) -> std::io::Result<()> {
+    write_private(&dir.join("bridge.json"), &serde_json::to_string_pretty(b).unwrap())
+}
+
+/// Charge (ou crée) `compagnon.json`. Les anciennes clés inconnues (ex. réglages téléphone d'une version
+/// précédente) sont ignorées puis supprimées à la réécriture du fichier.
+pub fn load_settings(dir: &Path) -> std::io::Result<Settings> {
+    let file = dir.join("compagnon.json");
+    let raw = std::fs::read_to_string(&file).ok();
+    let mut s: Settings = raw.as_deref().and_then(|t| serde_json::from_str::<Settings>(t).ok()).unwrap_or_default().sanitized();
+    // Installation déjà utilisée avant l'assistant de première installation : on ne le lui impose pas.
+    let legacy = raw.as_deref().is_some_and(|t| !t.contains("setup_step"));
+    if legacy {
+        s.setup_step = SETUP_DONE;
+    }
+    // Fichier d'avant le choix de PLUSIEURS plateformes : une seule était sélectionnée. Deezer et Spotify (toujours disponibles
+    // avant) restent actifs ; YouTube / Twitch ne le sont que s'ils étaient la plateforme choisie (jamais de source « volée »).
+    let single_platform = raw.as_deref().is_some_and(|t| !t.contains("deezer_enabled"));
+    if single_platform {
+        s.deezer_enabled = true;
+        s.spotify_enabled = true;
+        s.youtube_enabled = s.platform == Platform::Youtube;
+        s.twitch_enabled = s.platform == Platform::Twitch;
+        s = s.sanitized();
+    }
+    let stale = raw.as_deref().is_some_and(|t| t.contains("phone"));
+    if raw.is_none() || stale || legacy || single_platform {
+        save_settings(dir, &s)?;
+    }
+    Ok(s)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn legacy_settings_skip_the_setup_wizard_but_new_ones_get_it() {
+        let dir = std::env::temp_dir().join(format!("mc-cfg-wiz-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // première installation : pas de fichier → assistant à l'étape 0
+        assert_eq!(load_settings(&dir).unwrap().setup_step, 0);
+        // installation existante (fichier sans la clé) → pas d'assistant
+        std::fs::write(dir.join("compagnon.json"), r#"{"discord_enabled":false}"#).unwrap();
+        let s = load_settings(&dir).unwrap();
+        assert_eq!(s.setup_step, SETUP_DONE);
+        assert!(!s.discord_enabled && s.deezer_enabled && s.spotify_enabled && !s.youtube_enabled && !s.twitch_enabled);
+        assert_eq!(load_settings(&dir).unwrap().setup_step, SETUP_DONE, "persisté");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn activity_type_per_platform_with_fallback() {
+        let mut s = Settings::default();
+        assert_eq!(s.activity_type_for(Platform::Youtube), 2);
+        s.discord_activity_type = 0;
+        assert_eq!(s.activity_type_for(Platform::Deezer), 0, "retombe sur le réglage global");
+        s.discord_activity_types.insert("youtube".into(), 3);
+        assert_eq!((s.activity_type_for(Platform::Youtube), s.activity_type_for(Platform::Twitch)), (3, 0));
+        s.discord_activity_types.insert("twitch".into(), 9);
+        assert_eq!(s.activity_type_for(Platform::Twitch), 2, "valeur invalide ignorée");
+        let old: Settings = serde_json::from_str(r#"{"discord_activity_type":0}"#).unwrap();
+        assert!(old.discord_show_paused && old.activity_type_for(Platform::Spotify) == 0, "ancien fichier de réglages");
+    }
+
+    #[test]
+    fn discord_id_follows_platform_with_fallback() {
+        let mut s = Settings::default();
+        assert_eq!(s.discord_id_for(Platform::Deezer), DEFAULT_DISCORD_CLIENT_ID);
+        assert_eq!(s.discord_id_for(Platform::Spotify), "1572584915520716850", "identifiants par défaut");
+        assert_eq!(s.discord_id_for(Platform::Youtube), "1572724079423787198");
+        assert_eq!(s.discord_id_for(Platform::Twitch), "1572724280112980119");
+        s.discord_client_id_spotify = "42".into();
+        assert_eq!(s.discord_id_for(Platform::Spotify), "42");
+        s.discord_client_id_spotify.clear();
+        assert_eq!(s.discord_id_for(Platform::Spotify), DEFAULT_DISCORD_CLIENT_ID_SPOTIFY, "vide = identifiant par défaut de la plateforme");
+        s.discord_client_id_twitch = "7".into();
+        assert_eq!(s.discord_id_for(Platform::Twitch), "7");
+        assert_eq!(s.discord_id_for(Platform::Youtube), DEFAULT_DISCORD_CLIENT_ID_YOUTUBE, "chaque plateforme a le sien");
+        s.youtube_enabled = false;
+        assert!(!s.platform_allowed(Platform::Youtube) && s.platform_allowed(Platform::Deezer) && s.platform_allowed(Platform::Spotify));
+        assert_eq!(Platform::of_state(&serde_json::json!({"provider":"youtube"})), Platform::Youtube);
+        assert_eq!(Platform::of_state(&serde_json::json!({"provider":"twitch"})), Platform::Twitch);
+        assert_eq!(Platform::of_state(&serde_json::json!({"provider":"?"})), Platform::Deezer);
+        let old: Settings = serde_json::from_str(r#"{"discord_enabled":true}"#).unwrap();
+        assert_eq!(old.discord_client_id_spotify, DEFAULT_DISCORD_CLIENT_ID_SPOTIFY, "ancien fichier de réglages : identifiants par défaut");
+    }
+
+    use super::*;
+
+    #[test]
+    fn bridge_config_is_created_then_stable() {
+        let dir = std::env::temp_dir().join(format!("dc-test-{}", random_token(6)));
+        let a = load_bridge(&dir).unwrap();
+        assert_eq!(a.port, DEFAULT_BRIDGE_PORT);
+        assert!(a.token.len() >= 24);
+        let b = load_bridge(&dir).unwrap();
+        assert_eq!(a.token, b.token, "le jeton doit survivre au redémarrage");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reads_node_bridge_format() {
+        let dir = std::env::temp_dir().join(format!("dc-test-{}", random_token(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("bridge.json"), r#"{"port": 47653, "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#).unwrap();
+        let c = load_bridge(&dir).unwrap();
+        assert_eq!(c.token, "aaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn settings_roundtrip_and_old_phone_keys_are_dropped() {
+        let dir = std::env::temp_dir().join(format!("dc-test-{}", random_token(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("compagnon.json"),
+            r#"{"discord_enabled": false, "phone_enabled": true, "phone_token": "x", "phone_port": 3000}"#,
+        )
+        .unwrap();
+        let s = load_settings(&dir).unwrap();
+        assert!(!s.discord_enabled, "l'ancien interrupteur Discord est conservé");
+        assert!(s.minecraft_enabled, "les nouveaux ont leur défaut");
+        let raw = std::fs::read_to_string(dir.join("compagnon.json")).unwrap();
+        assert!(!raw.contains("phone"), "plus aucune trace du téléphone : {raw}");
+        let mut s2 = s.clone();
+        s2.discord_enabled = false;
+        s2.launch_with_windows = true;
+        save_settings(&dir, &s2).unwrap();
+        assert_eq!(load_settings(&dir).unwrap(), s2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn new_features_default_off_and_old_files_still_load() {
+        let dir = std::env::temp_dir().join(format!("dc-test-{}", random_token(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        // fichier d'avant l'overlay / la barre des tâches
+        std::fs::write(dir.join("compagnon.json"), r#"{"discord_enabled": false, "sync_enabled": false}"#).unwrap();
+        let s = load_settings(&dir).unwrap();
+        assert!(!s.overlay_enabled && !s.taskbar_enabled, "nouveautés désactivées par défaut");
+        assert!(!s.discord_enabled, "anciens réglages conservés (les clés inconnues sont ignorées)");
+        assert_eq!(s.overlay, OverlayConfig::default(), "réglages d'overlay par défaut = ceux du mod Minecraft");
+        assert_eq!((s.theme_color, s.theme_hue), (ColorPreset::Violet, 0.75));
+        assert!(s.run_in_background);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn overlay_settings_roundtrip_and_are_sanitized() {
+        let dir = std::env::temp_dir().join(format!("dc-test-{}", random_token(6)));
+        let mut s = Settings { overlay_enabled: true, taskbar_enabled: true, theme_color: ColorPreset::Custom, theme_hue: 0.33, ..Settings::default() };
+        s.overlay.style = OverlayStyle::Modern;
+        s.overlay.position = OverlayPosition::Custom;
+        s.overlay.pos_x = 0.25;
+        s.overlay.scale = 1.5;
+        s.overlay.clickable = true;
+        save_settings(&dir, &s).unwrap();
+        assert_eq!(load_settings(&dir).unwrap(), s);
+        let raw = std::fs::read_to_string(dir.join("compagnon.json")).unwrap();
+        assert!(raw.contains("\"modern\"") && raw.contains("\"custom\""), "noms lisibles dans le fichier : {raw}");
+        // fichier édité à la main : tout est ramené dans les plages, valeurs aberrantes comprises
+        std::fs::write(
+            dir.join("compagnon.json"),
+            r#"{"theme_hue": 7, "overlay": {"scale": 50, "opacity": 0, "pos_x": -3, "pos_y": 9, "custom_hue": 2}}"#,
+        )
+        .unwrap();
+        let t = load_settings(&dir).unwrap();
+        assert_eq!((t.overlay.scale, t.overlay.opacity, t.overlay.pos_x, t.overlay.pos_y, t.overlay.custom_hue), (2.0, 0.2, 0.0, 1.0, 1.0));
+        assert_eq!(t.theme_hue, 1.0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn color_presets_match_the_minecraft_mod() {
+        assert_eq!(ColorPreset::Violet.accent(0.0), [0xA2, 0x38, 0xFF]);
+        assert_eq!(ColorPreset::Green.accent(0.0), [0x22, 0xC5, 0x5E]);
+        assert_eq!(ColorPreset::White.accent(0.0), [0xE5, 0xE7, 0xEB]);
+        // Color.HSBtoRGB(0.75, 0.78, 1.0) en Java = 0x9C38FF ; teinte 0 = rouge pur désaturé
+        assert_eq!(ColorPreset::Custom.accent(0.75), [0x9C, 0x38, 0xFF]);
+        assert_eq!(ColorPreset::Custom.accent(0.0), [0xFF, 0x38, 0x38]);
+        assert_eq!(ColorPreset::Custom.accent(1.0), [0xFF, 0x38, 0x38], "la teinte 1 boucle sur la teinte 0");
+        assert_eq!(ColorPreset::ALL.len(), 10);
+    }
+
+    #[test]
+    fn safe_eq_works() {
+        assert!(safe_eq("abc", "abc"));
+        assert!(!safe_eq("abc", "abd"));
+        assert!(!safe_eq("abc", "abcd"));
+    }
+
+    #[test]
+    fn overlay_drag_and_font_defaults_and_old_files() {
+        let d = OverlayConfig::default();
+        assert!(d.drag_anywhere, "déplacement libre par défaut");
+        assert_eq!(d.font, "", "police par défaut");
+        let old: OverlayConfig = serde_json::from_str(r#"{"style":"classic","opacity":0.5}"#).unwrap();
+        assert!(old.drag_anywhere && old.font.is_empty(), "un ancien fichier de réglages reste lisible");
+        let long = OverlayConfig { font: format!("  {}  ", "x".repeat(500)), ..OverlayConfig::default() }.sanitized();
+        assert_eq!(long.font.len(), 120);
+    }
+}

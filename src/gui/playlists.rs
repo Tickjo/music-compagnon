@@ -1,0 +1,573 @@
+//! Fenêtre des playlists (Deezer) : MÊME mise en page que l'écran de playlists du mod Minecraft (`PlaylistScreen`) :
+//! panneau 430 × 250 (mis à l'échelle), colonne de gauche = playlists (pochette, titre, nombre de titres), colonne de droite =
+//! titres de la playlist choisie (pochette, titre, artiste, durée), boutons Aléatoire / Réessayer / Fermer en haut à droite,
+//! clic sur un titre = lecture à partir de ce titre. Tout passe par le `Hub` (`gui_request` → extension Brave → Deezer).
+
+use super::covers::CoverSet;
+use super::theme::{self, MUTED, TEXT};
+use crate::config::Platform;
+use crate::manager::Manager;
+use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Vec2, ViewportBuilder, ViewportId};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+// Dimensions du mod (unités = pixels GUI Minecraft)
+const PW: f32 = 430.0;
+const PH: f32 = 250.0;
+const ROW_PL: f32 = 26.0;
+const ROW_TR: f32 = 24.0;
+const LEFT_W: f32 = 158.0;
+const FONT: f32 = 9.0;
+/// Identifiant réservé de la « liste de lecture actuelle » (file d'attente de Deezer).
+const QUEUE_ID: &str = "0";
+/// Délai avant de redemander une liste restée sans réponse.
+const RETRY: Duration = Duration::from_secs(8);
+const ERROR: Color32 = Color32::from_rgb(0xFF, 0x7B, 0x7B);
+
+#[derive(Default)]
+struct St {
+    selected: Option<String>,
+    list_req: Option<(String, Instant)>,
+    tracks_req: HashMap<String, (String, Instant)>,
+    play_req: Option<String>,
+    error: Option<String>,
+    pl_scroll: f32,
+    tr_scroll: f32,
+}
+
+pub struct Playlists {
+    mgr: Arc<Manager>,
+    covers: CoverSet,
+    open: AtomicBool,
+    /// La fenêtre a été mise à sa taille depuis son ouverture.
+    placed: AtomicBool,
+    /// À remettre au premier plan à la prochaine image (ouverture ou nouveau clic sur « Playlists »).
+    raise: AtomicBool,
+    family: Mutex<FontFamily>,
+    st: Mutex<St>,
+}
+
+/// Messages d'erreur : mêmes textes que le mod (`musicoverlay.error.*`).
+fn explain(code: &str) -> String {
+    match code {
+        "gw_unavailable" => "Accès aux playlists indisponible",
+        "queue_unavailable" => "Liste de lecture indisponible (le lecteur Deezer ne l'expose pas)",
+        "no_player" => "Lecteur Deezer introuvable",
+        "no_deezer_tab" => "Aucun onglet Deezer ouvert dans Brave",
+        "tab_unreachable" => "Onglet Deezer injoignable (recharge-le)",
+        "timeout" => "Pas de réponse (délai dépassé)",
+        "invalid_command" => "Commande refusée par Music Compagnon",
+        "track_not_found_on_page" => "Titre introuvable sur la page Deezer",
+        "track_not_found_in_playlist" => "Titre introuvable dans cette playlist",
+        "track_not_started" => "Le titre ne s'est pas lancé",
+        "player_api_failed" => "Deezer a ignoré la demande de lecture",
+        "no_page_api" => "Lecteur Deezer non exposé par la page (rien n'a été modifié)",
+        "busy" => "Un autre titre est déjà en cours de lancement",
+        other => return format!("Erreur : {other}"),
+    }
+    .into()
+}
+
+fn s(v: &Value, k: &str) -> String {
+    v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn fmt_dur(secs: f64) -> String {
+    let t = secs.max(0.0) as u64;
+    format!("{}:{:02}", t / 60, t % 60)
+}
+
+fn a(c: [u8; 3], mul: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(c[0], c[1], c[2], (255.0 * mul.clamp(0.0, 1.0)).round() as u8)
+}
+
+/// Pinceau en « pixels GUI » : tout est dessiné en unités du mod puis multiplié par `k`.
+struct G<'a> {
+    p: &'a egui::Painter,
+    o: Pos2,
+    k: f32,
+    fam: FontFamily,
+}
+
+impl G<'_> {
+    fn r(&self, x: f32, y: f32, w: f32, h: f32) -> Rect {
+        Rect::from_min_size(self.o + Vec2::new(x, y) * self.k, Vec2::new(w, h) * self.k)
+    }
+    fn rad(&self, r: f32, w: f32, h: f32) -> CornerRadius {
+        CornerRadius::same(((r.clamp(0.0, w.min(h) / 2.0)) * self.k).round().clamp(0.0, 255.0) as u8)
+    }
+    fn rrect(&self, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color32) {
+        if w > 0.0 && h > 0.0 {
+            self.p.rect_filled(self.r(x, y, w, h), self.rad(r, w, h), c);
+        }
+    }
+    fn font(&self) -> FontId {
+        FontId::new(FONT * self.k, self.fam.clone())
+    }
+    fn width(&self, t: &str) -> f32 {
+        self.p.layout_no_wrap(t.to_string(), self.font(), Color32::WHITE).size().x / self.k
+    }
+    fn text(&self, x: f32, y: f32, t: &str, c: Color32) {
+        self.p.text(self.o + Vec2::new(x, y - 1.0) * self.k, egui::Align2::LEFT_TOP, t, self.font(), c);
+    }
+    fn text_c(&self, cx: f32, y: f32, t: &str, c: Color32) {
+        self.text(cx - self.width(t) / 2.0, y, t, c);
+    }
+    /// Tronque avec « … » (comme `Ui.fit`).
+    fn fit(&self, t: &str, max_w: f32) -> String {
+        if max_w <= 0.0 {
+            return String::new();
+        }
+        if self.width(t) <= max_w {
+            return t.to_string();
+        }
+        let chars: Vec<char> = t.chars().collect();
+        let (mut lo, mut hi) = (0usize, chars.len());
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let cand: String = chars[..mid].iter().collect::<String>() + "…";
+            if self.width(&cand) <= max_w {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        chars[..lo].iter().collect::<String>() + "…"
+    }
+    fn note(&self, cx: f32, cy: f32, size: f32, c: Color32) {
+        // même croix de croches que l'icône « note » du mod : tête + hampe + drapeau
+        let h = size / 2.0;
+        self.rrect(cx - h, cy + h / 2.0 - 1.0, h + 1.0, h / 2.0 + 2.0, 2.0, c);
+        self.rrect(cx - 1.0, cy - h, 2.0, h * 1.5 + 1.0, 0.0, c);
+        self.rrect(cx - 1.0, cy - h, h + 1.0, 2.0, 0.0, c);
+    }
+    fn close(&self, cx: f32, cy: f32, size: f32, c: Color32) {
+        let h = size / 2.0;
+        let pts = |a: Vec2, b: Vec2| Shape::line_segment([self.o + a * self.k, self.o + b * self.k], Stroke::new(1.4 * self.k, c));
+        let (cx, cy) = (cx, cy);
+        self.p.add(pts(Vec2::new(cx - h, cy - h), Vec2::new(cx + h, cy + h)));
+        self.p.add(pts(Vec2::new(cx - h, cy + h), Vec2::new(cx + h, cy - h)));
+    }
+}
+
+impl Playlists {
+    pub fn new(mgr: Arc<Manager>, covers: CoverSet) -> Arc<Self> {
+        Arc::new(Self { mgr, covers, open: AtomicBool::new(false), placed: AtomicBool::new(false), raise: AtomicBool::new(false), family: Mutex::new(FontFamily::Proportional), st: Mutex::default() })
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.load(Ordering::SeqCst)
+    }
+
+    pub fn open(&self, ctx: &egui::Context) {
+        // déjà ouverte : on ne la recentre pas (elle a pu être déplacée), on la remet seulement au premier plan
+        if !self.open.swap(true, Ordering::SeqCst) {
+            self.placed.store(false, Ordering::SeqCst);
+        }
+        self.raise.store(true, Ordering::SeqCst);
+        ctx.request_repaint_of(ViewportId::ROOT);
+    }
+
+    /// Appelé à chaque image de la fenêtre principale : affiche la fenêtre des playlists tant qu'elle est ouverte.
+    pub fn update(self: &Arc<Self>, ctx: &egui::Context, family: FontFamily) {
+        if !self.is_open() {
+            return;
+        }
+        *self.family.lock().unwrap() = family;
+        let me = self.clone();
+        let builder = ViewportBuilder::default()
+            .with_title("Music Compagnon — Playlists")
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_inner_size([1.0, 1.0]);
+        ctx.show_viewport_deferred(ViewportId::from_hash_of("music-compagnon-playlists"), builder, move |ui, _class| {
+            // Sous Windows, la zone de la taille INITIALE d'une fenêtre transparente reste blanche (voir l'overlay) : on la crée
+            // minuscule puis on la met à sa vraie taille, centrée sur l'écran, dès la première image.
+            if !me.placed.swap(true, Ordering::SeqCst) {
+                let size = Vec2::new(PW * 1.5, PH * 1.5);
+                let mon = ui.ctx().input(|i| i.viewport().monitor_size).unwrap_or(Vec2::new(1920.0, 1080.0));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(Pos2::new(((mon.x - size.x) / 2.0).max(0.0), ((mon.y - size.y) / 2.0).max(0.0))));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            }
+            if me.raise.swap(false, Ordering::SeqCst) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(true)); // réouverture avant la destruction de l'ancienne fenêtre
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            // Fermée : on CACHE la fenêtre tout de suite et on ne dessine plus rien (sinon une image de plus, vide ou
+            // redimensionnée, clignote avant que la fenêtre soit détruite par la fenêtre principale).
+            if !me.open.load(Ordering::SeqCst) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                return;
+            }
+            if ui.ctx().input(|i| i.viewport().close_requested()) {
+                me.open.store(false, Ordering::SeqCst);
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                ui.ctx().request_repaint_of(ViewportId::ROOT);
+                return;
+            }
+            if me.ui(ui) {
+                me.open.store(false, Ordering::SeqCst);
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                ui.ctx().request_repaint_of(ViewportId::ROOT);
+                return;
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        });
+    }
+
+    fn request(&self, msg: Value) -> Option<String> {
+        match self.mgr.hub.gui_request(msg) {
+            Ok(id) => Some(id),
+            Err(e) => {
+                self.st.lock().unwrap().error = Some(e.to_string());
+                None
+            }
+        }
+    }
+
+    /// Dessine la fenêtre ; renvoie vrai quand l'utilisateur la ferme.
+    fn ui(&self, ui: &mut egui::Ui) -> bool {
+        let pal = theme::get();
+        let full = ui.max_rect();
+        let k = (full.width() / PW).min(full.height() / PH).max(0.5);
+        let origin = full.center() - Vec2::new(PW, PH) * k / 2.0;
+        let painter = ui.painter().clone();
+        // fond transparent : seul le panneau arrondi est dessiné
+        // fenêtre sans barre Windows : on la déplace en la saisissant sur tout endroit libre (les boutons et lignes passent devant)
+        if ui.interact(full, ui.make_persistent_id("pl-drag"), Sense::drag()).drag_started() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        let g = G { p: &painter, o: origin, k, fam: self.family.lock().unwrap().clone() };
+        g.p.rect(g.r(0.0, 0.0, PW, PH), g.rad(8.0, PW, PH), a(pal.bg, 1.0), Stroke::new(k.max(1.0), a(pal.border, 1.0)), StrokeKind::Inside);
+        let mut closed = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut retry = false;
+        let mut shuffle = false;
+
+        let view = self.mgr.hub.view();
+        let deezer = view.active.contains(&Platform::Deezer);
+        let supported = deezer && view.status.extensions > 0;
+        let mut st = self.st.lock().unwrap();
+        #[allow(deprecated)]
+        let hit = |ui: &mut egui::Ui, id: &str, x: f32, y: f32, w: f32, h: f32| ui.interact(g.r(x, y, w, h), egui::Id::new(("pl", id)), Sense::click());
+
+        // ── en-tête ────────────────────────────────────────────────────────────────────────────────────────────────────
+        g.text(14.0, 13.0, "Playlists", a(TEXT, 1.0));
+        // fermer
+        let r = hit(ui, "close", PW - 26.0, 8.0, 18.0, 18.0);
+        if r.hovered() {
+            g.rrect(PW - 26.0, 8.0, 18.0, 18.0, 9.0, Color32::from_white_alpha(0x30));
+        }
+        g.close(PW - 17.0, 17.0, 8.0, a(if r.hovered() { TEXT } else { MUTED }, 1.0));
+        closed |= r.clicked();
+        // réessayer
+        let r = hit(ui, "retry", PW - 100.0, 8.0, 66.0, 18.0);
+        g.rrect(PW - 100.0, 8.0, 66.0, 18.0, 9.0, if !supported { a(pal.panel_hi, 0.5) } else if r.hovered() { a(pal.border, 1.0) } else { a(pal.panel_hi, 1.0) });
+        g.text_c(PW - 67.0, 13.0, "Réessayer", a(MUTED, if supported { 1.0 } else { 0.5 }));
+        retry |= supported && r.clicked();
+        // aléatoire (bouton principal)
+        let sel_id = st.selected.clone();
+        let can_shuffle = supported && sel_id.as_deref().is_some_and(|i| i != QUEUE_ID);
+        let r = hit(ui, "shuffle", PW - 186.0, 8.0, 80.0, 18.0);
+        let fill = if can_shuffle { if r.hovered() { a(pal.accent_hi, 1.0) } else { a(pal.accent, 1.0) } } else { a(pal.panel_hi, 0.5) };
+        g.rrect(PW - 186.0, 8.0, 80.0, 18.0, 9.0, fill);
+        g.text_c(PW - 146.0, 13.0, "Aléatoire", if can_shuffle { a(pal.on_accent, 1.0) } else { a(MUTED, 0.5) });
+        shuffle |= can_shuffle && r.clicked();
+
+        // ── message unique quand Deezer n'est pas utilisable ─────────────────────────────────────────────────────────────
+        if !supported {
+            let msg = if !deezer { "Uniquement disponible pour Deezer" } else { "Extension Brave non connectée" };
+            g.text_c(PW / 2.0, PH / 2.0 - 4.0, msg, a(MUTED, 1.0));
+            return closed;
+        }
+
+        // ── résultats des commandes en attente (erreurs) ──────────────────────────────────────────────────────────────
+        let mut pl_err: Option<String> = None;
+        let mut tr_err: Option<String> = None;
+        if let Some(Err(e)) = st.list_req.as_ref().and_then(|r| self.mgr.hub.gui_result(&r.0)) {
+            pl_err = Some(explain(&e));
+        }
+        if let Some(Err(e)) = sel_id.as_ref().and_then(|i| st.tracks_req.get(i)).and_then(|r| self.mgr.hub.gui_result(&r.0)) {
+            tr_err = Some(explain(&e));
+        }
+        if let Some(Err(e)) = st.play_req.as_ref().and_then(|i| self.mgr.hub.gui_result(i)) {
+            st.error = Some(explain(&e));
+        }
+        if let Some(e) = &st.error {
+            let t = g.fit(e, PW - 320.0);
+            g.text(120.0, 13.0, &t, ERROR);
+        }
+
+        // ── données ────────────────────────────────────────────────────────────────────────────────────────────────────
+        let playlists = self.mgr.hub.gui_playlists();
+        if retry {
+            st.error = None;
+            st.list_req = None;
+            st.tracks_req.clear();
+            self.mgr.hub.clear_gui_cache();
+        }
+        let stale = st.list_req.as_ref().is_none_or(|r| r.1.elapsed() > RETRY);
+        if (playlists.is_none() || retry) && stale && pl_err.is_none() || retry {
+            drop(st);
+            let id = self.request(json!({"action": "getPlaylists"}));
+            st = self.st.lock().unwrap();
+            st.list_req = id.map(|i| (i, Instant::now()));
+        }
+        let playlists = if retry { None } else { playlists };
+        let mut entries: Option<Vec<(String, String, Option<String>, u64)>> = None;
+        if let Some(list) = playlists.as_ref().and_then(Value::as_array) {
+            let mut v = vec![(QUEUE_ID.to_string(), "Liste de lecture actuelle".to_string(), None, 0u64)];
+            v.extend(list.iter().map(|p| {
+                let c = s(p, "cover");
+                (s(p, "id"), s(p, "title"), (!c.is_empty()).then_some(c), p.get("count").and_then(Value::as_u64).unwrap_or(0))
+            }));
+            entries = Some(v);
+        }
+
+        let (list_top, list_bot) = (36.0, PH - 10.0);
+        let list_h = list_bot - list_top;
+        let ctx = ui.ctx().clone();
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        let wheel = ctx.input(|i| i.smooth_scroll_delta.y);
+        let panel = a(pal.panel, 1.0);
+        let accent = pal.accent;
+
+        // ── colonne de gauche : playlists ───────────────────────────────────────────────────────────────────────────────
+        let lx = 12.0;
+        g.rrect(lx, list_top, LEFT_W, list_h, 6.0, panel);
+        let rows = (list_h / ROW_PL).floor().max(1.0) as usize;
+        match &entries {
+            None => draw_loading(&g, &ui, lx, list_top, LEFT_W, list_top, list_bot, pl_err.as_deref(), pal.accent),
+            Some(list) => {
+                if wheel != 0.0 && pointer.is_some_and(|p| g.r(lx, list_top, LEFT_W, list_h).contains(p)) {
+                    st.pl_scroll -= wheel / (ROW_PL * k);
+                }
+                let max = list.len().saturating_sub(rows) as f32;
+                st.pl_scroll = st.pl_scroll.clamp(0.0, max);
+                let first = st.pl_scroll.floor() as usize;
+                for i in 0..rows {
+                    let Some((id, title, cover, count)) = list.get(first + i) else { break };
+                    let ry = list_top + 2.0 + i as f32 * ROW_PL;
+                    let r = hit(ui, &format!("pl{i}"), lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0);
+                    let sel = sel_id.as_deref() == Some(id.as_str());
+                    if sel {
+                        g.rrect(lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0, 4.0, a(accent, 0.35));
+                    } else if r.hovered() {
+                        g.rrect(lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0, 4.0, Color32::from_white_alpha(0x30));
+                    }
+                    draw_cover(&g, &ctx, &self.covers, cover.as_deref(), lx + 5.0, ry + 1.0, 22.0);
+                    if cover.is_none() {
+                        g.rrect(lx + 5.0, ry + 1.0, 22.0, 22.0, 3.0, a(pal.panel_hi, 1.0));
+                        let special = id == QUEUE_ID || title == "Titres favoris";
+                        g.note(lx + 16.0, ry + 12.0, 9.0, a(if special { accent } else { MUTED }, 1.0));
+                    }
+                    let t = g.fit(title, LEFT_W - 40.0);
+                    g.text(lx + 32.0, ry + 3.0, &t, a(TEXT, 1.0));
+                    if *count > 0 {
+                        g.text(lx + 32.0, ry + 13.0, &format!("{count} titres"), a(MUTED, 1.0));
+                    }
+                    if r.clicked() {
+                        st.selected = Some(id.clone());
+                        st.tr_scroll = 0.0;
+                    }
+                }
+                scrollbar(&g, lx + LEFT_W - 3.0, list_top + 2.0, list_h - 4.0, st.pl_scroll.floor() as usize, list.len(), rows);
+            }
+        }
+
+        // ── colonne de droite : titres ──────────────────────────────────────────────────────────────────────────────────
+        let rx = 12.0 + LEFT_W + 10.0;
+        let rw = PW - 12.0 - LEFT_W - 10.0 - 12.0;
+        g.rrect(rx, list_top, rw, list_h, 6.0, panel);
+        let sel_id = st.selected.clone();
+        match &sel_id {
+            None => g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, "Choisis une playlist", a(MUTED, 1.0)),
+            Some(sel) => {
+                let tracks = self.mgr.hub.gui_tracks(sel);
+                let t_stale = st.tracks_req.get(sel).is_none_or(|r| r.1.elapsed() > RETRY);
+                if tracks.is_none() && t_stale && tr_err.is_none() {
+                    drop(st);
+                    let id = self.request(json!({"action": "getTracks", "playlistId": sel}));
+                    st = self.st.lock().unwrap();
+                    if let Some(i) = id {
+                        st.tracks_req.insert(sel.clone(), (i, Instant::now()));
+                    }
+                }
+                match tracks.as_ref().and_then(Value::as_array) {
+                    None => draw_loading(&g, ui, rx, list_top, rw, list_top, list_bot, tr_err.as_deref(), pal.accent),
+                    Some(items) if items.is_empty() => g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, "Cette playlist est vide", a(MUTED, 1.0)),
+                    Some(items) => {
+                        let now = view.state.clone();
+                        let rows = (list_h / ROW_TR).floor().max(1.0) as usize;
+                        if wheel != 0.0 && pointer.is_some_and(|p| g.r(rx, list_top, rw, list_h).contains(p)) {
+                            st.tr_scroll -= wheel / (ROW_TR * k);
+                        }
+                        st.tr_scroll = st.tr_scroll.clamp(0.0, items.len().saturating_sub(rows) as f32);
+                        let first = st.tr_scroll.floor() as usize;
+                        let mut play: Option<String> = None;
+                        for i in 0..rows {
+                            let Some(t) = items.get(first + i) else { break };
+                            let ry = list_top + 2.0 + i as f32 * ROW_TR;
+                            let r = hit(ui, &format!("tr{i}"), rx + 2.0, ry, rw - 10.0, ROW_TR - 2.0);
+                            let playing = is_current(now.as_ref(), t);
+                            if playing {
+                                g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, a(accent, 0.30));
+                            } else if r.hovered() {
+                                g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, Color32::from_white_alpha(0x30));
+                            }
+                            let c = s(t, "cover");
+                            draw_cover(&g, &ctx, &self.covers, (!c.is_empty()).then_some(c.as_str()), rx + 5.0, ry + 1.0, 20.0);
+                            let dur = t.get("duration").and_then(Value::as_f64).filter(|d| *d > 0.0).map(fmt_dur).unwrap_or_default();
+                            let text_w = rw - 8.0 - 30.0 - g.width(&dur) - 12.0;
+                            let title = g.fit(&s(t, "title"), text_w);
+                            let artist = g.fit(&s(t, "artist"), text_w);
+                            g.text(rx + 30.0, ry + 2.0, &title, if playing { a(pal.accent_hi, 1.0) } else { a(TEXT, 1.0) });
+                            g.text(rx + 30.0, ry + 12.0, &artist, a(MUTED, 1.0));
+                            g.text(rx + rw - 14.0 - g.width(&dur), ry + 7.0, &dur, a(MUTED, 1.0));
+                            if r.clicked() {
+                                play = Some(s(t, "id"));
+                            }
+                        }
+                        scrollbar(&g, rx + rw - 5.0, list_top + 2.0, list_h - 4.0, first, items.len(), rows);
+                        if let Some(track) = play {
+                            let msg = json!({"action": "playPlaylist", "playlistId": sel, "trackId": track});
+                            drop(st);
+                            let id = self.request(msg);
+                            st = self.st.lock().unwrap();
+                            st.play_req = id;
+                            st.error = None;
+                        }
+                    }
+                }
+            }
+        }
+        if shuffle {
+            if let Some(sel) = st.selected.clone() {
+                drop(st);
+                let id = self.request(json!({"action": "playPlaylist", "playlistId": sel, "shuffle": true}));
+                let mut st = self.st.lock().unwrap();
+                st.play_req = id;
+                st.error = None;
+            }
+        }
+        closed
+    }
+}
+
+/// Même règle que le mod (`isCurrent`) : titre identique et artiste contenant le premier artiste de la ligne.
+fn is_current(now: Option<&Value>, t: &Value) -> bool {
+    let Some(n) = now else { return false };
+    let title = n.get("title").and_then(Value::as_str).unwrap_or("");
+    if title.is_empty() || !title.eq_ignore_ascii_case(&s(t, "title")) && title.to_lowercase() != s(t, "title").to_lowercase() {
+        return false;
+    }
+    let artist = n.get("artist").and_then(Value::as_str).unwrap_or("").to_lowercase();
+    let ta = s(t, "artist").to_lowercase();
+    artist.is_empty() || ta.is_empty() || artist.contains(ta.split(',').next().unwrap_or("").trim())
+}
+
+fn draw_cover(g: &G, ctx: &egui::Context, covers: &CoverSet, url: Option<&str>, x: f32, y: f32, size: f32) {
+    let Some(url) = url else { return };
+    let r = g.r(x, y, size, size);
+    match covers.texture(ctx, url) {
+        Some(tex) => {
+            g.p.image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+        }
+        None => g.rrect(x, y, size, size, 3.0, Color32::from_white_alpha(0x18)),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_loading(g: &G, ui: &egui::Ui, x: f32, _y: f32, w: f32, top: f32, bot: f32, err: Option<&str>, accent: [u8; 3]) {
+    let cy = (top + bot) / 2.0;
+    match err {
+        Some(e) => {
+            let t = g.fit(e, w - 16.0);
+            g.text_c(x + w / 2.0, cy - 4.0, &t, ERROR);
+        }
+        None => {
+            // pastille tournante + « Chargement… »
+            let t = ui.input(|i| i.time) as f32;
+            let c = g.o + Vec2::new(x + w / 2.0, cy - 2.0) * g.k;
+            for n in 0..8 {
+                let ang = t * 6.0 + n as f32 * std::f32::consts::TAU / 8.0;
+                let p = c + Vec2::new(ang.cos(), ang.sin()) * 6.0 * g.k;
+                g.p.circle_filled(p, 1.3 * g.k, a(accent, 0.15 + 0.85 * (n as f32 / 8.0)));
+            }
+            g.text_c(x + w / 2.0, cy + 6.0 + 8.0, "Chargement…", a(MUTED, 1.0));
+        }
+    }
+}
+
+fn scrollbar(g: &G, x: f32, y: f32, h: f32, scroll: usize, total: usize, rows: usize) {
+    if total <= rows {
+        return;
+    }
+    let thumb = (h * rows as f32 / total as f32).max(12.0);
+    let ty = y + (h - thumb) * scroll as f32 / (total - rows) as f32;
+    g.rrect(x, ty, 2.0, thumb, 1.0, a(MUTED, 0.6));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{BridgeConfig, Settings};
+    use crate::state::Role;
+    use tokio::sync::mpsc;
+
+    fn frame(pl: &Arc<Playlists>, ctx: &egui::Context, size: Vec2) -> bool {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        let mut closed = false;
+        let mut out = ctx.run_ui(input, |ui| closed = pl.ui(ui));
+        out.textures_delta.clear();
+        closed
+    }
+
+    #[tokio::test]
+    async fn window_renders_every_state_without_panicking_and_requests_the_data() {
+        let dir = std::env::temp_dir().join(format!("pl-ui-{}", crate::config::random_token(6)));
+        let mgr = Manager::new(tokio::runtime::Handle::current(), dir.clone(), BridgeConfig { port: 0, token: "t".into() }, Settings::default());
+        let pl = Playlists::new(mgr.clone(), CoverSet::new(tokio::runtime::Handle::current()));
+        let ctx = egui::Context::default();
+        let size = Vec2::new(645.0, 375.0);
+
+        // Brave pas connecté : message clair, aucune requête
+        assert!(!frame(&pl, &ctx, size));
+        // extension connectée : les playlists sont demandées
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        mgr.hub.register(Role::Extension, tx).unwrap();
+        while rx.try_recv().is_ok() {}
+        frame(&pl, &ctx, size);
+        let mut asked = Vec::new();
+        while let Ok(crate::state::Out::Text(t)) = rx.try_recv() {
+            asked.push(serde_json::from_str::<Value>(&t).unwrap());
+        }
+        assert!(asked.iter().any(|m| m["action"] == "getPlaylists" && m["provider"] == "deezer"), "{asked:?}");
+        // réception des playlists, sélection implicite impossible : « Choisis une playlist »
+        let items: Vec<Value> = (0..30).map(|i| json!({"id": format!("{}", 100 + i), "title": format!("Playlist {i}"), "cover": "https://cdn-images.dzcdn.net/images/playlist/x/250x250-000000-80-0-0.jpg", "count": i})).collect();
+        mgr.hub.from_extension(json!({"type": "playlists", "items": items}));
+        frame(&pl, &ctx, size);
+        pl.st.lock().unwrap().selected = Some("100".into());
+        frame(&pl, &ctx, size);
+        let tracks: Vec<Value> = (0..40).map(|i| json!({"id": format!("{i}"), "title": format!("Titre très long numéro {i} pour tester la troncature"), "artist": "Artiste, Autre", "duration": 200 + i, "cover": "https://cdn-images.dzcdn.net/images/cover/y/120x120-000000-80-0-0.jpg"})).collect();
+        mgr.hub.from_extension(json!({"type": "tracks", "playlistId": "100", "items": tracks}));
+        for size in [size, Vec2::new(430.0, 250.0), Vec2::new(1200.0, 500.0)] {
+            frame(&pl, &ctx, size);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn current_track_rule_matches_the_mod() {
+        let t = json!({"title": "Hello", "artist": "Adele, Someone"});
+        assert!(is_current(Some(&json!({"title": "hello", "artist": "Adele"})), &t));
+        assert!(!is_current(Some(&json!({"title": "Other", "artist": "Adele"})), &t));
+        assert!(!is_current(None, &t));
+        assert_eq!(fmt_dur(125.0), "2:05");
+    }
+}

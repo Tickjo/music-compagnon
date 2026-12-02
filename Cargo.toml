@@ -1,0 +1,48 @@
+[package]
+name = "music-compagnon"
+version = "1.3.0"
+edition = "2024"
+
+[dependencies]
+eframe = "0.37.0"
+futures-util = "0.3.34"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+rand = "0.8"
+raw-window-handle = "0.6"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
+tokio = { version = "1.54.1", features = ["full"] }
+tokio-tungstenite = "0.30.0"
+ttf-parser = "0.25.1"
+# Mises à jour : empreinte du fichier + signature de l'annonce (clé publique intégrée au programme)
+sha2 = "0.10"
+ed25519-dalek = "2"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["full", "test-util"] }
+
+# Téléchargement des pochettes (GUI). Windows : TLS natif (schannel, aucune dépendance C) ; ailleurs : rustls.
+[target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls"] }
+tray-icon = { version = "0.26.1", default-features = false }
+# API Windows directes (registre, UI Automation) : plus aucun processus reg.exe / PowerShell lancé en cachette
+windows = { version = "0.62", default-features = false, features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Registry", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+
+# Icône du .exe (build.rs)
+[build-dependencies]
+winresource = "0.1"
+
+[[bin]]
+name = "music-compagnon"
+path = "src/main.rs"
+
+# Outil de l'éditeur (jamais distribué) : génère la paire de clés et signe les annonces de mise à jour.
+[[bin]]
+name = "mc-release"
+path = "src/bin/mc-release.rs"

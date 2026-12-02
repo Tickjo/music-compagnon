@@ -1,0 +1,724 @@
+//! Gestionnaire de services : démarre / arrête RÉELLEMENT chaque fonctionnalité selon les interrupteurs.
+//!
+//! - Deezer (communication avec l'extension Brave) : les connexions d'extension sont refusées / fermées si OFF.
+//! - Minecraft : les connexions du mod sont refusées / fermées si OFF.
+//! - Le serveur local (port du bridge) n'est ouvert que si Deezer OU Minecraft est actif.
+//! - Discord : la tâche Rich Presence n'existe que si Discord est actif (OFF = statut vidé, plus aucune tentative de connexion).
+//! - Synchronisation : le flux Deezer → Discord n'existe que si elle est active ; le hub ne transmet plus l'état au mod si OFF.
+//! Chaque changement est sauvegardé immédiatement (compagnon.json / bridge.json).
+
+use crate::config::{self, BridgeConfig, Settings};
+use crate::discord::{self, presence};
+use crate::state::{Event, Flags, Hub};
+use crate::media::{self, MediaHandle, MediaStatus, SinkFactory};
+use crate::{autostart, bridge, feed};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::runtime::Handle;
+use tokio::task::{AbortHandle, JoinHandle};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feature {
+    Discord,
+    Minecraft,
+    /// Paroles synchronisées (service LRCLIB).
+    Lyrics,
+    /// Overlay musical Windows (fenêtre indépendante, gérée par l'interface).
+    Overlay,
+    /// Intégration multimédia native (SMTC) + titre de fenêtre.
+    Taskbar,
+    /// Plateforme YouTube (sélecteur, relais de l'extension).
+    Youtube,
+    /// Plateforme Twitch.
+    Twitch,
+}
+
+struct BridgeRun {
+    key: (u16, String),
+    task: JoinHandle<()>,
+}
+
+struct PresenterRun {
+    presenter: discord::Presenter,
+}
+
+#[derive(Default)]
+struct Services {
+    bridge: Option<BridgeRun>,
+    presenter: Option<PresenterRun>,
+    pool: discord::PresenterPool,
+    feed: Option<AbortHandle>,
+    lyrics: Option<AbortHandle>,
+    /// (poignée de fenêtre utilisée, session multimédia)
+    media: Option<(Option<usize>, MediaHandle)>,
+}
+
+pub struct Manager {
+    rt: Handle,
+    pub updater: Arc<crate::update::Updater>,
+    dir: PathBuf,
+    pub hub: Arc<Hub>,
+    settings: Mutex<Settings>,
+    bridge_cfg: Mutex<BridgeConfig>,
+    running: AtomicBool,
+    bound_port: Mutex<Option<u16>>,
+    svc: tokio::sync::Mutex<Services>,
+    /// Faux Discord pour les tests ; `None` en production (vrai Discord via IPC).
+    connector: Option<presence::Connector>,
+    /// Poignée (HWND) de la fenêtre principale, fournie par l'interface ; requise par SMTC sous Windows.
+    hwnd: Mutex<Option<usize>>,
+    /// Remplace la vraie session système dans les tests.
+    media_override: Mutex<Option<SinkFactory>>,
+    lyrics_fetcher: Mutex<Option<crate::lyrics::Fetcher>>,
+    media_status: Arc<Mutex<MediaStatus>>,
+    show_paused: Arc<std::sync::atomic::AtomicBool>,
+    pub hotkeys: Arc<crate::hotkeys::HotkeyService>,
+    extra_moving: AtomicBool,
+}
+
+impl Manager {
+    pub fn new(rt: Handle, dir: PathBuf, bridge_cfg: BridgeConfig, settings: Settings) -> Arc<Self> {
+        Self::build(rt, dir, bridge_cfg, settings, None)
+    }
+
+    pub fn with_connector(
+        rt: Handle,
+        dir: PathBuf,
+        bridge_cfg: BridgeConfig,
+        settings: Settings,
+        connector: presence::Connector,
+    ) -> Arc<Self> {
+        Self::build(rt, dir, bridge_cfg, settings, Some(connector))
+    }
+
+    fn build(
+        rt: Handle,
+        dir: PathBuf,
+        bridge_cfg: BridgeConfig,
+        settings: Settings,
+        connector: Option<presence::Connector>,
+    ) -> Arc<Self> {
+        let me = Arc::new(Self {
+            rt,
+            updater: crate::update::Updater::new(),
+            dir,
+            hub: Arc::new(Hub::new()),
+            running: AtomicBool::new(settings.autostart_services),
+            settings: Mutex::new(settings.sanitized()),
+            bridge_cfg: Mutex::new(bridge_cfg),
+            bound_port: Mutex::new(None),
+            svc: tokio::sync::Mutex::new(Services::default()),
+            connector,
+            hwnd: Mutex::new(None),
+            media_override: Mutex::new(None),
+            lyrics_fetcher: Mutex::new(None),
+            media_status: Arc::new(Mutex::new(MediaStatus::Off)),
+            show_paused: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            hotkeys: Arc::new(crate::hotkeys::HotkeyService::default()),
+            extra_moving: AtomicBool::new(false),
+        });
+        // Stream Deck : les interrupteurs demandés par le plugin passent par le même chemin que l'interface graphique.
+        let weak = Arc::downgrade(&me);
+        me.hub.set_feature_handler(Arc::new(move |id, v| match weak.upgrade() {
+            Some(m) => m.set_feature_by_id(id, v),
+            None => Err("unavailable".into()),
+        }));
+        let weak = Arc::downgrade(&me);
+        me.hub.set_deck_handler(Arc::new(move |msg| match weak.upgrade() {
+            Some(m) => m.deck_op(msg),
+            None => Err("unavailable".into()),
+        }));
+        me.hub.set_features(me.features_snapshot());
+        // La source peut changer d'elle-même (plusieurs plateformes actives, la dernière lancée l'emporte) : Discord doit alors
+        // passer sur l'application Discord de la nouvelle plateforme. La réconciliation ne fait rien si rien n'a changé.
+        let weak = Arc::downgrade(&me);
+        let mut events = me.hub.subscribe();
+        me.rt.spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(Event::Source(_)) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => match weak.upgrade() {
+                        Some(m) => m.reapply(),
+                        None => break,
+                    },
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+        me
+    }
+
+    /// État de tous les interrupteurs de « Fonctionnalités » (clés = `state::FEATURE_IDS`).
+    pub fn features_snapshot(&self) -> serde_json::Map<String, serde_json::Value> {
+        let s = self.settings();
+        let mut m = serde_json::Map::new();
+        for (k, v) in [
+            ("discord", s.discord_enabled),
+            ("minecraft", s.minecraft_enabled),
+            ("lyrics", s.lyrics_enabled),
+            ("overlay", s.overlay_enabled),
+            ("taskbar", s.taskbar_enabled),
+            ("autostart", s.autostart_services),
+            ("background", s.run_in_background),
+            ("windows", s.launch_with_windows),
+            ("youtube", s.youtube_enabled),
+            ("twitch", s.twitch_enabled),
+        ] {
+            m.insert(k.to_string(), serde_json::Value::Bool(v));
+        }
+        // Plateformes, options et réglages de l'overlay : l'état affiché par les touches du Stream Deck.
+        for p in crate::config::Platform::ALL {
+            m.insert(format!("platform_{}", p.id()), serde_json::Value::Bool(s.platform_allowed(p)));
+        }
+        for (k, v) in overlay_options(&s.overlay) {
+            m.insert(format!("opt_{k}"), serde_json::Value::Bool(v));
+        }
+        let round2 = |x: f32| serde_json::json!((f64::from(x) * 100.0).round() / 100.0);
+        m.insert("scale".into(), round2(s.overlay.scale));
+        m.insert("opacity".into(), round2(s.overlay.opacity));
+        m.insert("style".into(), serde_json::json!(s.overlay.style.id()));
+        m.insert("style_label".into(), serde_json::json!(s.overlay.style.label()));
+        m.insert("moving".into(), serde_json::Value::Bool(self.extra_moving.load(Ordering::SeqCst)));
+        m
+    }
+
+    /// Le mode « Déplacer l'overlay » est actif (publié par l'interface pour l'état de la touche du Stream Deck).
+    pub fn set_moving(&self, on: bool) {
+        if self.extra_moving.swap(on, Ordering::SeqCst) != on {
+            self.hub.set_features(self.features_snapshot());
+        }
+    }
+
+    /// Réglage riche demandé par le Stream Deck (`{"op": "platform" | "option" | "adjust" | "style" | "ui", …}`).
+    pub fn deck_op(self: &Arc<Self>, msg: &serde_json::Value) -> Result<(), String> {
+        use serde_json::Value;
+        let bad = || "invalid_command".to_string();
+        let str_of = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("");
+        let value = match msg.get("value") {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::Bool(b)) => Ok(Some(*b)),
+            Some(_) => Err(bad()),
+        }?;
+        match str_of("op") {
+            "platform" => {
+                let p = crate::config::Platform::ALL.into_iter().find(|p| p.id() == str_of("platform")).ok_or_else(bad)?;
+                let on = value.unwrap_or(!self.platform_enabled(p));
+                if self.set_platform_enabled(p, on) { Ok(()) } else { Err("last_platform".into()) }
+            }
+            "option" => {
+                let key = str_of("option").to_string();
+                let cur = overlay_options(&self.settings().overlay).into_iter().find(|(k, _)| *k == key).map(|(_, v)| v).ok_or_else(bad)?;
+                let on = value.unwrap_or(!cur);
+                self.update_overlay(|s| set_overlay_option(&mut s.overlay, &key, on));
+                Ok(())
+            }
+            "adjust" => {
+                let delta = msg.get("delta").and_then(Value::as_f64).filter(|d| d.is_finite() && d.abs() <= 1.0).ok_or_else(bad)? as f32;
+                let key = str_of("key");
+                if key != "scale" && key != "opacity" {
+                    return Err(bad());
+                }
+                self.update_overlay(|s| {
+                    let v = if key == "scale" { &mut s.overlay.scale } else { &mut s.overlay.opacity };
+                    *v = ((*v + delta) * 100.0).round() / 100.0;
+                });
+                Ok(())
+            }
+            "style" => {
+                let dir = msg.get("dir").and_then(Value::as_i64).filter(|d| *d == 1 || *d == -1).ok_or_else(bad)?;
+                self.update_overlay(|s| {
+                    let all = crate::config::OverlayStyle::ALL;
+                    let i = all.iter().position(|x| *x == s.overlay.style).unwrap_or(0) as i64;
+                    s.overlay.style = all[(i + dir).rem_euclid(all.len() as i64) as usize];
+                });
+                Ok(())
+            }
+            "ui" => {
+                use crate::state::UiRequest;
+                let st = self.settings();
+                match str_of("action") {
+                    "playlists" => self.hub.push_ui_request(UiRequest::Playlists),
+                    "move" => {
+                        if !st.overlay_enabled {
+                            return Err("overlay_off".into());
+                        }
+                        if st.overlay.drag_anywhere {
+                            return Err("drag_anywhere_on".into());
+                        }
+                        self.hub.push_ui_request(UiRequest::ToggleMove);
+                    }
+                    _ => return Err(bad()),
+                }
+                Ok(())
+            }
+            _ => Err(bad()),
+        }
+    }
+
+    /// Applique un interrupteur par son identifiant (`None` = inverser). Utilisé par le Stream Deck.
+    pub fn set_feature_by_id(self: &Arc<Self>, id: &str, value: Option<bool>) -> Result<(), String> {
+        let cur = self.features_snapshot().get(id).and_then(|v| v.as_bool()).ok_or_else(|| "invalid_command".to_string())?;
+        let on = value.unwrap_or(!cur);
+        match id {
+            "discord" => self.set_feature(Feature::Discord, on),
+            "minecraft" => self.set_feature(Feature::Minecraft, on),
+            "lyrics" => self.set_feature(Feature::Lyrics, on),
+            "overlay" => self.set_feature(Feature::Overlay, on),
+            "taskbar" => self.set_feature(Feature::Taskbar, on),
+            "autostart" => self.set_autostart_services(on),
+            "background" => self.update_overlay(|s| s.run_in_background = on),
+            "windows" => self.set_launch_with_windows(on)?,
+            "youtube" => self.set_feature(Feature::Youtube, on),
+            "twitch" => self.set_feature(Feature::Twitch, on),
+            _ => return Err("invalid_command".into()),
+        }
+        Ok(())
+    }
+
+    // ---------- lecture ----------
+    pub fn settings(&self) -> Settings {
+        self.settings.lock().unwrap().clone()
+    }
+    pub fn bridge_cfg(&self) -> BridgeConfig {
+        self.bridge_cfg.lock().unwrap().clone()
+    }
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+    /// Port réellement ouvert (None si le serveur local est fermé).
+    pub fn bound_port(&self) -> Option<u16> {
+        *self.bound_port.lock().unwrap()
+    }
+    pub fn dir(&self) -> &std::path::Path {
+        &self.dir
+    }
+    pub fn media_status(&self) -> MediaStatus {
+        self.media_status.lock().unwrap().clone()
+    }
+
+    // ---------- actions (appelées par l'interface ; sauvegarde automatique) ----------
+    fn save(&self) {
+        let s = self.settings();
+        if let Err(e) = config::save_settings(&self.dir, &s) {
+            tracing::warn!("sauvegarde des paramètres impossible : {e}");
+        }
+        self.hub.set_features(self.features_snapshot()); // Stream Deck : état des touches à jour
+    }
+
+    fn update<F: FnOnce(&mut Settings)>(self: &Arc<Self>, f: F) {
+        {
+            let mut g = self.settings.lock().unwrap();
+            f(&mut g);
+            // Au moins une plateforme active, plateforme préférée toujours active, identifiants Discord valides.
+            *g = g.clone().sanitized();
+        }
+        self.save();
+        self.sync_hotkeys();
+        self.reapply();
+    }
+
+    pub fn start(self: &Arc<Self>) {
+        self.hotkeys.install(Arc::downgrade(self));
+        self.sync_hotkeys();
+        self.reapply();
+    }
+
+    /// Enregistre auprès du système les raccourcis clavier des réglages.
+    fn sync_hotkeys(&self) {
+        self.hotkeys.set_bindings(crate::hotkeys::parse_bindings(&self.settings().hotkeys));
+    }
+
+    /// Raccourci d'une action (`None` ou vide = aucun). Une combinaison illisible est refusée.
+    pub fn set_hotkey(self: &Arc<Self>, action: &str, combo: Option<crate::hotkeys::Combo>) {
+        if !crate::hotkeys::is_action(action) {
+            return;
+        }
+        self.update(|s| match combo {
+            Some(c) => {
+                s.hotkeys.insert(action.to_string(), c.to_string());
+            }
+            None => {
+                s.hotkeys.remove(action);
+            }
+        });
+    }
+
+    pub fn set_hotkey_volume_step(self: &Arc<Self>, pct: u8) {
+        self.update(|s| s.hotkey_volume_step = pct);
+    }
+
+    /// Relance la réconciliation (aussi utilisé par « Réessayer » après une erreur de port).
+    pub fn reapply(self: &Arc<Self>) {
+        let me = self.clone();
+        self.rt.spawn(async move { me.apply().await });
+    }
+
+    pub fn set_running(self: &Arc<Self>, on: bool) {
+        self.running.store(on, Ordering::SeqCst);
+        self.reapply();
+    }
+
+    /// Une seule plateforme : elle devient la seule active (comportement historique « choix de la plateforme »).
+    pub fn set_platform(self: &Arc<Self>, p: crate::config::Platform) {
+        self.update(|s| {
+            s.deezer_enabled = p == crate::config::Platform::Deezer;
+            s.spotify_enabled = p == crate::config::Platform::Spotify;
+            s.youtube_enabled = p == crate::config::Platform::Youtube;
+            s.twitch_enabled = p == crate::config::Platform::Twitch;
+            s.platform = p;
+        });
+    }
+
+    /// Active / désactive une plateforme (plusieurs peuvent l'être en même temps). Refusé (`false`) si c'était la dernière active.
+    /// Appliqué tout de suite : source recalculée, extension / mod / Discord prévenus, sauvegardé.
+    pub fn set_platform_enabled(self: &Arc<Self>, p: crate::config::Platform, on: bool) -> bool {
+        let cur = self.settings();
+        if !on && cur.platform_allowed(p) && cur.active_platforms().len() <= 1 {
+            return false;
+        }
+        use crate::config::Platform;
+        self.update(|s| {
+            match p {
+                Platform::Deezer => s.deezer_enabled = on,
+                Platform::Spotify => s.spotify_enabled = on,
+                Platform::Youtube => s.youtube_enabled = on,
+                Platform::Twitch => s.twitch_enabled = on,
+            }
+            if on && !s.platform_allowed(s.platform) {
+                s.platform = p;
+            }
+        });
+        true
+    }
+
+    /// Une plateforme est-elle activée dans « Fonctionnalités » / le tableau de bord ?
+    pub fn platform_enabled(&self, p: crate::config::Platform) -> bool {
+        self.settings().platform_allowed(p)
+    }
+
+    pub fn set_feature(self: &Arc<Self>, f: Feature, on: bool) {
+        self.update(|s| match f {
+            Feature::Discord => s.discord_enabled = on,
+            Feature::Minecraft => s.minecraft_enabled = on,
+            Feature::Lyrics => s.lyrics_enabled = on,
+            Feature::Overlay => s.overlay_enabled = on,
+            Feature::Taskbar => s.taskbar_enabled = on,
+            Feature::Youtube => s.youtube_enabled = on,
+            Feature::Twitch => s.twitch_enabled = on,
+        });
+    }
+
+    /// Couleur du thème de l'application : sauvegardée tout de suite, sans toucher aux services.
+    pub fn update_theme(&self, preset: crate::config::ColorPreset, hue: f32) {
+        self.update_overlay(|s| {
+            s.theme_color = preset;
+            s.theme_hue = hue;
+        });
+    }
+
+    /// Réglages d'apparence de l'overlay : sauvegardés tout de suite, sans toucher aux autres services.
+    pub fn update_overlay<F: FnOnce(&mut Settings)>(&self, f: F) {
+        let before = self.settings();
+        let mut after = before.clone();
+        f(&mut after);
+        let after = after.sanitized();
+        if after != before {
+            *self.settings.lock().unwrap() = after;
+            self.save();
+        }
+    }
+
+    /// Fournie par l'interface au démarrage (nécessaire à SMTC sous Windows) : relance la réconciliation.
+    pub fn window_handle(&self) -> Option<usize> {
+        *self.hwnd.lock().unwrap()
+    }
+
+    pub fn set_window_handle(self: &Arc<Self>, hwnd: usize) {
+        *self.hwnd.lock().unwrap() = Some(hwnd);
+        self.reapply();
+    }
+
+    /// Tests : remplace le service de paroles par un faux.
+    pub fn set_lyrics_fetcher(&self, f: crate::lyrics::Fetcher) {
+        *self.lyrics_fetcher.lock().unwrap() = Some(f);
+    }
+
+    /// Tests : remplace la session système par un faux récepteur.
+    pub fn set_media_factory(&self, f: SinkFactory) {
+        *self.media_override.lock().unwrap() = Some(f);
+    }
+
+    pub fn set_autostart_services(self: &Arc<Self>, on: bool) {
+        self.update(|s| s.autostart_services = on);
+    }
+
+    /// Télécharge, vérifie et installe la mise à jour annoncée (en arrière-plan ; l'état est dans `updater.status()`).
+    pub fn install_update(self: &Arc<Self>, m: crate::update::Manifest) {
+        let me = self.clone();
+        self.rt.spawn(async move {
+            if let Err(e) = me.updater.install(&m).await {
+                tracing::warn!("mise à jour : {e}");
+            }
+        });
+    }
+
+    /// Recherche immédiate d'une mise à jour.
+    pub fn check_update_now(self: &Arc<Self>) {
+        let me = self.clone();
+        self.rt.spawn(async move {
+            me.updater.check().await;
+        });
+    }
+
+    pub fn set_check_updates(self: &Arc<Self>, on: bool) {
+        self.update(|s| s.check_updates = on);
+    }
+
+    pub fn set_launch_with_windows(self: &Arc<Self>, on: bool) -> Result<(), String> {
+        autostart::set(on)?;
+        self.update(|s| s.launch_with_windows = on);
+        Ok(())
+    }
+
+    pub fn set_discord_client_id(self: &Arc<Self>, id: String) {
+        let id = id.trim().to_string();
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return;
+        }
+        self.update(|s| s.discord_client_id = id);
+    }
+
+    /// Identifiant Discord propre à une plateforme (vide = utiliser l'identifiant principal). Sans effet pour Deezer.
+    pub fn set_discord_client_id_for(self: &Arc<Self>, p: crate::config::Platform, id: String) {
+        use crate::config::Platform;
+        let id = id.trim().to_string();
+        if !id.bytes().all(|b| b.is_ascii_digit()) {
+            return;
+        }
+        self.update(|s| match p {
+            Platform::Deezer => {}
+            Platform::Spotify => s.discord_client_id_spotify = id,
+            Platform::Youtube => s.discord_client_id_youtube = id,
+            Platform::Twitch => s.discord_client_id_twitch = id,
+        });
+    }
+
+    pub fn set_activity_type(self: &Arc<Self>, t: u8) {
+        self.update(|s| {
+            s.discord_activity_type = t;
+            s.discord_activity_types.clear(); // le choix global redevient valable pour toutes les plateformes
+        });
+    }
+
+    /// Type d'activité Discord d'UNE plateforme (0 Joue à, 2 Écoute, 3 Regarde).
+    pub fn set_activity_type_for(self: &Arc<Self>, p: crate::config::Platform, t: u8) {
+        if matches!(t, 0 | 2 | 3) {
+            self.update(|s| {
+                s.discord_activity_types.insert(p.id().to_string(), t);
+            });
+        }
+    }
+
+    pub fn set_discord_show_paused(self: &Arc<Self>, on: bool) {
+        self.update(|s| s.discord_show_paused = on);
+    }
+
+    pub fn set_bridge_port(self: &Arc<Self>, port: u16) -> Result<(), String> {
+        if port < 1024 {
+            return Err("le port doit être ≥ 1024".into());
+        }
+        let cfg = {
+            let mut b = self.bridge_cfg.lock().unwrap();
+            b.port = port;
+            b.clone()
+        };
+        config::save_bridge(&self.dir, &cfg).map_err(|e| e.to_string())?;
+        self.reapply();
+        Ok(())
+    }
+
+    /// Nouveau jeton : les clients connectés sont déconnectés ; le mod le relit seul, l'extension doit le recoller.
+    pub fn regenerate_token(self: &Arc<Self>) -> Result<(), String> {
+        let cfg = {
+            let mut b = self.bridge_cfg.lock().unwrap();
+            b.token = config::random_token(24);
+            b.clone()
+        };
+        config::save_bridge(&self.dir, &cfg).map_err(|e| e.to_string())?;
+        self.reapply();
+        Ok(())
+    }
+
+    /// Arrêt propre : coupe tout (statut Discord vidé, connexions fermées, port libéré).
+    pub async fn shutdown(self: &Arc<Self>) {
+        self.running.store(false, Ordering::SeqCst);
+        self.clone().apply().await;
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await; // laisse partir l'effacement Discord
+    }
+
+    // ---------- réconciliation : l'état réel des tâches suit les interrupteurs ----------
+    async fn apply(self: Arc<Self>) {
+        let mut svc = self.svc.lock().await;
+        let s = self.settings();
+        let flags = Flags {
+            running: self.is_running(),
+            deezer: true,
+            minecraft: s.minecraft_enabled,
+            discord: s.discord_enabled,
+            sync: true,
+        };
+        self.hub.set_flags(flags);
+        self.hub.set_active(&s.active_platforms(), s.platform);
+
+        // Serveur local du bridge : seulement si Deezer ou Minecraft est actif.
+        let bc = self.bridge_cfg();
+        let key = (bc.port, bc.token.clone());
+        let want_bridge = flags.deezer_on() || flags.minecraft_on();
+        if let Some(b) = &svc.bridge {
+            if !want_bridge || b.key != key {
+                let key_changed = b.key != key;
+                let b = svc.bridge.take().unwrap();
+                b.task.abort();
+                let _ = b.task.await; // attend la libération réelle du port
+                *self.bound_port.lock().unwrap() = None;
+                if key_changed {
+                    self.hub.disconnect_all();
+                }
+            }
+        }
+        if want_bridge && svc.bridge.is_none() {
+            match bridge::bind(bc.port).await {
+                Ok(l) => {
+                    let port = l.local_addr().map(|a| a.port()).unwrap_or(bc.port);
+                    *self.bound_port.lock().unwrap() = Some(port);
+                    self.hub.set_bridge_error(None);
+                    tracing::info!("serveur local démarré : ws://127.0.0.1:{port} (local uniquement)");
+                    let task = tokio::spawn(bridge::serve(self.hub.clone(), l, bc.token.clone()));
+                    svc.bridge = Some(BridgeRun { key, task });
+                }
+                Err(e) => {
+                    let msg = if e.kind() == std::io::ErrorKind::AddrInUse {
+                        format!("le port {} est déjà utilisé (autre instance, ou ancien bridge Node encore lancé ?)", bc.port)
+                    } else {
+                        format!("impossible d'ouvrir le port {} : {e}", bc.port)
+                    };
+                    tracing::error!("{msg}");
+                    self.hub.set_bridge_error(Some(msg));
+                }
+            }
+        } else if !want_bridge {
+            self.hub.set_bridge_error(None);
+        }
+
+        // Discord : une connexion par application Discord utile (une par plateforme active), toutes ouvertes en même temps.
+        // Changer de source ne coupe donc plus rien (Discord mettait plusieurs secondes à accepter une nouvelle connexion) :
+        // seule la connexion qui porte le statut change. Elles n'existent que si la fonctionnalité est active.
+        let want_discord = flags.discord_on();
+        let atype = s.discord_activity_type; // repli ; le type de chaque plateforme est fixé par le groupe (set_types)
+        let ids: Vec<(String, String)> =
+            self.hub.view().active.iter().map(|p| (p.label().to_string(), s.discord_id_for(*p).to_string())).collect();
+        if svc.presenter.as_ref().is_some() && !want_discord {
+            if let Some(f) = svc.feed.take() {
+                f.abort();
+            }
+            svc.presenter = None;
+            svc.pool.sync(Vec::new(), |_| unreachable!()); // ferme toutes les connexions (statut vidé)
+            tracing::info!("Discord arrêté");
+        }
+        if want_discord {
+            if svc.presenter.is_none() {
+                svc.presenter = Some(PresenterRun { presenter: discord::Presenter::pooled(svc.pool.clone()) });
+                tracing::info!("Discord démarré");
+            }
+            let hub = self.hub.clone();
+            let connector = self.connector.clone();
+            svc.pool.set_types(crate::config::Platform::ALL.iter().map(|p| (p.label().to_string(), s.activity_type_for(*p))).collect());
+            self.show_paused.store(s.discord_show_paused, std::sync::atomic::Ordering::Relaxed);
+            svc.pool.sync(ids, |id| match &connector {
+                Some(c) => presence::spawn(hub.clone(), c.clone(), atype),
+                None => discord::start(hub.clone(), id.to_string(), atype),
+            });
+        }
+
+        // Intégration multimédia du système : le thread/la session n'existent que si la fonctionnalité est active.
+        let hwnd = *self.hwnd.lock().unwrap();
+        let want_media = flags.running && s.taskbar_enabled && (!cfg!(windows) || hwnd.is_some());
+        if svc.media.as_ref().is_some_and(|(k, _)| !want_media || *k != hwnd) {
+            let (_, h) = svc.media.take().unwrap();
+            let _ = tokio::task::spawn_blocking(move || h.stop()).await;
+            *self.media_status.lock().unwrap() = MediaStatus::Off;
+        }
+        if want_media && svc.media.is_none() {
+            let factory = self.media_override.lock().unwrap().clone().unwrap_or_else(|| media::system_factory(hwnd));
+            svc.media = Some((hwnd, media::spawn(self.hub.clone(), factory, self.media_status.clone())));
+        }
+
+        // Paroles : la tâche n'existe que si la fonctionnalité est active (OFF = plus aucune requête, paroles retirées).
+        let want_lyrics = flags.running && s.lyrics_enabled;
+        if !want_lyrics {
+            if let Some(h) = svc.lyrics.take() {
+                h.abort();
+                self.hub.set_lyrics(None);
+                tracing::info!("paroles arrêtées");
+            }
+        } else if svc.lyrics.is_none() {
+            let f = self.lyrics_fetcher.lock().unwrap().clone().unwrap_or_else(crate::lyrics::lrclib_fetcher);
+            svc.lyrics = Some(crate::lyrics::spawn(&self.hub, f));
+            tracing::info!("paroles activées");
+        }
+
+        // Synchronisation Deezer → Discord.
+        let want_feed = svc.presenter.is_some() && flags.sync_on();
+        if !want_feed {
+            if let Some(f) = svc.feed.take() {
+                f.abort();
+                if let Some(p) = &svc.presenter {
+                    p.presenter.clear(); // plus de transmission : on ne laisse pas un ancien statut affiché
+                }
+                tracing::info!("synchronisation Discord arrêtée");
+            }
+        } else if svc.feed.is_none() {
+            let p = svc.presenter.as_ref().unwrap().presenter.clone();
+            svc.feed = Some(feed::spawn(&self.hub, p, self.show_paused.clone()));
+            tracing::info!("synchronisation Discord démarrée");
+        }
+    }
+}
+
+
+/// Options à interrupteur de l'overlay (identifiant, valeur) : toutes celles qu'on peut activer / désactiver.
+pub fn overlay_options(o: &crate::config::OverlayConfig) -> [(&'static str, bool); 12] {
+    [
+        ("animations", o.animations),
+        ("only_when_playing", o.only_when_playing),
+        ("show_cover", o.show_cover),
+        ("show_title", o.show_title),
+        ("show_artist", o.show_artist),
+        ("show_album", o.show_album),
+        ("show_progress", o.show_progress),
+        ("show_buttons", o.show_buttons),
+        ("show_service", o.show_service),
+        ("show_lyrics", o.show_lyrics),
+        ("clickable", o.clickable),
+        ("drag_anywhere", o.drag_anywhere),
+    ]
+}
+
+fn set_overlay_option(o: &mut crate::config::OverlayConfig, key: &str, on: bool) {
+    match key {
+        "animations" => o.animations = on,
+        "only_when_playing" => o.only_when_playing = on,
+        "show_cover" => o.show_cover = on,
+        "show_title" => o.show_title = on,
+        "show_artist" => o.show_artist = on,
+        "show_album" => o.show_album = on,
+        "show_progress" => o.show_progress = on,
+        "show_buttons" => o.show_buttons = on,
+        "show_service" => o.show_service = on,
+        "show_lyrics" => o.show_lyrics = on,
+        "clickable" => o.clickable = on,
+        "drag_anywhere" => o.drag_anywhere = on,
+        _ => {}
+    }
+}

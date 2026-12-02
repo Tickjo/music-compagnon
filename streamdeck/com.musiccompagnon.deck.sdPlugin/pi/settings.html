@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Music Compagnon</title>
+<style>
+  html, body { margin: 0; background: #2d2d2d; color: #d8d8d8; font: 11pt "Segoe UI", Arial, sans-serif; }
+  body { padding: 8px 12px 16px; }
+  .row { display: flex; align-items: center; margin: 8px 0; }
+  .row > label { width: 92px; flex: none; color: #9a9a9a; }
+  select, input[type=number] { flex: 1; background: #3a3a3a; color: #e8e8e8; border: 1px solid #555; border-radius: 3px; padding: 4px 6px; font: inherit; min-width: 0; }
+  input[type=number] { max-width: 90px; flex: none; }
+  .unit { margin-left: 6px; color: #9a9a9a; }
+  .hint { margin: 10px 0 0; color: #8a8a8a; font-size: 9.5pt; line-height: 1.4; }
+</style>
+</head>
+<body>
+<div id="form"></div>
+<script>
+'use strict';
+// Inspecteur de propriétés des touches « Music Compagnon » : une seule page, les champs dépendent de l'action.
+const FIELDS = {
+  platform: {
+    fields: [{ key: 'platform', label: 'Plateforme', type: 'select', def: 'deezer', options: [['deezer', 'Deezer'], ['spotify', 'Spotify'], ['youtube', 'YouTube'], ['twitch', 'Twitch']] }],
+    hint: "Un appui active ou désactive la plateforme choisie (au moins une doit rester active).",
+  },
+  overlayopt: {
+    fields: [{ key: 'option', label: 'Option', type: 'select', def: 'animations', options: [
+      ['animations', 'Animations'], ['only_when_playing', "Afficher seulement en lecture"], ['show_cover', 'Pochette'], ['show_title', 'Titre'],
+      ['show_artist', 'Artiste'], ['show_album', 'Album'], ['show_progress', 'Barre de progression'], ['show_buttons', 'Boutons'],
+      ['show_service', 'Service (Deezer…)'], ['show_lyrics', 'Paroles'], ['clickable', 'Overlay cliquable'], ['drag_anywhere', 'Déplacer en maintenant le clic gauche'] ] }],
+    hint: "Un appui active ou désactive l'option choisie de l'overlay.",
+  },
+  overlaysize: {
+    fields: [
+      { key: 'dir', label: 'Sens', type: 'select', def: 'up', options: [['up', 'Agrandir (+)'], ['down', 'Réduire (−)']] },
+      { key: 'step', label: 'Pas', type: 'number', def: 10, min: 1, max: 50, unit: '%' },
+    ],
+    hint: "Taille de l'overlay : de 60 % à 200 %. Mets une touche « Agrandir » et une touche « Réduire ».",
+  },
+  overlayopacity: {
+    fields: [
+      { key: 'dir', label: 'Sens', type: 'select', def: 'up', options: [['up', 'Augmenter (+)'], ['down', 'Diminuer (−)']] },
+      { key: 'step', label: 'Pas', type: 'number', def: 10, min: 1, max: 50, unit: '%' },
+    ],
+    hint: "Opacité de l'overlay : de 20 % à 100 %. Mets une touche « Augmenter » et une touche « Diminuer ».",
+  },
+  overlaystyle: {
+    fields: [{ key: 'dir', label: 'Sens', type: 'select', def: 'next', options: [['next', 'Style suivant'], ['prev', 'Style précédent']] }],
+    hint: "Compact, Minimaliste, Classique, Étendu, Moderne (en boucle).",
+  },
+  overlaymove: {
+    fields: [],
+    hint: "Active puis termine le mode déplacement de l'overlay. Disponible quand « Déplacer en maintenant le clic gauche » est désactivé et que l'overlay est activé.",
+  },
+  playlists: { fields: [], hint: "Ouvre le menu des playlists, ou le ramène au premier plan s'il est déjà ouvert." },
+  volup: { fields: [{ key: 'step', label: 'Pas', type: 'number', def: 10, min: 1, max: 50, unit: '%' }], hint: "De combien le volume change à chaque appui. L'overlay montre le niveau pendant un instant." },
+  voldown: { fields: [{ key: 'step', label: 'Pas', type: 'number', def: 10, min: 1, max: 50, unit: '%' }], hint: "De combien le volume change à chaque appui. L'overlay montre le niveau pendant un instant." },
+};
+
+let ws = null, uuid = null, kind = null, settings = {};
+
+function save() {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ event: 'setSettings', context: uuid, payload: settings }));
+}
+
+function build() {
+  const root = document.getElementById('form');
+  root.textContent = '';
+  const spec = FIELDS[kind];
+  if (!spec) { root.textContent = "Cette touche n'a pas d'option."; return; }
+  for (const f of spec.fields) {
+    const row = document.createElement('div'); row.className = 'row';
+    const lab = document.createElement('label'); lab.textContent = f.label; row.appendChild(lab);
+    let el;
+    if (f.type === 'select') {
+      el = document.createElement('select');
+      for (const [v, t] of f.options) { const o = document.createElement('option'); o.value = v; o.textContent = t; el.appendChild(o); }
+      el.value = f.options.some(([v]) => v === settings[f.key]) ? settings[f.key] : f.def;
+      el.onchange = () => { settings[f.key] = el.value; save(); };
+    } else {
+      el = document.createElement('input'); el.type = 'number'; el.min = f.min; el.max = f.max; el.step = 1;
+      const n = Number(settings[f.key]);
+      el.value = Number.isFinite(n) && n >= f.min && n <= f.max ? Math.round(n) : f.def;
+      el.onchange = () => {
+        let v = Math.round(Number(el.value));
+        if (!Number.isFinite(v)) v = f.def;
+        v = Math.max(f.min, Math.min(f.max, v));
+        el.value = v; settings[f.key] = v; save();
+      };
+    }
+    row.appendChild(el);
+    if (f.unit) { const u = document.createElement('span'); u.className = 'unit'; u.textContent = f.unit; row.appendChild(u); }
+    root.appendChild(row);
+  }
+  const h = document.createElement('p'); h.className = 'hint'; h.textContent = spec.hint; root.appendChild(h);
+}
+
+// Appelée par le logiciel Stream Deck.
+function connectElgatoStreamDeckSocket(port, propertyInspectorUUID, registerEvent, _info, actionInfo) {
+  uuid = propertyInspectorUUID;
+  let ai = {};
+  try { ai = JSON.parse(actionInfo); } catch (_) { /* ignore */ }
+  kind = String(ai.action || '').split('.').pop();
+  settings = (ai.payload && ai.payload.settings) || {};
+  ws = new WebSocket('ws://127.0.0.1:' + port);
+  ws.onopen = () => { ws.send(JSON.stringify({ event: registerEvent, uuid })); build(); };
+  ws.onmessage = (e) => {
+    let m; try { m = JSON.parse(e.data); } catch (_) { return; }
+    if (m.event === 'didReceiveSettings') { settings = (m.payload && m.payload.settings) || {}; build(); }
+  };
+}
+</script>
+</body>
+</html>

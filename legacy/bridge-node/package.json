@@ -1,0 +1,9 @@
+{
+  "name": "music-overlay-bridge",
+  "version": "1.0.0",
+  "description": "Bridge local WebSocket entre l'extension Brave (Deezer Web) et le mod Minecraft Music Overlay",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node test.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "ws": "^8.18.0" }
+}

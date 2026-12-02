@@ -1,0 +1,6 @@
+target/
+.git/
+*.log
+update_secret_key.txt
+target/
+update.json

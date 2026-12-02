@@ -1,0 +1,8 @@
+{
+  "name": "com.musiccompagnon.deck",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plugin Stream Deck pour Music Compagnon",
+  "license": "UNLICENSED",
+  "dependencies": { "ws": "8.23.0" }
+}

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#B26BFF"/>
+      <stop offset="1" stop-color="#5B2BD6"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <!-- casque -->
+  <path d="M52 150 V128 a76 76 0 0 1 152 0 V150" fill="none" stroke="#fff" stroke-width="14" stroke-linecap="round"/>
+  <rect x="40" y="140" width="34" height="62" rx="15" fill="#fff"/>
+  <rect x="182" y="140" width="34" height="62" rx="15" fill="#fff"/>
+  <!-- barres d'égaliseur -->
+  <g fill="#fff" opacity="0.95">
+    <rect x="94"  y="138" width="14" height="40" rx="7"/>
+    <rect x="115" y="116" width="14" height="84" rx="7"/>
+    <rect x="136" y="128" width="14" height="60" rx="7"/>
+    <rect x="157" y="146" width="14" height="30" rx="7"/>
+  </g>
+</svg>

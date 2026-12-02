@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Music Overlay</title>
+<style>
+  body { font: 13px system-ui, sans-serif; width: 300px; margin: 0; padding: 14px; background: #14141a; color: #e8e8ee; }
+  h1 { font-size: 15px; margin: 0 0 10px; }
+  label { display: block; margin: 10px 0 3px; color: #9a9aa8; }
+  input { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; border: 1px solid #333; background: #1d1d26; color: #fff; }
+  button { margin-top: 10px; padding: 6px 12px; border: 0; border-radius: 6px; background: #a238ff; color: #fff; cursor: pointer; }
+  button.sec { background: #2a2a36; margin-left: 6px; }
+  .row { display: flex; justify-content: space-between; margin: 4px 0; }
+  .ok { color: #5bd68a; } .ko { color: #ff7b7b; } .mut { color: #9a9aa8; }
+</style></head>
+<body>
+  <h1>Music Overlay</h1>
+  <div class="row"><span>Plateforme</span><span id="plat" class="mut">…</span></div>
+  <div class="row"><span>Bridge</span><span id="bridge" class="mut">…</span></div>
+  <div class="row"><span id="tablbl">Onglet</span><span id="tab" class="mut">…</span></div>
+  <div class="row"><span>Script de page</span><span id="hook" class="mut">…</span></div>
+  <div class="row"><span>Lecture</span><span id="track" class="mut">…</span></div>
+  <label for="token">Jeton Music Compagnon</label>
+  <input id="token" type="password" placeholder="Coller le jeton (Music Compagnon → Paramètres)" autocomplete="off">
+  <label for="port">Port</label>
+  <input id="port" type="number" min="1024" max="65535">
+  <button id="save">Enregistrer</button><button id="re" class="sec">Reconnecter</button>
+  <script src="popup.js"></script>
+</body></html>
