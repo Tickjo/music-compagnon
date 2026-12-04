@@ -5,8 +5,10 @@
 //! - Le serveur local (port du bridge) n'est ouvert que si Deezer OU Minecraft est actif.
 //! - Discord : la tâche Rich Presence n'existe que si Discord est actif (OFF = statut vidé, plus aucune tentative de connexion).
 //! - Synchronisation : le flux Deezer → Discord n'existe que si elle est active ; le hub ne transmet plus l'état au mod si OFF.
+//!
 //! Chaque changement est sauvegardé immédiatement (compagnon.json / bridge.json).
 
+use crate::LockExt as _;
 use crate::config::{self, BridgeConfig, Settings};
 use crate::discord::{self, presence};
 use crate::state::{Event, Flags, Hub};
@@ -278,23 +280,23 @@ impl Manager {
 
     // ---------- lecture ----------
     pub fn settings(&self) -> Settings {
-        self.settings.lock().unwrap().clone()
+        self.settings.relock().clone()
     }
     pub fn bridge_cfg(&self) -> BridgeConfig {
-        self.bridge_cfg.lock().unwrap().clone()
+        self.bridge_cfg.relock().clone()
     }
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
     }
     /// Port réellement ouvert (None si le serveur local est fermé).
     pub fn bound_port(&self) -> Option<u16> {
-        *self.bound_port.lock().unwrap()
+        *self.bound_port.relock()
     }
     pub fn dir(&self) -> &std::path::Path {
         &self.dir
     }
     pub fn media_status(&self) -> MediaStatus {
-        self.media_status.lock().unwrap().clone()
+        self.media_status.relock().clone()
     }
 
     // ---------- actions (appelées par l'interface ; sauvegarde automatique) ----------
@@ -308,7 +310,7 @@ impl Manager {
 
     fn update<F: FnOnce(&mut Settings)>(self: &Arc<Self>, f: F) {
         {
-            let mut g = self.settings.lock().unwrap();
+            let mut g = self.settings.relock();
             f(&mut g);
             // Au moins une plateforme active, plateforme préférée toujours active, identifiants Discord valides.
             *g = g.clone().sanitized();
@@ -424,29 +426,29 @@ impl Manager {
         f(&mut after);
         let after = after.sanitized();
         if after != before {
-            *self.settings.lock().unwrap() = after;
+            *self.settings.relock() = after;
             self.save();
         }
     }
 
     /// Fournie par l'interface au démarrage (nécessaire à SMTC sous Windows) : relance la réconciliation.
     pub fn window_handle(&self) -> Option<usize> {
-        *self.hwnd.lock().unwrap()
+        *self.hwnd.relock()
     }
 
     pub fn set_window_handle(self: &Arc<Self>, hwnd: usize) {
-        *self.hwnd.lock().unwrap() = Some(hwnd);
+        *self.hwnd.relock() = Some(hwnd);
         self.reapply();
     }
 
     /// Tests : remplace le service de paroles par un faux.
     pub fn set_lyrics_fetcher(&self, f: crate::lyrics::Fetcher) {
-        *self.lyrics_fetcher.lock().unwrap() = Some(f);
+        *self.lyrics_fetcher.relock() = Some(f);
     }
 
     /// Tests : remplace la session système par un faux récepteur.
     pub fn set_media_factory(&self, f: SinkFactory) {
-        *self.media_override.lock().unwrap() = Some(f);
+        *self.media_override.relock() = Some(f);
     }
 
     pub fn set_autostart_services(self: &Arc<Self>, on: bool) {
@@ -529,7 +531,7 @@ impl Manager {
             return Err("le port doit être ≥ 1024".into());
         }
         let cfg = {
-            let mut b = self.bridge_cfg.lock().unwrap();
+            let mut b = self.bridge_cfg.relock();
             b.port = port;
             b.clone()
         };
@@ -541,7 +543,7 @@ impl Manager {
     /// Nouveau jeton : les clients connectés sont déconnectés ; le mod le relit seul, l'extension doit le recoller.
     pub fn regenerate_token(self: &Arc<Self>) -> Result<(), String> {
         let cfg = {
-            let mut b = self.bridge_cfg.lock().unwrap();
+            let mut b = self.bridge_cfg.relock();
             b.token = config::random_token(24);
             b.clone()
         };
@@ -575,23 +577,22 @@ impl Manager {
         let bc = self.bridge_cfg();
         let key = (bc.port, bc.token.clone());
         let want_bridge = flags.deezer_on() || flags.minecraft_on();
-        if let Some(b) = &svc.bridge {
-            if !want_bridge || b.key != key {
+        if let Some(b) = &svc.bridge
+            && (!want_bridge || b.key != key) {
                 let key_changed = b.key != key;
                 let b = svc.bridge.take().unwrap();
                 b.task.abort();
                 let _ = b.task.await; // attend la libération réelle du port
-                *self.bound_port.lock().unwrap() = None;
+                *self.bound_port.relock() = None;
                 if key_changed {
                     self.hub.disconnect_all();
                 }
             }
-        }
         if want_bridge && svc.bridge.is_none() {
             match bridge::bind(bc.port).await {
                 Ok(l) => {
                     let port = l.local_addr().map(|a| a.port()).unwrap_or(bc.port);
-                    *self.bound_port.lock().unwrap() = Some(port);
+                    *self.bound_port.relock() = Some(port);
                     self.hub.set_bridge_error(None);
                     tracing::info!("serveur local démarré : ws://127.0.0.1:{port} (local uniquement)");
                     let task = tokio::spawn(bridge::serve(self.hub.clone(), l, bc.token.clone()));
@@ -642,15 +643,15 @@ impl Manager {
         }
 
         // Intégration multimédia du système : le thread/la session n'existent que si la fonctionnalité est active.
-        let hwnd = *self.hwnd.lock().unwrap();
+        let hwnd = *self.hwnd.relock();
         let want_media = flags.running && s.taskbar_enabled && (!cfg!(windows) || hwnd.is_some());
         if svc.media.as_ref().is_some_and(|(k, _)| !want_media || *k != hwnd) {
             let (_, h) = svc.media.take().unwrap();
             let _ = tokio::task::spawn_blocking(move || h.stop()).await;
-            *self.media_status.lock().unwrap() = MediaStatus::Off;
+            *self.media_status.relock() = MediaStatus::Off;
         }
         if want_media && svc.media.is_none() {
-            let factory = self.media_override.lock().unwrap().clone().unwrap_or_else(|| media::system_factory(hwnd));
+            let factory = self.media_override.relock().clone().unwrap_or_else(|| media::system_factory(hwnd));
             svc.media = Some((hwnd, media::spawn(self.hub.clone(), factory, self.media_status.clone())));
         }
 
@@ -663,7 +664,7 @@ impl Manager {
                 tracing::info!("paroles arrêtées");
             }
         } else if svc.lyrics.is_none() {
-            let f = self.lyrics_fetcher.lock().unwrap().clone().unwrap_or_else(crate::lyrics::lrclib_fetcher);
+            let f = self.lyrics_fetcher.relock().clone().unwrap_or_else(crate::lyrics::lrclib_fetcher);
             svc.lyrics = Some(crate::lyrics::spawn(&self.hub, f));
             tracing::info!("paroles activées");
         }

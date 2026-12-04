@@ -467,7 +467,10 @@ mod tests {
     #[test]
     fn screens_are_consistent_with_the_saved_setup_step() {
         // l'écran « terminé » est le dernier écran enregistré ; l'assistant fini vient après (valeur déjà écrite par les anciennes versions)
-        assert!(LAST_STEP < SETUP_DONE);
+        #[allow(clippy::assertions_on_constants)]
+        {
+            assert!(LAST_STEP < SETUP_DONE);
+        }
         assert_eq!((SCREEN_EXTENSION, SCREEN_LINK, SCREEN_OPTIONS, SCREEN_END), (0, 1, 2, 3));
         assert_eq!((pill_state(0, 1), pill_state(1, 1), pill_state(2, 1)), (2, 1, 0));
         assert_eq!(pill_state(3, 3), 1);

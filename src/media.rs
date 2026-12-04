@@ -243,11 +243,10 @@ pub fn system_factory(hwnd: Option<usize>) -> SinkFactory {
         .map_err(|e| format!("{e:?}"))?;
         controls
             .attach(move |ev| {
-                if let Some(cmd) = command_for(&ev) {
-                    if let Err(e) = hub.command_from_gui(cmd) {
+                if let Some(cmd) = command_for(&ev)
+                    && let Err(e) = hub.command_from_gui(cmd) {
                         tracing::debug!("commande du système ignorée : {e}");
                     }
-                }
             })
             .map_err(|e| format!("{e:?}"))?;
         Ok(Box::new(SystemSink { controls }) as Box<dyn Sink>)

@@ -1,1 +1,1 @@
-Mise à jour sur place (l'icône garde sa place sur le Bureau), recherche de mise à jour plus fréquente, réglages de démarrage déplacés dans Paramètres, nouveau README.
+Revue complète : réglages et jeton écrits sans risque de corruption, mises à jour mieux protégées, liens et images Discord restreints aux sites des plateformes, pochettes bornées, barre des tâches moins gourmande.

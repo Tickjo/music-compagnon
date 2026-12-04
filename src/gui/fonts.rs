@@ -3,6 +3,7 @@
 //! Seule l'overlay utilise la police choisie (famille egui nommée « overlay », avec la police par défaut en secours pour les
 //! caractères absents) : le reste de l'application garde sa police.
 
+use crate::LockExt as _;
 use eframe::egui::{self, FontData, FontDefinitions, FontFamily};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -126,7 +127,7 @@ pub fn ensure(ctx: &egui::Context, wanted: &str) -> bool {
         loaded: bool,
     }
     static ST: Mutex<State> = Mutex::new(State { applied: None, ready: false, pending: false, loaded: false });
-    let mut st = ST.lock().unwrap();
+    let mut st = ST.relock();
     if st.applied.as_deref() != Some(wanted) {
         let bytes = (!wanted.is_empty()).then(|| load(wanted)).flatten();
         st.loaded = bytes.is_some();

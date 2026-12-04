@@ -448,11 +448,10 @@ impl HotkeyService {
     /// Installe l'action à lancer quand un raccourci est pressé.
     pub fn install(self: &Arc<Self>, mgr: std::sync::Weak<Manager>) {
         let cb: Callback = Arc::new(move |id: &str| {
-            if let Some(m) = mgr.upgrade() {
-                if let Err(e) = perform(&m, id) {
+            if let Some(m) = mgr.upgrade()
+                && let Err(e) = perform(&m, id) {
                     tracing::debug!("raccourci « {id} » : {e}");
                 }
-            }
         });
         self.set_callback(cb.clone());
         #[cfg(windows)]

@@ -104,10 +104,7 @@ async fn connect(port: u16, role: &str) -> Ws {
 
 async fn next_json(w: &mut Ws) -> Value {
     loop {
-        match timeout(Duration::from_secs(3), w.next()).await.expect("timeout").expect("fermé").unwrap() {
-            Message::Text(t) => return serde_json::from_str(&t).unwrap(),
-            _ => {}
-        }
+        if let Message::Text(t) = timeout(Duration::from_secs(3), w.next()).await.expect("timeout").expect("fermé").unwrap() { return serde_json::from_str(&t).unwrap() }
     }
 }
 

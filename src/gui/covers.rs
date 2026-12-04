@@ -1,6 +1,7 @@
 //! Pochette courante, partagée entre le tableau de bord et l'overlay : UN téléchargement par morceau, quel que soit
 //! le nombre de fenêtres qui l'affichent (les textures egui sont communes à toutes les fenêtres).
 
+use crate::LockExt as _;
 use crate::cover::{self, Cover};
 use eframe::egui;
 use std::future::Future;
@@ -39,7 +40,7 @@ impl Covers {
 
     /// Texture de la pochette de `url` (None tant qu'elle n'est pas arrivée). Lance le téléchargement au changement d'adresse.
     pub fn texture(&self, ctx: &egui::Context, url: Option<&str>) -> Option<egui::TextureHandle> {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.relock();
         if g.url.as_deref() != url {
             g.url = url.map(str::to_string);
             g.tex = None;
@@ -48,13 +49,13 @@ impl Covers {
                 let (inner, ctx, fetch, u) = (self.inner.clone(), ctx.clone(), self.fetcher.clone(), u.to_string());
                 self.rt.spawn(async move {
                     let r = fetch(u.clone()).await;
-                    inner.lock().unwrap().pending = Some((u, r));
+                    inner.relock().pending = Some((u, r));
                     ctx.request_repaint(); // réveille toutes les fenêtres
                 });
             }
         }
-        if let Some((u, r)) = g.pending.take() {
-            if g.url.as_deref() == Some(u.as_str()) {
+        if let Some((u, r)) = g.pending.take()
+            && g.url.as_deref() == Some(u.as_str()) {
                 match r {
                     Ok(c) => {
                         let img = egui::ColorImage::from_rgba_unmultiplied([c.width, c.height], &c.rgba);
@@ -63,7 +64,6 @@ impl Covers {
                     Err(e) => tracing::debug!("pochette indisponible : {e}"),
                 }
             }
-        }
         g.tex.clone()
     }
 }
@@ -95,7 +95,7 @@ impl CoverSet {
 
     /// Texture de la pochette (None tant qu'elle n'est pas arrivée, ou si elle est indisponible).
     pub fn texture(&self, ctx: &egui::Context, url: &str) -> Option<egui::TextureHandle> {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.relock();
         for (u, r) in std::mem::take(&mut g.ready) {
             let slot = match r {
                 Ok(c) => Slot::Ready(ctx.load_texture(format!("cover-{u}"), egui::ColorImage::from_rgba_unmultiplied([c.width, c.height], &c.rgba), egui::TextureOptions::LINEAR)),
@@ -119,7 +119,7 @@ impl CoverSet {
         self.rt.spawn(async move {
             let _permit = gate.acquire_owned().await.ok();
             let r = cover::fetch(&u).await;
-            inner.lock().unwrap().ready.push((u, r));
+            inner.relock().ready.push((u, r));
             ctx.request_repaint();
         });
         None
@@ -132,7 +132,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn red() -> Cover {
-        Cover { width: 2, height: 2, rgba: vec![255, 0, 0, 255].repeat(4) }
+        Cover { width: 2, height: 2, rgba: [255, 0, 0, 255].repeat(4) }
     }
 
     #[tokio::test(flavor = "multi_thread")]

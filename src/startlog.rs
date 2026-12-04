@@ -25,11 +25,10 @@ pub fn utc(secs: u64) -> String {
 /// Ajoute une ligne au journal (les erreurs d'écriture sont ignorées : ce journal ne doit jamais gêner le démarrage).
 pub fn note(dir: &Path, msg: &str) {
     let path = dir.join("startup.log");
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES) {
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            let _ = std::fs::write(&path, &text[text.len() / 2..].split_once('\n').map_or("", |(_, rest)| rest));
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES)
+        && let Ok(text) = std::fs::read_to_string(&path) {
+            let _ = std::fs::write(&path, text[text.len() / 2..].split_once('\n').map_or("", |(_, rest)| rest));
         }
-    }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(f, "{} UTC  {msg}", utc(now));

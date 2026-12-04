@@ -1,6 +1,8 @@
 # Compile l'exécutable Windows (tests inclus) et le JAR du mod.
 name: build
 on: [push, workflow_dispatch]
+permissions:
+  contents: read
 jobs:
   windows-exe:
     runs-on: windows-latest

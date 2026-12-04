@@ -1,6 +1,7 @@
 //! Hub central : seul endroit qui connaît les extensions et les mods connectés, et qui garde le dernier état musical.
 //! Deezer n'est donc lu qu'UNE fois (par l'extension) puis distribué à tous les clients.
 
+use crate::LockExt as _;
 use crate::config::Platform;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -254,7 +255,7 @@ impl Hub {
     }
 
     pub fn status(&self) -> Status {
-        Self::status_locked(&self.inner.lock().unwrap())
+        Self::status_locked(&self.inner.relock())
     }
 
     fn lyrics_msg(l: &Option<(String, std::sync::Arc<crate::lyrics::Lines>)>) -> String {
@@ -267,7 +268,7 @@ impl Hub {
 
     /// Publie (ou retire) les paroles du morceau en cours ; le mod les reçoit si la synchronisation est active.
     pub fn set_lyrics(&self, l: Option<(String, std::sync::Arc<crate::lyrics::Lines>)>) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.relock();
         if g.lyrics.is_none() && l.is_none() {
             return;
         }
@@ -297,11 +298,11 @@ impl Hub {
 
     /// Plateforme SOURCE en cours.
     pub fn platform(&self) -> Platform {
-        self.inner.lock().unwrap().platform
+        self.inner.relock().platform
     }
 
     pub fn active_platforms(&self) -> Vec<Platform> {
-        self.inner.lock().unwrap().active.clone()
+        self.inner.relock().active.clone()
     }
 
     /// Choisit la source parmi les plateformes actives :
@@ -385,7 +386,7 @@ impl Hub {
         if active.is_empty() {
             active.push(Platform::Deezer);
         }
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.relock();
         if g.active == active && g.preferred == preferred {
             return;
         }
@@ -427,7 +428,7 @@ impl Hub {
 
     /// Enregistre un client authentifié ; renvoie son identifiant, ou `None` si cette fonctionnalité est désactivée.
     pub fn register(&self, role: Role, tx: mpsc::UnboundedSender<Out>) -> Option<u64> {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.relock();
         let f = g.flags();
         if (role == Role::Mod && !f.minecraft_on()) || (role != Role::Mod && !f.deezer_on()) {
             return None;
@@ -468,7 +469,7 @@ impl Hub {
     }
 
     pub fn unregister(&self, role: Role, id: u64) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.relock();
         match role {
             Role::Mod => {
                 g.mods.remove(&id);
@@ -493,7 +494,7 @@ impl Hub {
         if !matches!(t, "state" | "playlists" | "tracks" | "result") {
             return;
         }
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.relock();
         if !g.flags().deezer_on() {
             return;
         }
@@ -531,14 +532,13 @@ impl Hub {
         let text = msg.to_string();
         if t == "playlists" {
             g.gui_playlists = msg.get("items").cloned();
-        } else if t == "tracks" {
-            if let (Some(pid), Some(items)) = (msg.get("playlistId").and_then(Value::as_str), msg.get("items")) {
+        } else if t == "tracks"
+            && let (Some(pid), Some(items)) = (msg.get("playlistId").and_then(Value::as_str), msg.get("items")) {
                 if g.gui_tracks.len() >= 64 {
                     g.gui_tracks.clear();
                 }
                 g.gui_tracks.insert(pid.to_string(), items.clone());
             }
-        }
         if t == "result" {
             let id = msg.get("id").and_then(Value::as_str).unwrap_or("");
             // Résultat d'une commande Stream Deck : renvoyé uniquement aux Stream Deck (préfixe retiré).
@@ -598,7 +598,7 @@ impl Hub {
 
     /// Applique de nouveaux interrupteurs : ferme réellement les connexions des fonctionnalités désactivées.
     pub fn set_flags(&self, new: Flags) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.relock();
         let old = g.flags();
         if old == new && g.flags.is_some() {
             return;
@@ -634,7 +634,7 @@ impl Hub {
 
     /// Ferme toutes les connexions (ex. jeton régénéré : les clients doivent se ré-authentifier).
     pub fn disconnect_all(&self) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.relock();
         let mut all: Vec<_> = g.exts.drain().collect();
         all.extend(g.mods.drain());
         all.extend(g.decks.drain());
@@ -646,11 +646,11 @@ impl Hub {
     }
 
     pub fn set_bridge_error(&self, e: Option<String>) {
-        self.inner.lock().unwrap().bridge_error = e;
+        self.inner.relock().bridge_error = e;
     }
 
     pub fn view(&self) -> View {
-        let g = self.inner.lock().unwrap();
+        let g = self.inner.relock();
         View {
             flags: g.flags(),
             status: Self::status_locked(&g),
@@ -684,7 +684,7 @@ impl Hub {
     /// Commande venue de l'interface graphique (lecture / pause / suivant / précédent / volume / position / playlists).
     /// Renvoie l'identifiant de la commande ; son résultat (ou l'échec côté extension) se lit avec [`Hub::gui_result`].
     pub fn gui_request(&self, mut msg: Value) -> Result<String, &'static str> {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.relock();
         if !g.flags().deezer_on() {
             return Err("communication Deezer désactivée");
         }
@@ -724,29 +724,29 @@ impl Hub {
     /// Lecture / pause selon l'état AFFICHÉ de la source (ordre explicite, jamais « inverser » : un inverseur envoyé deux fois
     /// de suite, ou sur un état périmé, annulait le premier).
     pub fn toggle_from_gui(&self) -> Result<(), &'static str> {
-        let playing = self.inner.lock().unwrap().last_state.as_ref().and_then(|s| s.get("playing")).and_then(Value::as_bool).unwrap_or(false);
+        let playing = self.inner.relock().last_state.as_ref().and_then(|s| s.get("playing")).and_then(Value::as_bool).unwrap_or(false);
         self.command_from_gui(json!({ "action": if playing { "pause" } else { "play" } }))
     }
 
     /// Résultat d'une commande de l'interface (None = pas encore de réponse).
     pub fn gui_result(&self, id: &str) -> Option<Result<(), String>> {
-        self.inner.lock().unwrap().gui_results.get(id).cloned()
+        self.inner.relock().gui_results.get(id).cloned()
     }
 
     /// Dernières playlists reçues de Deezer (tableau JSON `[{id,title,cover,count}]`), s'il y en a.
     /// Oublie les playlists et titres mémorisés (bouton « Réessayer » de la fenêtre des playlists).
     pub fn clear_gui_cache(&self) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.relock();
         g.gui_playlists = None;
         g.gui_tracks.clear();
     }
 
     pub fn gui_playlists(&self) -> Option<Value> {
-        self.inner.lock().unwrap().gui_playlists.clone()
+        self.inner.relock().gui_playlists.clone()
     }
 
     pub fn gui_tracks(&self, playlist_id: &str) -> Option<Value> {
-        self.inner.lock().unwrap().gui_tracks.get(playlist_id).cloned()
+        self.inner.relock().gui_tracks.get(playlist_id).cloned()
     }
 
     /// Commande venant d'un mod : validée puis transmise aux extensions.
@@ -754,7 +754,7 @@ impl Hub {
         if msg.get("type").and_then(Value::as_str) != Some("cmd") {
             return;
         }
-        let g = self.inner.lock().unwrap();
+        let g = self.inner.relock();
         let reply = |error: &str| {
             if let Some(tx) = g.mods.get(&from) {
                 let _ = tx.send(Out::Text(
@@ -785,7 +785,7 @@ impl Hub {
         if msg.get("type").and_then(Value::as_str) != Some("cmd") {
             return;
         }
-        let g = self.inner.lock().unwrap();
+        let g = self.inner.relock();
         let reply = |error: &str| {
             if let Some(tx) = g.decks.get(&from) {
                 let _ = tx.send(Out::Text(
@@ -820,14 +820,14 @@ impl Hub {
 
     /// Installe la fonction qui applique un réglage riche demandé par le Stream Deck (fournie par le gestionnaire).
     pub fn set_deck_handler(&self, h: DeckHandler) {
-        self.inner.lock().unwrap().deck_handler = Some(h);
+        self.inner.relock().deck_handler = Some(h);
     }
 
     /// `{"type":"deck","id":…,"op":…,…}` : réglage riche (plateforme, option d'overlay, taille, style, action de l'interface).
     fn deck_op(&self, from: u64, msg: &Value) {
         let id = msg.get("id").cloned().unwrap_or(Value::Null);
         let (handler, tx) = {
-            let g = self.inner.lock().unwrap();
+            let g = self.inner.relock();
             (g.deck_handler.clone(), g.decks.get(&from).cloned())
         };
         let Some(tx) = tx else { return };
@@ -845,11 +845,11 @@ impl Hub {
 
     /// Fonction appelée quand l'interface doit se redessiner tout de suite (demande du Stream Deck, volume…).
     pub fn set_waker(&self, f: std::sync::Arc<dyn Fn() + Send + Sync>) {
-        self.inner.lock().unwrap().waker = Some(f);
+        self.inner.relock().waker = Some(f);
     }
 
     fn wake(&self) {
-        let w = self.inner.lock().unwrap().waker.clone();
+        let w = self.inner.relock().waker.clone();
         if let Some(w) = w {
             w();
         }
@@ -857,34 +857,34 @@ impl Hub {
 
     /// Demande à l'interface graphique de faire quelque chose (ouvrir les playlists, déplacer l'overlay).
     pub fn push_ui_request(&self, r: UiRequest) {
-        self.inner.lock().unwrap().ui_requests.push_back(r);
+        self.inner.relock().ui_requests.push_back(r);
         self.wake();
     }
 
     /// Demandes en attente (vidées à chaque appel) : lues par la fenêtre principale à chaque image.
     pub fn take_ui_requests(&self) -> Vec<UiRequest> {
-        self.inner.lock().unwrap().ui_requests.drain(..).collect()
+        self.inner.relock().ui_requests.drain(..).collect()
     }
 
     /// Le volume vient d'être changé depuis le Stream Deck : l'overlay doit l'afficher un instant.
     /// Fait apparaître la barre de volume de l'overlay pendant `VOLUME_FLASH`.
     pub fn flash_volume(&self) {
-        self.inner.lock().unwrap().volume_flash = Some(std::time::Instant::now());
+        self.inner.relock().volume_flash = Some(std::time::Instant::now());
         self.wake();
     }
 
     pub fn volume_flash(&self) -> bool {
-        self.inner.lock().unwrap().volume_flash.is_some_and(|t| t.elapsed() < VOLUME_FLASH)
+        self.inner.relock().volume_flash.is_some_and(|t| t.elapsed() < VOLUME_FLASH)
     }
 
     /// Installe la fonction qui applique un interrupteur demandé par le Stream Deck (fournie par le gestionnaire).
     pub fn set_feature_handler(&self, h: FeatureHandler) {
-        self.inner.lock().unwrap().feature_handler = Some(h);
+        self.inner.relock().feature_handler = Some(h);
     }
 
     /// Publie l'état des interrupteurs ; les Stream Deck connectés sont prévenus s'il a changé.
     pub fn set_features(&self, f: serde_json::Map<String, Value>) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.relock();
         if g.features == f {
             return;
         }
@@ -905,7 +905,7 @@ impl Hub {
             Some(_) => Err("invalid_command"),
         };
         let (handler, tx) = {
-            let g = self.inner.lock().unwrap();
+            let g = self.inner.relock();
             (g.feature_handler.clone(), g.decks.get(&from).cloned())
         };
         let Some(tx) = tx else { return };
@@ -931,7 +931,7 @@ impl Hub {
     }
 
     pub fn set_discord_connected(&self, on: bool) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.relock();
         g.discord_links = usize::from(on);
         if g.discord != on {
             g.discord = on;
@@ -942,7 +942,7 @@ impl Hub {
     /// Une connexion Discord s'ouvre (`up`) ou se ferme. Plusieurs peuvent coexister (une par application Discord) : l'état
     /// « Discord connecté » est vrai tant qu'au moins une est ouverte.
     pub fn discord_link(&self, up: bool) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.relock();
         g.discord_links = if up { g.discord_links + 1 } else { g.discord_links.saturating_sub(1) };
         let on = g.discord_links > 0;
         if g.discord != on {
@@ -952,7 +952,7 @@ impl Hub {
     }
 
     pub fn last_state(&self) -> Option<Value> {
-        self.inner.lock().unwrap().last_state.clone()
+        self.inner.relock().last_state.clone()
     }
 }
 

@@ -1,5 +1,6 @@
 //! Test de bout en bout du plugin Stream Deck : VRAI bridge Rust + VRAI plugin Node (streamdeck/…/bin/plugin.js)
 //! + faux logiciel Stream Deck (streamdeck/tests/fake-streamdeck.js) + fausse extension Brave.
+//!
 //! Ignoré (avec message) si Node.js n'est pas installé. Ne remplace PAS un essai sur un vrai Stream Deck.
 
 use futures_util::{SinkExt, StreamExt};

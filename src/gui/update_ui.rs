@@ -25,19 +25,17 @@ impl GuiApp {
                             install = Some(m.clone());
                         }
                     }
-                    Status::Installed(_) => {
-                        if ui.button("Redémarrer maintenant").clicked() {
+                    Status::Installed(_)
+                        if ui.button("Redémarrer maintenant").clicked() => {
                             restart = true;
                         }
-                    }
                     _ => {}
                 });
             });
-            if let Status::Available(m) = &status {
-                if !m.notes.trim().is_empty() {
+            if let Status::Available(m) = &status
+                && !m.notes.trim().is_empty() {
                     ui.label(RichText::new(m.notes.trim()).color(TEXT_DIM).size(13.0));
                 }
-            }
         });
         ui.add_space(8.0);
         if let Some(m) = install {

@@ -66,14 +66,13 @@ impl Feed {
 
         // Saut de position (seek, répétition du même titre) → on renvoie pour recaler la barre Discord.
         let mut resync = false;
-        if let Some((t, ts)) = self.last_pos {
-            if playing && total > 0.0 {
+        if let Some((t, ts)) = self.last_pos
+            && playing && total > 0.0 {
                 let expected = t + (now - ts) as f64 / 1000.0;
                 if (cur - expected).abs() > RESYNC_THRESHOLD_S {
                     resync = true;
                 }
             }
-        }
         self.last_pos = Some((cur, now));
 
         let key = format!("{title}|{artist}|{playing}");
@@ -90,7 +89,7 @@ impl Feed {
         self.presenter.set(PresenceData {
             track: title,
             artist,
-            source: crate::config::Platform::of_state(&s).label().into(),
+            source: crate::config::Platform::of_state(s).label().into(),
             is_playing: playing,
             album_art: cover,
             current_time: cur,

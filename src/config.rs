@@ -608,17 +608,33 @@ impl Default for Settings {
     }
 }
 
+/// Écriture ATOMIQUE : le contenu complet est écrit dans un fichier voisin puis renommé par-dessus l'ancien. Une coupure ou un
+/// plantage en cours d'écriture laisse donc l'ancienne version intacte (avant : fichier tronqué, réglages ou jeton perdus).
 fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
+    use std::io::Write;
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner()); // un seul écrivain à la fois (même fichier temporaire)
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let tmp = path.with_extension("json.tmp");
+    let result = (|| {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600); // jamais lisible par les autres, même un instant
+        }
+        let mut f = opts.open(&tmp)?;
+        f.write_all(content.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    std::fs::write(path, content)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
+    result
 }
 
 /// Charge (ou crée au premier lancement) `bridge.json`.
@@ -656,7 +672,12 @@ pub fn save_bridge(dir: &Path, b: &BridgeConfig) -> std::io::Result<()> {
 pub fn load_settings(dir: &Path) -> std::io::Result<Settings> {
     let file = dir.join("compagnon.json");
     let raw = std::fs::read_to_string(&file).ok();
-    let mut s: Settings = raw.as_deref().and_then(|t| serde_json::from_str::<Settings>(t).ok()).unwrap_or_default().sanitized();
+    let parsed = raw.as_deref().map(serde_json::from_str::<Settings>);
+    if matches!(parsed, Some(Err(_))) {
+        // fichier illisible : on en garde une copie avant qu'il ne soit réécrit avec les valeurs par défaut
+        let _ = std::fs::copy(&file, dir.join("compagnon.json.illisible"));
+    }
+    let mut s: Settings = parsed.and_then(Result::ok).unwrap_or_default().sanitized();
     // Installation déjà utilisée avant l'assistant de première installation : on ne le lui impose pas.
     let legacy = raw.as_deref().is_some_and(|t| !t.contains("setup_step"));
     if legacy {
@@ -846,5 +867,36 @@ mod tests {
         assert!(old.drag_anywhere && old.font.is_empty(), "un ancien fichier de réglages reste lisible");
         let long = OverlayConfig { font: format!("  {}  ", "x".repeat(500)), ..OverlayConfig::default() }.sanitized();
         assert_eq!(long.font.len(), 120);
+    }
+
+    #[test]
+    fn writes_are_atomic_and_leave_no_temp_file() {
+        let dir = std::env::temp_dir().join(format!("mc-cfg-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        save_settings(&dir, &Settings::default()).unwrap();
+        let s = Settings { discord_enabled: false, ..Settings::default() };
+        save_settings(&dir, &s).unwrap();
+        assert!(!load_settings(&dir).unwrap().discord_enabled);
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(names, vec!["compagnon.json".to_string()], "aucun fichier temporaire ne reste : {names:?}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.join("compagnon.json")).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unreadable_settings_file_is_kept_aside() {
+        let dir = std::env::temp_dir().join(format!("mc-cfg-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("compagnon.json"), "{ ceci n'est pas du json").unwrap();
+        let s = load_settings(&dir).unwrap();
+        assert_eq!(s.setup_step, SETUP_DONE, "installation existante : l'assistant n'est pas relancé");
+        assert_eq!(std::fs::read_to_string(dir.join("compagnon.json.illisible")).unwrap(), "{ ceci n'est pas du json");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

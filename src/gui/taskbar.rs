@@ -313,11 +313,10 @@ impl Taskbar {
     /// État de la barre, relu au plus toutes les 500 ms.
     fn env(&self) -> Option<Env> {
         let mut g = self.sh.env.lock().unwrap();
-        if let Some((t, e)) = *g {
-            if t.elapsed() < Duration::from_millis(500) {
+        if let Some((t, e)) = *g
+            && t.elapsed() < Duration::from_millis(500) {
                 return Some(Env { icons: live_icons(), ..e });
             }
-        }
         let e = query_env();
         *g = e.map(|e| (Instant::now(), e));
         e
@@ -667,8 +666,9 @@ fn icon_extent(buttons: impl IntoIterator<Item = (i32, i32)>) -> Option<(i32, i3
 /// par seconde, dans un fil de l'application : aucun processus PowerShell n'est lancé. Sans résultat, le panneau garde sa place demandée.
 #[cfg(windows)]
 mod icons {
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Mutex, Once};
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
     use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, TreeScope_Descendants};
     use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
@@ -676,6 +676,13 @@ mod icons {
 
     static RANGE: Mutex<Option<(i32, i32)>> = Mutex::new(None);
     static START: Once = Once::new();
+    /// Dernier appel de `range()` (ms depuis 1970) : sans demande récente (fonction désactivée), l'observateur ne lit plus la barre.
+    static LAST_USE: AtomicU64 = AtomicU64::new(0);
+    const IDLE_AFTER_MS: u64 = 3_000;
+
+    fn now_ms() -> u64 {
+        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    }
     type Waker = Box<dyn Fn() + Send + Sync>;
     static WAKE: Mutex<Option<Waker>> = Mutex::new(None);
 
@@ -727,11 +734,16 @@ mod icons {
             };
             let mut failures = 0u32;
             loop {
+                if now_ms().saturating_sub(LAST_USE.load(Ordering::Relaxed)) > IDLE_AFTER_MS {
+                    // personne ne lit l'étendue (panneau désactivé) : pas de lecture, pas de charge sur l'explorateur
+                    std::thread::sleep(Duration::from_millis(500));
+                    continue;
+                }
                 match read(&uia) {
                     Ok(r) => {
                         failures = 0;
                         publish(r);
-                        std::thread::sleep(Duration::from_millis(200));
+                        std::thread::sleep(Duration::from_millis(300));
                     }
                     Err(_) => {
                         // barre absente (explorateur redémarré…) : on réessaie, de moins en moins souvent
@@ -746,6 +758,7 @@ mod icons {
 
     /// Dernière étendue connue (lance l'observateur au premier appel).
     pub fn range() -> Option<(i32, i32)> {
+        LAST_USE.store(now_ms(), Ordering::Relaxed);
         START.call_once(|| {
             std::thread::spawn(watch);
         });

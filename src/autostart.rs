@@ -3,11 +3,10 @@
 /// Au lancement : si « Lancer avec Windows » est actif, ré-inscrit l'emplacement ACTUEL de l'exécutable. Répare une entrée
 /// devenue fausse (programme déplacé ou renommé, nouvelle version à un autre endroit) ou retirée (nettoyeur, antivirus).
 pub fn refresh(enabled: bool) {
-    if enabled {
-        if let Err(e) = set(true) {
+    if enabled
+        && let Err(e) = set(true) {
             tracing::warn!("démarrage avec Windows : {e}");
         }
-    }
 }
 
 /// Commande inscrite au démarrage de Windows : `--minimized` lance l'application masquée dans la zone de notification.

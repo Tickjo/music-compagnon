@@ -469,7 +469,7 @@ pub fn measure_minimal(painter: &egui::Painter, cfg: &OverlayConfig, np: &NowPla
 pub fn draw(ui: &mut egui::Ui, origin: Pos2, sc: f32, size: (f32, f32), al: f32, inp: &Input, fx: &mut Fx, out: &mut Vec<Act>) {
     let painter = ui.painter().clone();
     let tint = Tint::of(inp.cfg, inp.now_ms);
-    let mut cv = Canvas { ui, painter, origin, sc, live: inp.live, family: inp.family.clone(), tint, size: size };
+    let mut cv = Canvas { ui, painter, origin, sc, live: inp.live, family: inp.family.clone(), tint, size };
     let (w, h) = (size.0 as i32, size.1 as i32);
     let anim = inp.cfg.animations;
     let pal = inp.pal;
@@ -480,11 +480,10 @@ pub fn draw(ui: &mut egui::Ui, origin: Pos2, sc: f32, size: (f32, f32), al: f32,
             cv.icon(Icon::Note, 13, h / 2, 10, a3(cv.acc(13.0, (h / 2) as f32), al));
             let t = cv.fit(&inp.status.text, (w - 30) as f32);
             cv.text(24.0, ((h - 8) / 2) as f32, &t, a3(if inp.status.ok { OK } else { MUTED }, al));
-            if let Some(r) = cv.hit(PANEL, 0.0, 0.0, w as f32, h as f32) {
-                if r.clicked() || r.secondary_clicked() {
+            if let Some(r) = cv.hit(PANEL, 0.0, 0.0, w as f32, h as f32)
+                && (r.clicked() || r.secondary_clicked()) {
                     out.push(Act::Menu);
                 }
-            }
         } else {
             cv.icon(Icon::Note, 20, 20, 14, a3(cv.acc(20.0, 20.0), al));
             let t = cv.fit("Music Compagnon", (w - 36 - 40) as f32);
@@ -581,8 +580,8 @@ fn button(cv: &mut Canvas, fx: &mut Fx, inp: &Input, out: &mut Vec<Act>, id: usi
         lerp(MUTED, TEXT, hv)
     };
     cv.icon(icon, bx + size / 2, by + size / 2, is, a3(fg, al));
-    if let Some(r) = resp {
-        if r.clicked() {
+    if let Some(r) = resp
+        && r.clicked() {
             match id {
                 PREV => out.push(Act::Prev),
                 PLAY => out.push(Act::Toggle),
@@ -596,7 +595,6 @@ fn button(cv: &mut Canvas, fx: &mut Fx, inp: &Input, out: &mut Vec<Act>, id: usi
                 _ => {}
             }
         }
-    }
 }
 
 /// Barre de progression cliquable + temps écoulé / durée. `glow` : tête lumineuse (style moderne).
@@ -620,13 +618,11 @@ fn progress(cv: &mut Canvas, fx: &mut Fx, c: &Ctx, out: &mut Vec<Act>, bx: i32, 
 }
 
 fn seek_click(cv: &Canvas, c: &Ctx, out: &mut Vec<Act>, resp: Option<egui::Response>, bx: i32, bw: i32) {
-    if let Some(r) = resp {
-        if (r.clicked() || r.drag_stopped()) && c.np.can_seek && c.np.duration > 0.0 {
-            if let Some(f) = cv.frac_x(&r, bx as f32, bw as f32) {
+    if let Some(r) = resp
+        && (r.clicked() || r.drag_stopped()) && c.np.can_seek && c.np.duration > 0.0
+            && let Some(f) = cv.frac_x(&r, bx as f32, bw as f32) {
                 out.push(Act::Seek(f as f64 * c.np.duration));
             }
-        }
-    }
 }
 
 pub fn fmt_time(sec: f64) -> String {
@@ -819,13 +815,11 @@ fn extended(cv: &mut Canvas, fx: &mut Fx, c: &Ctx, out: &mut Vec<Act>) {
 }
 
 fn volume_click(cv: &Canvas, c: &Ctx, out: &mut Vec<Act>, resp: Option<egui::Response>, x: i32, w: i32) {
-    if let Some(r) = resp {
-        if (r.clicked() || r.dragged()) && c.np.can_volume {
-            if let Some(f) = cv.frac_x(&r, x as f32, w as f32) {
+    if let Some(r) = resp
+        && (r.clicked() || r.dragged()) && c.np.can_volume
+            && let Some(f) = cv.frac_x(&r, x as f32, w as f32) {
                 out.push(Act::Volume(f as f64));
             }
-        }
-    }
 }
 
 // ── Moderne ──────────────────────────────────────────────────────────────────
@@ -934,14 +928,12 @@ fn volume_popup(cv: &mut Canvas, fx: &mut Fx, c: &Ctx, out: &mut Vec<Act>) {
     cv.bar(vx + 22, vy + vh / 2 - 2, vw - 36, 4, frac, pal.track, if can { Fill::Accent } else { Fill::Solid(MUTED) }, hv, al);
     let label = if can { format!("{}", (frac * 100.0).round() as i32) } else { "–".into() };
     cv.text((vx + vw - 12 - if can && frac >= 0.995 { 4 } else { 0 }) as f32, (vy + 5) as f32, &label, a3(MUTED, al));
-    if let Some(r) = region {
-        if (r.clicked() || r.dragged()) && can && fx.vol_open {
-            if let Some(f) = cv.frac_x(&r, (vx + 22) as f32, (vw - 36) as f32) {
+    if let Some(r) = region
+        && (r.clicked() || r.dragged()) && can && fx.vol_open
+            && let Some(f) = cv.frac_x(&r, (vx + 22) as f32, (vw - 36) as f32) {
                 out.push(Act::Volume(f as f64));
                 fx.vol_opened_ms = c.inp.now_ms;
             }
-        }
-    }
 }
 
 #[cfg(test)]

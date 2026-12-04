@@ -9,6 +9,7 @@
 //! Remplacement : un exécutable en cours d'exécution ne peut pas être écrasé mais peut être renommé : l'ancien devient
 //! `<nom>.old` (supprimé au lancement suivant), le nouveau prend sa place, puis le programme se relance.
 
+use crate::LockExt as _;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -54,7 +55,7 @@ pub fn hex(bytes: &[u8]) -> String {
 
 pub fn unhex(s: &str) -> Option<Vec<u8>> {
     let s = s.trim();
-    if s.len() % 2 != 0 || !s.is_ascii() {
+    if !s.len().is_multiple_of(2) || !s.is_ascii() {
         return None;
     }
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
@@ -88,7 +89,12 @@ pub fn verify_manifest(m: &Manifest, key: &[u8; 32]) -> Result<(), String> {
 
 /// L'adresse de téléchargement doit être en https (http seulement vers la machine locale, pour les tests).
 pub fn url_allowed(url: &str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost")
+    let Ok(u) = reqwest::Url::parse(url) else { return false };
+    match u.scheme() {
+        "https" => u.host_str().is_some(),
+        "http" => matches!(u.host_str(), Some("127.0.0.1" | "localhost")),
+        _ => false,
+    }
 }
 
 /// Vérifie l'empreinte du fichier téléchargé.
@@ -108,9 +114,11 @@ fn sibling(exe: &Path, ext: &str) -> PathBuf {
     exe.with_file_name(name)
 }
 
-/// Prépare la nouvelle version dans le dossier temporaire (rien n'est touché à côté de l'ancien exécutable).
-pub fn stage(bytes: &[u8], version: &str) -> Result<PathBuf, String> {
-    let path = std::env::temp_dir().join(format!("{STAGE_PREFIX}{version}.exe"));
+/// Prépare la nouvelle version dans `dir` (dossier de l'application : un exécutable lancé depuis %TEMP% est plus mal vu des
+/// antivirus). Rien n'est touché à côté de l'ancien exécutable.
+pub fn stage(bytes: &[u8], version: &str, dir: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("dossier de mise à jour impossible ({}) : {e}", dir.display()))?;
+    let path = dir.join(format!("{STAGE_PREFIX}{version}.exe"));
     std::fs::write(&path, bytes).map_err(|e| format!("écriture impossible ({}) : {e}", path.display()))?;
     #[cfg(unix)]
     {
@@ -152,6 +160,11 @@ pub fn apply_in_place(staged: &Path, target: &Path, wait: Duration) -> Result<()
 /// l'ancienne instance fermée, puis relance le programme. Renvoie le code de sortie.
 pub fn run_helper(target: &Path, log: impl Fn(&str)) -> i32 {
     let Ok(staged) = std::env::current_exe() else { return 1 };
+    // garde-fous : la cible doit être un fichier existant, et jamais cette copie préparée elle-même
+    if !target.is_file() || target == staged {
+        log(&format!("mise à jour : cible invalide ({})", target.display()));
+        return 2;
+    }
     log(&format!("mise à jour : remplacement de {}", target.display()));
     let res = apply_in_place(&staged, target, Duration::from_secs(60));
     match &res {
@@ -167,7 +180,9 @@ pub fn cleanup_old(exe: &Path) {
     let _ = std::fs::remove_file(sibling(exe, ".old"));
     let _ = std::fs::remove_file(sibling(exe, ".new"));
     let me = std::env::current_exe().ok();
-    if let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) {
+    // dossier actuel + dossier temporaire (copies laissées par une version précédente)
+    for dir in [crate::config::config_dir().join("update"), std::env::temp_dir()] {
+        let Ok(rd) = std::fs::read_dir(dir) else { continue };
         for e in rd.flatten() {
             let p = e.path();
             let name = e.file_name().to_string_lossy().to_string();
@@ -198,7 +213,9 @@ pub struct Updater {
     exe: Option<PathBuf>,
     version: String,
     status: Mutex<Status>,
-    staged: Mutex<Option<PathBuf>>,
+    /// Version préparée : chemin + empreinte attendue (revérifiée juste avant de la lancer).
+    staged: Mutex<Option<(PathBuf, String)>>,
+    stage_dir: PathBuf,
     http: reqwest::Client,
 }
 
@@ -206,12 +223,19 @@ impl Updater {
     /// Configuration intégrée au programme (adresse + clé publique) ; vide = mises à jour désactivées.
     pub fn new() -> Arc<Self> {
         let key = unhex(KEY_FILE).and_then(|b| b.try_into().ok());
-        Self::with(URL_FILE.trim().to_string(), key, std::env::current_exe().ok(), CURRENT_VERSION.to_string())
+        let mut up = Self::build(URL_FILE.trim().to_string(), key, std::env::current_exe().ok(), CURRENT_VERSION.to_string());
+        up.stage_dir = crate::config::config_dir().join("update");
+        Arc::new(up)
     }
 
+    /// Comme `new`, avec des valeurs au choix (tests) ; la version préparée va dans le dossier temporaire.
     pub fn with(url: String, key: Option<[u8; 32]>, exe: Option<PathBuf>, version: String) -> Arc<Self> {
+        Arc::new(Self::build(url, key, exe, version))
+    }
+
+    fn build(url: String, key: Option<[u8; 32]>, exe: Option<PathBuf>, version: String) -> Self {
         let http = reqwest::Client::builder().timeout(Duration::from_secs(120)).user_agent(format!("MusicCompagnon/{version}")).connect_timeout(Duration::from_secs(15)).build().expect("client http");
-        Arc::new(Self { url, key, exe, version, status: Mutex::new(Status::Idle), staged: Mutex::new(None), http })
+        Self { url, key, exe, version, status: Mutex::new(Status::Idle), staged: Mutex::new(None), stage_dir: std::env::temp_dir(), http }
     }
 
     /// Adresse et clé renseignées ?
@@ -224,11 +248,11 @@ impl Updater {
     }
 
     pub fn status(&self) -> Status {
-        self.status.lock().unwrap().clone()
+        self.status.relock().clone()
     }
 
     fn set(&self, s: Status) {
-        *self.status.lock().unwrap() = s;
+        *self.status.relock() = s;
     }
 
     /// Lit l'annonce ; met à jour l'état (`Available` si une version plus récente est publiée).
@@ -269,6 +293,9 @@ impl Updater {
         let exe = self.exe.clone().ok_or("chemin de l'exécutable inconnu")?;
         // l'annonce est revérifiée : l'état en mémoire n'est pas une preuve
         verify_manifest(m, &self.key.ok_or("clé publique absente")?)?;
+        if !is_newer(&m.version, &self.version) {
+            return Err("cette version n'est pas plus récente que la version installée".into());
+        }
         if !url_allowed(&m.url) {
             return Err("adresse de téléchargement non sécurisée (https obligatoire)".into());
         }
@@ -286,12 +313,12 @@ impl Updater {
                 return Err("fichier trop volumineux".into());
             }
             verify_payload(m, &bytes)?;
-            stage(&bytes, &m.version)
+            stage(&bytes, &m.version, &self.stage_dir)
         }
         .await;
         match &res {
             Ok(p) => {
-                *self.staged.lock().unwrap() = Some(p.clone());
+                *self.staged.relock() = Some((p.clone(), m.sha256.trim().to_ascii_lowercase()));
                 self.set(Status::Installed(m.version.clone()));
             }
             Err(e) => self.set(Status::Error(e.clone())),
@@ -303,7 +330,14 @@ impl Updater {
     /// place, puis relance le programme. L'appelant ferme ensuite l'application.
     pub fn relaunch(&self) -> Result<(), String> {
         let exe = self.exe.as_ref().ok_or("chemin de l'exécutable inconnu")?;
-        let staged = self.staged.lock().unwrap().clone().ok_or("aucune mise à jour préparée")?;
+        let (staged, sha) = self.staged.relock().clone().ok_or("aucune mise à jour préparée")?;
+        // le dossier temporaire est modifiable par d'autres programmes : on revérifie l'empreinte juste avant de lancer
+        let bytes = std::fs::read(&staged).map_err(|e| format!("version préparée illisible : {e}"))?;
+        if !sha256_hex(&bytes).eq_ignore_ascii_case(&sha) {
+            let _ = std::fs::remove_file(&staged);
+            return Err("la version préparée a été modifiée : mise à jour annulée".into());
+        }
+        drop(bytes);
         std::process::Command::new(&staged).arg("--apply-update").arg(exe).spawn().map(|_| ()).map_err(|e| format!("relance impossible : {e}"))
     }
 
@@ -417,6 +451,27 @@ mod tests {
     }
 
     #[test]
+    fn helper_refuses_a_missing_target_and_itself() {
+        let missing = std::env::temp_dir().join("mc-absent-target.exe");
+        assert_eq!(run_helper(&missing, |_| {}), 2);
+        let me = std::env::current_exe().unwrap();
+        assert_eq!(run_helper(&me, |_| {}), 2, "ne s'écrase jamais lui-même");
+    }
+
+    #[test]
+    fn download_urls_are_strictly_checked() {
+        assert!(url_allowed("https://github.com/x/y/releases/download/v1/a.exe"));
+        assert!(url_allowed("http://127.0.0.1:8080/a.exe"));
+        assert!(url_allowed("http://localhost/a.exe"));
+        assert!(!url_allowed("http://127.0.0.1.evil.example/a.exe"), "faux hôte local");
+        assert!(!url_allowed("http://localhost.evil.example/a.exe"));
+        assert!(!url_allowed("http://github.com/a.exe"));
+        assert!(!url_allowed("ftp://github.com/a.exe"));
+        assert!(!url_allowed("file:///c:/a.exe"));
+        assert!(!url_allowed("n'importe quoi"));
+    }
+
+    #[test]
     fn apply_in_place_overwrites_the_same_file_and_cleans_up() {
         let dir = std::env::temp_dir().join(format!("mc-upd-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -492,7 +547,7 @@ mod tests {
         assert_eq!(m.version, "1.3.0");
         up.install(&m).await.unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"v1.2", "l'exécutable n'est pas touché avant le redémarrage");
-        let staged = up.staged.lock().unwrap().clone().expect("version préparée");
+        let (staged, _) = up.staged.relock().clone().expect("version préparée");
         assert_eq!(std::fs::read(&staged).unwrap(), payload);
         assert!(matches!(up.status(), Status::Installed(v) if v == "1.3.0"));
         apply_in_place(&staged, &exe, Duration::from_secs(1)).unwrap();

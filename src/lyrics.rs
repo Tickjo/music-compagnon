@@ -6,6 +6,7 @@
 //! n'a besoin d'internet. Sans paroles synchronisées (ou service injoignable) : rien n'est affiché, sans erreur.
 //! Seules les paroles horodatées sont gérées : sans horodatage on ne peut pas savoir quelle ligne afficher.
 
+use crate::LockExt as _;
 use crate::state::{Event, Hub};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -77,7 +78,7 @@ fn parse_stamp(s: &str) -> Option<f64> {
     let (m, sec) = s.split_once(':')?;
     let m: u32 = m.trim().parse().ok()?;
     let sec: f64 = sec.trim().replace(',', ".").parse().ok()?;
-    (sec.is_finite() && (0.0..60.0).contains(&sec) && m < 1000).then(|| m as f64 * 60.0 + sec)
+    (sec.is_finite() && (0.0..60.0).contains(&sec) && m < 1000).then_some(m as f64 * 60.0 + sec)
 }
 
 /// Indice de la ligne en cours à l'instant `pos` (None avant la première ligne).
@@ -123,11 +124,10 @@ pub fn lrclib_fetcher() -> Fetcher {
             if q.duration > 0 {
                 p.push(("duration", q.duration.to_string()));
             }
-            if let Some(v) = get("https://lrclib.net/api/get", p).await {
-                if let Some(s) = v.get("syncedLyrics").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+            if let Some(v) = get("https://lrclib.net/api/get", p).await
+                && let Some(s) = v.get("syncedLyrics").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
                     return Some(s.to_string());
                 }
-            }
             let v = get("https://lrclib.net/api/search", vec![("track_name", q.title.clone()), ("artist_name", q.artist.clone())]).await?;
             v.as_array()?
                 .iter()
@@ -180,7 +180,7 @@ pub fn spawn(hub: &Arc<Hub>, fetcher: Fetcher) -> AbortHandle {
             current_key = key.as_ref().map(|k| k.0.clone());
             hub.set_lyrics(None);
             let Some((k, q)) = key else { continue };
-            let hit = cache.lock().unwrap().get(&k).cloned();
+            let hit = cache.relock().get(&k).cloned();
             if let Some(l) = hit {
                 hub.set_lyrics(Some((k, l)));
                 continue;
@@ -190,7 +190,7 @@ pub fn spawn(hub: &Arc<Hub>, fetcher: Fetcher) -> AbortHandle {
             pending = Some(Guard(tokio::spawn(async move {
                 let lines = fetcher2(q).await.map(|s| parse_lrc(&s)).filter(|l| !l.is_empty()).map(Arc::new);
                 if let Some(l) = lines {
-                    let mut c = cache2.lock().unwrap();
+                    let mut c = cache2.relock();
                     if c.len() >= CACHE_MAX {
                         c.clear();
                     }

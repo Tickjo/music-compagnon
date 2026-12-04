@@ -1,5 +1,8 @@
 //! Music Compagnon — cœur de l'application (indépendant de toute interface graphique).
 
+// Fonctions de dessin egui (nombreux paramètres de géométrie) et types d'erreur des bibliothèques : lints de style sans bug.
+#![allow(clippy::too_many_arguments, clippy::type_complexity, clippy::result_large_err)]
+
 pub mod autostart;
 pub mod bridge;
 pub mod config;
@@ -38,3 +41,15 @@ pub fn now_ms() -> i64 {
 
 pub const NEVER_MS: i64 = -1_000_000_000_000;
 
+
+/// Verrou « résistant » : si un fil a paniqué en tenant un `Mutex`, les autres continuent avec la dernière valeur
+/// au lieu de paniquer en chaîne (une seule erreur ne doit pas faire tomber toute l'application).
+pub trait LockExt<T> {
+    fn relock(&self) -> std::sync::MutexGuard<'_, T>;
+}
+
+impl<T> LockExt<T> for std::sync::Mutex<T> {
+    fn relock(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}

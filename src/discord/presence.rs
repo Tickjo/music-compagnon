@@ -5,6 +5,7 @@
 //! rattrapé (temps écoulé ajouté à la position). Après échec : 2 nouvelles tentatives. Nouveau par rapport à Node :
 //! reconnexion automatique si Discord est fermé puis rouvert ; l'état courant est alors ré-appliqué.
 
+use crate::LockExt as _;
 use super::ipc::{BoxTransport, IpcConn, IpcError};
 use crate::now_ms;
 use crate::NEVER_MS;
@@ -70,7 +71,7 @@ impl PresenterPool {
     /// Met à jour l'association plateforme → application et la liste des connexions ; `make` crée celles qui manquent.
     /// Les connexions devenues inutiles sont fermées (leur statut est vidé).
     pub fn sync(&self, ids: Vec<(String, String)>, mut make: impl FnMut(&str) -> Presenter) {
-        let mut g = self.0.lock().unwrap();
+        let mut g = self.0.relock();
         g.ids = ids.iter().cloned().collect();
         let wanted: std::collections::HashSet<&str> = ids.iter().map(|(_, id)| id.as_str()).collect();
         g.conns.retain(|id, _| wanted.contains(id.as_str()));
@@ -88,7 +89,7 @@ impl PresenterPool {
     /// Types d'activité par plateforme. Un changement est appliqué tout de suite au statut affiché.
     pub fn set_types(&self, types: std::collections::HashMap<String, u8>) {
         let resend = {
-            let mut g = self.0.lock().unwrap();
+            let mut g = self.0.relock();
             if g.types == types {
                 return;
             }
@@ -101,19 +102,18 @@ impl PresenterPool {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.lock().unwrap().conns.is_empty()
+        self.0.relock().conns.is_empty()
     }
 
     fn set(&self, mut d: PresenceData) {
-        let mut g = self.0.lock().unwrap();
+        let mut g = self.0.relock();
         d.activity_type = g.types.get(&d.source).copied().or(d.activity_type);
         g.last = Some(d.clone());
         let Some(id) = g.ids.get(&d.source).or_else(|| g.conns.keys().next()).cloned() else { return };
-        if let Some(prev) = g.holder.clone().filter(|h| *h != id) {
-            if let Some(p) = g.conns.get(&prev) {
+        if let Some(prev) = g.holder.clone().filter(|h| *h != id)
+            && let Some(p) = g.conns.get(&prev) {
                 p.clear(); // l'ancienne application ne garde jamais un statut
             }
-        }
         if let Some(p) = g.conns.get(&id) {
             p.set(d);
             g.holder = Some(id);
@@ -121,7 +121,7 @@ impl PresenterPool {
     }
 
     fn clear(&self) {
-        let mut g = self.0.lock().unwrap();
+        let mut g = self.0.relock();
         g.last = None;
         for p in g.conns.values() {
             p.clear();
@@ -166,6 +166,7 @@ pub struct TestRx(mpsc::UnboundedReceiver<Op>);
 #[cfg(test)]
 impl TestRx {
     /// Renvoie Some(Some(data)) pour un Set, Some(None) pour un Clear, None s'il n'y a rien.
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Option<Option<PresenceData>> {
         match self.0.try_recv() {
             Ok(Op::Set(d)) => Some(Some(d)),
@@ -213,13 +214,13 @@ pub fn build_activity(d: &PresenceData, elapsed_since_queued: f64, wall_ms: i64,
         "state": if d.is_playing { truncate128(&d.artist) } else { truncate128(&paused_line(d)) },
         "instance": false,
         "assets": {
-            "large_image": d.album_art.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "music".into()),
+            "large_image": d.album_art.clone().filter(|s| crate::cover::allowed(s)).unwrap_or_else(|| "music".into()),
             "large_text": if d.source.is_empty() { "Musique" } else { d.source.as_str() },
             "small_image": if d.is_playing { "playing" } else { "paused" },
             "small_text": if d.is_playing { "▶ En lecture" } else { "⏸ En pause" },
         },
     });
-    if let Some(u) = d.url.as_deref().filter(|u| (u.starts_with("https://") || u.starts_with("http://")) && u.len() <= 512) {
+    if let Some(u) = d.url.as_deref().filter(|u| crate::cover::link_allowed(u)) {
         a["details_url"] = json!(u); // le titre devient un lien
         a["assets"]["large_url"] = json!(u); // la pochette aussi
     }
@@ -352,7 +353,7 @@ mod tests {
             artist: "Artiste".into(),
             source: "Deezer".into(),
             is_playing: playing,
-            album_art: Some("https://cdn.example/c.jpg".into()),
+            album_art: Some("https://cdn-images.dzcdn.net/c.jpg".into()),
             current_time: cur,
             total_duration: total,
             url: None,
@@ -367,7 +368,7 @@ mod tests {
         assert_eq!(a["details"], "Titre");
         assert_eq!(a["state"], "Artiste");
         assert_eq!(a["instance"], false);
-        assert_eq!(a["assets"]["large_image"], "https://cdn.example/c.jpg");
+        assert_eq!(a["assets"]["large_image"], "https://cdn-images.dzcdn.net/c.jpg");
         assert_eq!(a["assets"]["small_image"], "playing");
         // position 30 + 2 s de retard rattrapé
         assert_eq!(a["timestamps"]["start"], 1_000_000 - 32_000);
@@ -427,7 +428,7 @@ mod tests {
         settle().await;
         tokio::time::advance(Duration::from_millis(1)).await;
         settle().await;
-        assert_eq!(rx.0.lock().unwrap().len(), 1, "premier envoi immédiat");
+        assert_eq!(rx.0.relock().len(), 1, "premier envoi immédiat");
         // Trois changements rapides : un seul envoi, avec le DERNIER état, et pas avant 3,5 s.
         p.set(data("B", true, 0.0, 100.0));
         p.set(data("C", true, 0.0, 100.0));
@@ -435,10 +436,10 @@ mod tests {
         settle().await;
         tokio::time::advance(Duration::from_millis(3000)).await;
         settle().await;
-        assert_eq!(rx.0.lock().unwrap().len(), 1, "pas d'envoi avant 3,5 s");
+        assert_eq!(rx.0.relock().len(), 1, "pas d'envoi avant 3,5 s");
         tokio::time::advance(Duration::from_millis(600)).await;
         settle().await;
-        let got = rx.0.lock().unwrap().clone();
+        let got = rx.0.relock().clone();
         assert_eq!(got.len(), 2);
         assert_eq!(got[1]["args"]["activity"]["details"], "D");
     }
@@ -458,7 +459,7 @@ mod tests {
         settle().await;
         tokio::time::advance(Duration::from_millis(4000)).await;
         settle().await;
-        let got = rx.0.lock().unwrap().clone();
+        let got = rx.0.relock().clone();
         assert_eq!(got.len(), 2);
         assert!(got[1]["args"].get("activity").is_none(), "le second envoi vide le statut");
         assert!(hub.status().discord);

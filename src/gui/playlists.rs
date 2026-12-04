@@ -3,6 +3,7 @@
 //! titres de la playlist choisie (pochette, titre, artiste, durée), boutons Aléatoire / Réessayer / Fermer en haut à droite,
 //! clic sur un titre = lecture à partir de ce titre. Tout passe par le `Hub` (`gui_request` → extension Brave → Deezer).
 
+use crate::LockExt as _;
 use super::covers::CoverSet;
 use super::theme::{self, MUTED, TEXT};
 use crate::config::Platform;
@@ -176,7 +177,7 @@ impl Playlists {
         if !self.is_open() {
             return;
         }
-        *self.family.lock().unwrap() = family;
+        *self.family.relock() = family;
         let me = self.clone();
         let builder = ViewportBuilder::default()
             .with_title("Music Compagnon — Playlists")
@@ -222,7 +223,7 @@ impl Playlists {
         match self.mgr.hub.gui_request(msg) {
             Ok(id) => Some(id),
             Err(e) => {
-                self.st.lock().unwrap().error = Some(e.to_string());
+                self.st.relock().error = Some(e.to_string());
                 None
             }
         }
@@ -240,7 +241,7 @@ impl Playlists {
         if ui.interact(full, ui.make_persistent_id("pl-drag"), Sense::drag()).drag_started() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
-        let g = G { p: &painter, o: origin, k, fam: self.family.lock().unwrap().clone() };
+        let g = G { p: &painter, o: origin, k, fam: self.family.relock().clone() };
         g.p.rect(g.r(0.0, 0.0, PW, PH), g.rad(8.0, PW, PH), a(pal.bg, 1.0), Stroke::new(k.max(1.0), a(pal.border, 1.0)), StrokeKind::Inside);
         let mut closed = ui.input(|i| i.key_pressed(egui::Key::Escape));
         let mut retry = false;
@@ -249,7 +250,7 @@ impl Playlists {
         let view = self.mgr.hub.view();
         let deezer = view.active.contains(&Platform::Deezer);
         let supported = deezer && view.status.extensions > 0;
-        let mut st = self.st.lock().unwrap();
+        let mut st = self.st.relock();
         #[allow(deprecated)]
         let hit = |ui: &mut egui::Ui, id: &str, x: f32, y: f32, w: f32, h: f32| ui.interact(g.r(x, y, w, h), egui::Id::new(("pl", id)), Sense::click());
 
@@ -312,7 +313,7 @@ impl Playlists {
         if (playlists.is_none() || retry) && stale && pl_err.is_none() || retry {
             drop(st);
             let id = self.request(json!({"action": "getPlaylists"}));
-            st = self.st.lock().unwrap();
+            st = self.st.relock();
             st.list_req = id.map(|i| (i, Instant::now()));
         }
         let playlists = if retry { None } else { playlists };
@@ -339,7 +340,7 @@ impl Playlists {
         g.rrect(lx, list_top, LEFT_W, list_h, 6.0, panel);
         let rows = (list_h / ROW_PL).floor().max(1.0) as usize;
         match &entries {
-            None => draw_loading(&g, &ui, lx, list_top, LEFT_W, list_top, list_bot, pl_err.as_deref(), pal.accent),
+            None => draw_loading(&g, ui, lx, list_top, LEFT_W, list_top, list_bot, pl_err.as_deref(), pal.accent),
             Some(list) => {
                 if wheel != 0.0 && pointer.is_some_and(|p| g.r(lx, list_top, LEFT_W, list_h).contains(p)) {
                     st.pl_scroll -= wheel / (ROW_PL * k);
@@ -390,7 +391,7 @@ impl Playlists {
                 if tracks.is_none() && t_stale && tr_err.is_none() {
                     drop(st);
                     let id = self.request(json!({"action": "getTracks", "playlistId": sel}));
-                    st = self.st.lock().unwrap();
+                    st = self.st.relock();
                     if let Some(i) = id {
                         st.tracks_req.insert(sel.clone(), (i, Instant::now()));
                     }
@@ -435,7 +436,7 @@ impl Playlists {
                             let msg = json!({"action": "playPlaylist", "playlistId": sel, "trackId": track});
                             drop(st);
                             let id = self.request(msg);
-                            st = self.st.lock().unwrap();
+                            st = self.st.relock();
                             st.play_req = id;
                             st.error = None;
                         }
@@ -443,15 +444,14 @@ impl Playlists {
                 }
             }
         }
-        if shuffle {
-            if let Some(sel) = st.selected.clone() {
+        if shuffle
+            && let Some(sel) = st.selected.clone() {
                 drop(st);
                 let id = self.request(json!({"action": "playPlaylist", "playlistId": sel, "shuffle": true}));
-                let mut st = self.st.lock().unwrap();
+                let mut st = self.st.relock();
                 st.play_req = id;
                 st.error = None;
             }
-        }
         closed
     }
 }
@@ -552,7 +552,7 @@ mod tests {
         let items: Vec<Value> = (0..30).map(|i| json!({"id": format!("{}", 100 + i), "title": format!("Playlist {i}"), "cover": "https://cdn-images.dzcdn.net/images/playlist/x/250x250-000000-80-0-0.jpg", "count": i})).collect();
         mgr.hub.from_extension(json!({"type": "playlists", "items": items}));
         frame(&pl, &ctx, size);
-        pl.st.lock().unwrap().selected = Some("100".into());
+        pl.st.relock().selected = Some("100".into());
         frame(&pl, &ctx, size);
         let tracks: Vec<Value> = (0..40).map(|i| json!({"id": format!("{i}"), "title": format!("Titre très long numéro {i} pour tester la troncature"), "artist": "Artiste, Autre", "duration": 200 + i, "cover": "https://cdn-images.dzcdn.net/images/cover/y/120x120-000000-80-0-0.jpg"})).collect();
         mgr.hub.from_extension(json!({"type": "tracks", "playlistId": "100", "items": tracks}));

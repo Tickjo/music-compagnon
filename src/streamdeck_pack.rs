@@ -154,7 +154,8 @@ mod tests {
             if let Some(pi) = a["PropertyInspectorPath"].as_str() {
                 assert!(dir.join(pi).is_file(), "{pi}");
             }
-            for key in ["Icon"] {
+            {
+                let key = "Icon";
                 let base = a[key].as_str().unwrap();
                 assert!(dir.join(format!("{base}.png")).is_file() && dir.join(format!("{base}@2x.png")).is_file(), "{base}");
             }

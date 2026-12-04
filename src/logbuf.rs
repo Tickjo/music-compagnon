@@ -1,6 +1,7 @@
 //! Journal en mémoire (affiché dans l'onglet « Journal » de l'interface : plus besoin de terminal).
 //! Ne contient jamais de jeton : aucun code de l'application n'en journalise.
 
+use crate::LockExt as _;
 use std::collections::VecDeque;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -13,10 +14,10 @@ pub struct LogBuf(Arc<Mutex<VecDeque<String>>>);
 
 impl LogBuf {
     pub fn lines(&self) -> Vec<String> {
-        self.0.lock().unwrap().iter().cloned().collect()
+        self.0.relock().iter().cloned().collect()
     }
     fn push(&self, l: String) {
-        let mut g = self.0.lock().unwrap();
+        let mut g = self.0.relock();
         if g.len() >= MAX_LINES {
             g.pop_front();
         }

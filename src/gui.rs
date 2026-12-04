@@ -194,11 +194,10 @@ fn color_picker(ui: &mut egui::Ui, id: &str, preset: crate::config::ColorPreset,
             }
         }
     });
-    if out.0 == ColorPreset::Custom {
-        if let Some(h) = commit_slider(ui, "Teinte :", &format!("{id}-hue"), hue, 0.0..=1.0) {
+    if out.0 == ColorPreset::Custom
+        && let Some(h) = commit_slider(ui, "Teinte :", &format!("{id}-hue"), hue, 0.0..=1.0) {
             out.1 = h;
         }
-    }
     out
 }
 
@@ -652,11 +651,10 @@ impl GuiApp {
                     let mut v = vol as f32;
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Volume").color(TEXT_DIM));
-                        if ui.add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(false)).drag_stopped() {
-                            if let Err(e) = self.mgr.hub.command_from_gui(serde_json::json!({ "action": "volume", "value": v })) {
+                        if ui.add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(false)).drag_stopped()
+                            && let Err(e) = self.mgr.hub.command_from_gui(serde_json::json!({ "action": "volume", "value": v })) {
                                 self.notice = Some((format!("Commande impossible : {e}"), true));
                             }
-                        }
                     });
                 }
             });
