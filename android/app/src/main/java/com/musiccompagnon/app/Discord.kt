@@ -41,12 +41,24 @@ object Discord {
         val prefs = Prefs(context)
         if (!prefs.discordEnabled) { stop(); status = "Désactivé"; return }
         if (!DiscordNative.loaded) { status = "SDK Discord non inclus dans cette version de l'appli (voir le README)"; return }
-        val id = prefs.discordAppId.toLongOrNull()
-        if (id == null || id == 0L) { status = "Renseigne l'identifiant d'application Discord"; return }
+        val provider = NowPlaying.track?.provider
+        if (provider == null) {
+            // Rien ne joue : on efface ce qui était affiché.
+            if (shown) runCatching { DiscordNative.nativeClear() }
+            shown = false
+            status = "Prêt — rien ne joue"
+            return
+        }
+        val id = prefs.discordId(provider)
+        if (id == null) { status = "Pas d'identifiant Discord pour ${com.musiccompagnon.core.Providers.label(provider)} dans cette version de l'appli"; return }
         if (!ready || initFor != id) {
+            // Changement de lecteur : on retire la présence de l'ancienne application Discord avant d'utiliser la nouvelle.
+            if (ready && shown) runCatching { DiscordNative.nativeClear() }
+            shown = false
             ready = runCatching { DiscordNative.nativeInit(id) }.getOrDefault(false)
             initFor = id
             if (!ready) { status = "Le SDK Discord n'a pas pu démarrer"; return }
+            main.removeCallbacks(tick)
             main.post(tick)
         }
         val model = PresenceMapper.map(NowPlaying.track, NowPlaying.coverUrl, System.currentTimeMillis())

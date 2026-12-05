@@ -16,10 +16,12 @@ Tout se passe **sur le téléphone**, sans Music Compagnon PC :
 
 ## Activer Discord (une seule fois, par le développeur — les amis n'ont rien à faire)
 
-1. https://discord.com/developers/applications → crée une application (son nom s'affiche : « Écoute Deezer »…), active **Social SDK**, note l'**Application ID**.
-2. Dans le dépôt GitHub : Settings → Secrets and variables → Actions → onglet **Variables** → `DISCORD_APP_ID` = l'Application ID (public, pas secret). Il est intégré à l'APK.
-3. Onglet **Downloads** du Social SDK : télécharge le SDK **Android**, dézippe-le dans `android/app/src/main/cpp/discord_social_sdk/` (vérifie la licence avant de le publier dans un dépôt public ; sinon secret `DISCORD_SDK_URL` = lien direct privé vers le zip, utilisé par le workflow).
-4. Relance le workflow `android`. L'APK obtenu contient tout.
+Deux applications Discord (une par lecteur, pour que le profil affiche « Écoute Deezer » / « Écoute Spotify »), dont les identifiants sont intégrés à l'APK :
+
+1. https://discord.com/developers/applications → crée l'application **Deezer** et l'application **Spotify** ; dans chacune, onglet Social SDK, remplis le formulaire (champs à étoile) ; note les deux **Application ID**.
+2. GitHub → Settings → Secrets and variables → Actions → onglet **Variables** : `DISCORD_DEEZER_ID` et `DISCORD_SPOTIFY_ID` (numéros publics, pas secrets).
+3. Onglet **Downloads** du Social SDK : télécharge le SDK **Android**, dézippe-le dans `android/app/src/main/cpp/discord_social_sdk/` (vérifie la licence avant de le publier dans un dépôt public ; sinon secret `DISCORD_SDK_URL` = lien direct privé vers le zip).
+4. Lance le workflow `android`. L'APK obtenu contient tout.
 
 Côté ami : installer l'APK, autoriser l'accès aux notifications, avoir **Discord installé et connecté**. Le statut Discord est actif d'office.
 

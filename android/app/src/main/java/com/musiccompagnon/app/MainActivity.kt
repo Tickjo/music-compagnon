@@ -15,12 +15,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -37,7 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
@@ -63,7 +60,6 @@ class MainActivity : ComponentActivity() {
 private fun Screen() {
     val context = LocalContext.current
     val prefs = remember { Prefs(context) }
-    var appId by remember { mutableStateOf(prefs.discordAppId) }
     var discordOn by remember { mutableStateOf(prefs.discordEnabled) }
     var overlayOn by remember { mutableStateOf(prefs.overlayEnabled) }
     var listenerOn by remember { mutableStateOf(isListenerEnabled(context)) }
@@ -142,16 +138,6 @@ private fun Screen() {
             "Publié directement depuis ce téléphone. Il faut l'application Discord installée et connectée sur ce téléphone.",
             style = MaterialTheme.typography.bodySmall,
         )
-        if (BuildConfig.DISCORD_APP_ID.isEmpty()) {
-        OutlinedTextField(
-            value = appId,
-            onValueChange = { appId = it.filter(Char::isDigit); prefs.discordAppId = appId; Discord.sync(context) },
-            label = { Text("Identifiant d'application Discord") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Switch(checked = discordOn, onCheckedChange = { discordOn = it; prefs.discordEnabled = it; Discord.sync(context) })
             Text("Afficher ma musique sur Discord")

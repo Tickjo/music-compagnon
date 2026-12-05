@@ -19,9 +19,12 @@ android {
         targetSdk = 34
         versionCode = 2
         versionName = "0.2.0"
-        // Identifiant d'application Discord intégré à l'APK (public, pas secret) : les amis n'ont rien à saisir.
-        val discordId = (providers.gradleProperty("discordAppId").orNull ?: "").filter { it.isDigit() }
-        buildConfigField("String", "DISCORD_APP_ID", "\"$discordId\"")
+        // Identifiants d'applications Discord intégrés à l'APK (publics, pas secrets) : une application par lecteur,
+        // pour que le profil affiche « Écoute Deezer » ou « Écoute Spotify ». Les amis n'ont rien à saisir.
+        for ((prop, field) in listOf("discordDeezerId" to "DISCORD_DEEZER_ID", "discordSpotifyId" to "DISCORD_SPOTIFY_ID")) {
+            val id = (providers.gradleProperty(prop).orNull ?: "").filter { it.isDigit() }
+            buildConfigField("String", field, "\"$id\"")
+        }
         if (hasDiscordSdk) {
             ndk { abiFilters += listOf("arm64-v8a") }
         }

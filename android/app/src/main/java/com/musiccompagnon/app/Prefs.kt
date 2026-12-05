@@ -6,14 +6,16 @@ import android.content.Context
 class Prefs(context: Context) {
     private val sp = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
-    /** Identifiant d'application Discord (portail développeur), chiffres uniquement. */
-    var discordAppId: String
-        get() = (sp.getString("discord_app_id", "") ?: "").ifEmpty { BuildConfig.DISCORD_APP_ID }
-        set(v) = sp.edit().putString("discord_app_id", v.filter { it.isDigit() }).apply()
+    /** Identifiant de l'application Discord du lecteur (intégré à l'APK) ; vide = pas de statut Discord pour ce lecteur. */
+    fun discordId(provider: String): Long? = when (provider) {
+        "deezer" -> BuildConfig.DISCORD_DEEZER_ID
+        "spotify" -> BuildConfig.DISCORD_SPOTIFY_ID
+        else -> ""
+    }.toLongOrNull()?.takeIf { it != 0L }
 
+    // Activé d'office dès qu'un identifiant est intégré : l'ami n'a qu'à autoriser l'accès aux notifications.
     var discordEnabled: Boolean
-        // Activé d'office quand l'identifiant est intégré à l'APK : l'ami n'a qu'à autoriser l'accès aux notifications.
-        get() = sp.getBoolean("discord_enabled", BuildConfig.DISCORD_APP_ID.isNotEmpty())
+        get() = sp.getBoolean("discord_enabled", true)
         set(v) = sp.edit().putBoolean("discord_enabled", v).apply()
 
     var overlayEnabled: Boolean
