@@ -16,6 +16,13 @@ Envoie ce qui joue sur le téléphone (**Deezer**, **Spotify**) vers Music Compa
 1. Sur GitHub, onglet **Actions** → dernier passage vert de `android` → artefact `music-compagnon-android-debug` → `app-debug.apk`.
 2. Sur le téléphone, autorise l'installation depuis cette source et installe l'APK.
 
+### Si Android bloque l'installation (« Appli bloquée pour protéger votre appareil »)
+
+Google Play Protect, dans certains pays, refuse d'installer depuis un navigateur ou un gestionnaire de fichiers une appli qui demande la lecture des notifications (c'est ce qui permet de lire Deezer et Spotify). Ce n'est pas un défaut de l'APK. Pistes, de la plus sûre à la moins sûre :
+
+1. Installer par câble avec `adb install music-compagnon-android.apk` (débogage USB activé) : l'installation ne vient plus d'une source « téléchargée ».
+2. Désactiver temporairement l'analyse Play Protect (Play Store → profil → Play Protect → réglages), installer, puis la réactiver. Je n'ai pas pu vérifier que cela suffit sur tous les téléphones.
+
 ## Utiliser
 
 1. PC : *Fonctionnalités → Téléphone*, active l'interrupteur. Note l'adresse et le jeton.
