@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Music Compagnon — overlay stream</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --accent: #a238ff; --scale: 1; --bg: .55; }
+  html, body { margin: 0; background: transparent; overflow: hidden; font-family: 'Segoe UI', system-ui, sans-serif; }
+  #card {
+    box-sizing: border-box; display: inline-flex; flex-direction: column; gap: calc(10px * var(--scale));
+    margin: calc(12px * var(--scale)); padding: calc(14px * var(--scale)); width: calc(440px * var(--scale));
+    color: #fff; border-radius: calc(16px * var(--scale));
+    background: rgba(14, 14, 20, var(--bg)); border: 1px solid rgba(255,255,255,.08);
+    box-shadow: 0 6px 24px rgba(0,0,0,.35);
+    opacity: 0; transform: translateY(8px); transition: opacity .35s ease, transform .35s ease;
+  }
+  #card.on { opacity: 1; transform: none; }
+  body.right #card { float: right; }
+  .row { display: flex; align-items: center; gap: calc(14px * var(--scale)); }
+  #cover { width: calc(84px * var(--scale)); height: calc(84px * var(--scale)); border-radius: calc(10px * var(--scale)); object-fit: cover; flex: none; background: rgba(255,255,255,.08); }
+  body.nocover #cover { display: none; }
+  .txt { min-width: 0; flex: 1; }
+  #title { font-size: calc(21px * var(--scale)); font-weight: 700; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #artist { font-size: calc(16px * var(--scale)); color: rgba(255,255,255,.82); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #meta { font-size: calc(12px * var(--scale)); margin-top: 4px; color: var(--accent); letter-spacing: .04em; text-transform: uppercase; font-weight: 600; }
+  #bar { height: calc(4px * var(--scale)); border-radius: 4px; background: rgba(255,255,255,.14); overflow: hidden; }
+  #fill { height: 100%; width: 0; background: var(--accent); transition: background .6s ease; }
+  #lyric { min-height: calc(24px * var(--scale)); font-size: calc(18px * var(--scale)); font-weight: 600; text-align: center; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
+  body.nolyrics #lyric { display: none; }
+  body.nobar #bar { display: none; }
+</style>
+</head>
+<body>
+<div id="card">
+  <div class="row">
+    <img id="cover" alt="" referrerpolicy="no-referrer">
+    <div class="txt">
+      <div id="title"></div>
+      <div id="artist"></div>
+      <div id="meta"></div>
+    </div>
+  </div>
+  <div id="bar"><div id="fill"></div></div>
+  <div id="lyric"></div>
+</div>
+<script>
+'use strict';
+// Réglages dans l'adresse : ?cover=0 &lyrics=0 &bar=0 &accent=0 &color=ff8800 &size=1.5 &bg=0.3 &align=right &always=1
+const q = new URLSearchParams(location.search);
+const on = (k, d = true) => (q.has(k) ? !['0', 'false', 'non', 'off'].includes(q.get(k).toLowerCase()) : d);
+const num = (k, d, lo, hi) => { const v = parseFloat(q.get(k)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+const root = document.documentElement.style;
+root.setProperty('--scale', num('size', 1, 0.4, 4));
+root.setProperty('--bg', num('bg', 0.55, 0, 1));
+const fixed = /^[0-9a-f]{6}$/i.test(q.get('color') || '') ? '#' + q.get('color') : null;
+if (fixed) root.setProperty('--accent', fixed);
+const cls = document.body.classList;
+if (!on('cover')) cls.add('nocover');
+if (!on('lyrics')) cls.add('nolyrics');
+if (!on('bar')) cls.add('nobar');
+if (q.get('align') === 'right') cls.add('right');
+const useAccent = on('accent') && !fixed;
+const always = on('always', false);
+const $ = (id) => document.getElementById(id);
+let cur = null, at = 0;
+
+function show(d) {
+  cur = d && d.active ? d : null; at = performance.now();
+  $('card').classList.toggle('on', !!cur || always);
+  if (!cur) { if (always) { $('title').textContent = 'Music Compagnon'; $('artist').textContent = ''; $('meta').textContent = ''; $('lyric').textContent = ''; $('cover').removeAttribute('src'); } return; }
+  if ($('title').textContent !== cur.title) $('title').textContent = cur.title;
+  $('artist').textContent = cur.artist || '';
+  $('meta').textContent = cur.service + (cur.playing ? '' : ' · pause');
+  const img = $('cover');
+  if (cur.cover) { if (img.getAttribute('src') !== cur.cover) img.src = cur.cover; img.style.visibility = 'visible'; } else { img.style.visibility = 'hidden'; }
+  $('lyric').textContent = cur.lyric || '';
+  if (useAccent) {
+    const a = cur.accent;
+    root.setProperty('--accent', a ? 'rgb(' + a.join(',') + ')' : '#a238ff');
+  }
+}
+
+function tick() {
+  if (cur && cur.duration > 0) {
+    const pos = cur.position + (cur.playing ? (performance.now() - at) / 1000 : 0);
+    $('fill').style.width = Math.min(100, (pos / cur.duration) * 100) + '%';
+  } else { $('fill').style.width = '0'; }
+  requestAnimationFrame(tick);
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/api/now', { cache: 'no-store' });
+    show(r.ok ? await r.json() : null);
+  } catch (e) { show(null); }
+  setTimeout(poll, 500);
+}
+poll(); tick();
+</script>
+</body>
+</html>

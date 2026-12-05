@@ -292,6 +292,7 @@ impl GuiApp {
                     Ok(p) => {
                         let _ = extension_pack::open_folder(&p);
                         self.wiz_ext_path = Some(p.clone());
+                        self.mgr.set_extension_dir(Some(p.display().to_string()));
                         (format!("Extension téléchargée dans : {}", p.display()), false)
                     }
                     Err(e) => (format!("Impossible de télécharger l'extension : {e}"), true),

@@ -1,1 +1,1 @@
-Revue complète : réglages et jeton écrits sans risque de corruption, mises à jour mieux protégées, liens et images Discord restreints aux sites des plateformes, pochettes bornées, barre des tâches moins gourmande.
+Notification Windows à l'arrivée d'une mise à jour, mise à jour guidée de l'extension, couleur de la pochette pour l'overlay, export de rapport de diagnostic, overlay de stream pour OBS, Spotify officiel (compte) optionnel, projet d'application Android.

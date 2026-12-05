@@ -27,7 +27,9 @@ pub fn note(dir: &Path, msg: &str) {
     let path = dir.join("startup.log");
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > MAX_BYTES)
         && let Ok(text) = std::fs::read_to_string(&path) {
-            let _ = std::fs::write(&path, text[text.len() / 2..].split_once('\n').map_or("", |(_, rest)| rest));
+            // on garde la seconde moitié, en coupant sur une frontière de caractère (le texte contient des accents)
+            let cut = text.char_indices().map(|(i, _)| i).find(|&i| i >= text.len() / 2).unwrap_or(text.len());
+            let _ = std::fs::write(&path, text[cut..].split_once('\n').map_or("", |(_, rest)| rest));
         }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
@@ -60,6 +62,20 @@ mod tests {
             note(&dir, &format!("ligne de remplissage numéro {i} pour dépasser la limite de taille du journal"));
         }
         assert!(std::fs::metadata(dir.join("startup.log")).unwrap().len() < 2 * MAX_BYTES);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trimming_never_cuts_inside_an_accented_character() {
+        let dir = std::env::temp_dir().join(format!("mc-startlog-utf8-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // chaque ligne est faite de caractères de 2 et 3 octets : le milieu du fichier tombe très souvent dans l'un d'eux
+        for i in 0..1500 {
+            note(&dir, &format!("éàèù€ œ ñ {i} éàèù€ œ ñ éàèù€ œ ñ éàèù€ œ ñ"));
+        }
+        let text = std::fs::read_to_string(dir.join("startup.log")).unwrap();
+        assert!(text.lines().count() > 10);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

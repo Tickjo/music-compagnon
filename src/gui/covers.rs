@@ -14,6 +14,7 @@ pub type Fetcher = Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Cove
 struct Inner {
     url: Option<String>,
     tex: Option<egui::TextureHandle>,
+    accent: Option<[u8; 3]>,
     pending: Option<(String, Result<Cover, String>)>,
 }
 
@@ -27,6 +28,11 @@ pub struct Covers {
 impl Covers {
     pub fn new(rt: tokio::runtime::Handle) -> Self {
         Self::with_fetcher(rt, Arc::new(|u| Box::pin(async move { cover::fetch(&u).await })))
+    }
+
+    /// Couleur d'accent de la pochette courante (None tant qu'elle n'est pas arrivée).
+    pub fn accent(&self) -> Option<[u8; 3]> {
+        self.inner.relock().accent
     }
 
     /// Cache de pochettes multiples partageant le même environnement d'exécution.
@@ -44,6 +50,7 @@ impl Covers {
         if g.url.as_deref() != url {
             g.url = url.map(str::to_string);
             g.tex = None;
+            g.accent = None;
             g.pending = None;
             if let Some(u) = url {
                 let (inner, ctx, fetch, u) = (self.inner.clone(), ctx.clone(), self.fetcher.clone(), u.to_string());
@@ -58,6 +65,7 @@ impl Covers {
             && g.url.as_deref() == Some(u.as_str()) {
                 match r {
                     Ok(c) => {
+                        g.accent = Some(cover::accent(&c.rgba, c.width, c.height));
                         let img = egui::ColorImage::from_rgba_unmultiplied([c.width, c.height], &c.rgba);
                         g.tex = Some(ctx.load_texture("cover", img, egui::TextureOptions::LINEAR));
                     }

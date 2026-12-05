@@ -8,6 +8,59 @@ pub struct Cover {
     pub rgba: Vec<u8>,
 }
 
+/// Couleur d'accent d'une pochette : la teinte dominante parmi les couleurs vives (les pixels gris, noirs ou presque blancs
+/// comptent peu), éclaircie et saturée juste assez pour rester lisible sur le fond sombre de l'overlay.
+/// Pochette sans couleur (noir et blanc) : gris clair.
+pub fn accent(rgba: &[u8], width: usize, height: usize) -> [u8; 3] {
+    const BINS: usize = 24;
+    let mut weight = [0f32; BINS];
+    let mut sum = [[0f32; 3]; BINS];
+    let step = ((width * height) / 4096).max(1); // ~4000 pixels suffisent
+    let mut i = 0;
+    while i < width * height && (i + 1) * 4 <= rgba.len() {
+        let p = &rgba[i * 4..i * 4 + 4];
+        i += step;
+        if p[3] < 128 {
+            continue;
+        }
+        let (h, s, v) = rgb_to_hsv(p[0], p[1], p[2]);
+        let w = s * s * (1.0 - (v - 0.7).abs().min(0.7)) + 0.0005; // vif et ni trop sombre ni délavé
+        let b = ((h * BINS as f32) as usize).min(BINS - 1);
+        weight[b] += w;
+        for c in 0..3 {
+            sum[b][c] += w * p[c] as f32;
+        }
+    }
+    // Un pic de teinte regroupe ses voisines : on évite de couper une couleur à cheval sur deux cases.
+    let score = |b: usize| weight[b] + 0.5 * (weight[(b + 1) % BINS] + weight[(b + BINS - 1) % BINS]);
+    let best = (0..BINS).max_by(|&a, &b| score(a).total_cmp(&score(b))).unwrap_or(0);
+    if weight[best] <= 0.0 {
+        return [0xE5, 0xE7, 0xEB];
+    }
+    let avg = [sum[best][0] / weight[best], sum[best][1] / weight[best], sum[best][2] / weight[best]];
+    let (h, s, v) = rgb_to_hsv(avg[0] as u8, avg[1] as u8, avg[2] as u8);
+    if s < 0.12 {
+        return [0xE5, 0xE7, 0xEB]; // pochette quasi grise
+    }
+    crate::config::hsb_to_rgb(h, s.clamp(0.45, 0.9), v.max(0.78))
+}
+
+fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
+    let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+    let max = r.max(g).max(b);
+    let d = max - r.min(g).min(b);
+    let h = if d == 0.0 {
+        0.0
+    } else if max == r {
+        ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    } / 6.0;
+    (h.rem_euclid(1.0), if max == 0.0 { 0.0 } else { d / max }, max)
+}
+
 /// https uniquement, et seulement les domaines des pochettes Deezer et Spotify.
 pub fn allowed(url: &str) -> bool {
     let Ok(u) = reqwest::Url::parse(url) else { return false };
@@ -103,6 +156,39 @@ mod tests {
         assert!(!link_allowed("https://deezer.com.evil.example/x"));
         assert!(!link_allowed("https://evil.example/https://deezer.com"));
         assert!(!link_allowed("javascript:alert(1)"));
+    }
+
+    fn flat(rgb: [u8; 3], n: usize) -> Vec<u8> {
+        (0..n).flat_map(|_| [rgb[0], rgb[1], rgb[2], 255]).collect()
+    }
+
+    #[test]
+    fn accent_follows_the_dominant_vivid_colour() {
+        // pochette rouge : l'accent est rouge
+        let a = accent(&flat([200, 20, 30], 100 * 100), 100, 100);
+        assert!(a[0] > 180 && a[1] < 120 && a[2] < 120, "{a:?}");
+        // bleu
+        let a = accent(&flat([20, 60, 220], 100 * 100), 100, 100);
+        assert!(a[2] > 180 && a[0] < 120, "{a:?}");
+        // beaucoup de noir avec un peu de vert vif : le vert gagne
+        let mut px = flat([5, 5, 5], 80 * 100);
+        px.extend(flat([30, 220, 60], 20 * 100));
+        let a = accent(&px, 100, 100);
+        assert!(a[1] > a[0] && a[1] > a[2], "{a:?}");
+    }
+
+    #[test]
+    fn accent_of_grey_or_empty_cover_is_light_grey() {
+        assert_eq!(accent(&flat([128, 128, 128], 400), 20, 20), [0xE5, 0xE7, 0xEB]);
+        assert_eq!(accent(&flat([0, 0, 0], 400), 20, 20), [0xE5, 0xE7, 0xEB]);
+        assert_eq!(accent(&[], 0, 0), [0xE5, 0xE7, 0xEB]);
+    }
+
+    #[test]
+    fn accent_is_always_readable() {
+        // brun foncé : éclairci
+        let a = accent(&flat([60, 30, 10], 400), 20, 20);
+        assert!(a.iter().copied().max().unwrap() >= 190, "{a:?}");
     }
 
     #[test]

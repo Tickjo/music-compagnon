@@ -55,11 +55,25 @@ pub fn export_mod(dir: &Path) -> std::io::Result<PathBuf> {
     Ok(root)
 }
 
+/// Version de l'extension livrée avec l'application (lue dans son `manifest.json`).
+pub fn bundled_version() -> String {
+    let manifest = FILES.iter().find(|(n, _)| *n == "manifest.json").map_or("{}", |(_, c)| c);
+    serde_json::from_str::<serde_json::Value>(manifest).ok().and_then(|v| v.get("version").and_then(|x| x.as_str().map(str::to_string))).unwrap_or_default()
+}
+
+/// Version à partir de laquelle l'extension sait se recharger toute seule sur demande de l'application.
+pub const RELOAD_SINCE: &str = "1.10.0";
+
 /// Écrit (ou met à jour) les fichiers de l'extension dans `<dir>/extension` et renvoie ce dossier.
 pub fn export(dir: &Path) -> std::io::Result<PathBuf> {
     let root = dir.join("extension");
     write_files(&root)?;
     Ok(root)
+}
+
+/// Réécrit les fichiers de l'extension dans `root` (mise à jour d'une extension déjà installée).
+pub fn refresh(root: &Path) -> std::io::Result<()> {
+    write_files(root)
 }
 
 fn write_files(root: &Path) -> std::io::Result<()> {
@@ -95,6 +109,30 @@ fn download_dir_in(home: &Path) -> Option<PathBuf> {
 
 pub fn download_dir() -> Option<PathBuf> {
     download_dir_in(&home_dir()?)
+}
+
+/// Dossier de l'extension déjà installée : celui mémorisé, sinon l'emplacement habituel s'il contient déjà une extension.
+pub fn installed_dir(saved: Option<&str>, app_dir: &Path) -> Option<PathBuf> {
+    let has_manifest = |d: &Path| d.join("manifest.json").is_file();
+    saved.map(PathBuf::from).filter(|d| has_manifest(d)).or_else(|| Some(planned_extension_dir(app_dir)).filter(|d| has_manifest(d)))
+}
+
+/// État de l'extension connectée par rapport à celle livrée avec l'application.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ExtState {
+    /// Rien de connecté, ou à jour (ou plus récente).
+    Fine,
+    /// Plus ancienne ; `auto` = elle sait se recharger toute seule.
+    Outdated { from: String, auto: bool },
+}
+
+pub fn ext_state(connected: Option<&str>, bundled: &str) -> ExtState {
+    match connected {
+        Some(v) if !bundled.is_empty() && crate::update::is_newer(bundled, v) => {
+            ExtState::Outdated { from: v.to_string(), auto: !crate::update::is_newer(RELOAD_SINCE, v) }
+        }
+        _ => ExtState::Fine,
+    }
 }
 
 /// Où l'extension sera déposée : Téléchargements, sinon Documents, sinon le dossier de l'application.
@@ -245,6 +283,37 @@ pub fn minecraft_mods_path() -> Option<PathBuf> {
 #[cfg(not(windows))]
 fn dirs_home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn outdated_extension_is_detected() {
+        let b = bundled_version();
+        assert!(!b.is_empty(), "version intégrée lisible");
+        assert_eq!(ext_state(None, &b), ExtState::Fine);
+        assert_eq!(ext_state(Some(&b), &b), ExtState::Fine);
+        assert_eq!(ext_state(Some("99.0.0"), &b), ExtState::Fine, "plus récente : on ne propose rien");
+        assert_eq!(ext_state(Some("0.0.0"), "1.10.0"), ExtState::Outdated { from: "0.0.0".into(), auto: false });
+        assert_eq!(ext_state(Some("1.9.0"), "1.11.0"), ExtState::Outdated { from: "1.9.0".into(), auto: false });
+        assert_eq!(ext_state(Some("1.10.0"), "1.11.0"), ExtState::Outdated { from: "1.10.0".into(), auto: true });
+    }
+
+    #[test]
+    fn refresh_overwrites_old_files() {
+        let d = std::env::temp_dir().join(format!("mc-extref-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("manifest.json"), "{\"version\":\"0.1\"}").unwrap();
+        assert_eq!(installed_dir(Some(d.to_str().unwrap()), &d), Some(d.clone()));
+        refresh(&d).unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("manifest.json")).unwrap(), FILES[0].1);
+        assert!(d.join("page/hook.js").is_file());
+        assert_eq!(installed_dir(Some("/n/existe/pas"), &d.join("autre")), None.or(installed_dir(None, &d.join("autre"))));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
 
 #[cfg(test)]

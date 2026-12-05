@@ -138,6 +138,10 @@ pub struct Settings {
     pub launch_with_windows: bool,
     /// Vérifier automatiquement si une mise à jour est publiée (annonce signée par l'éditeur).
     pub check_updates: bool,
+    /// Notification Windows quand une mise à jour est détectée par la vérification automatique.
+    pub notify_updates: bool,
+    /// Dossier où l'extension a été déposée (pour la mettre à jour quand l'application change de version).
+    pub extension_dir: Option<String>,
     /// Identifiant d'application Discord de Deezer (l'application principale).
     pub discord_client_id: String,
     /// Identifiants d'application Discord de Spotify, YouTube et Twitch : Discord affiche le NOM de l'application (« Écoute
@@ -172,6 +176,18 @@ pub struct Settings {
     pub taskbar: TaskbarConfig,
     pub youtube_enabled: bool,
     pub twitch_enabled: bool,
+    /// Overlay pour les streams : page web locale utilisable comme source navigateur dans OBS.
+    pub stream_enabled: bool,
+    /// Port de cette page (127.0.0.1 uniquement).
+    pub stream_port: u16,
+    /// Spotify officiel (connexion par compte) : lecture via l'API Spotify, sans la page web.
+    /// Application Android : le téléphone envoie sa musique au PC (réseau local, jeton d'appairage).
+    pub mobile_enabled: bool,
+    pub mobile_port: u16,
+    pub mobile_token: String,
+    pub spotify_official: bool,
+    /// Client ID de l'application Spotify créée par l'utilisateur (public, pas un secret).
+    pub spotify_client_id: String,
     /// Assistant de première installation : 0, 1, 2 = étape en cours, 3 = terminé (ou installation déjà existante).
     pub setup_step: u8,
 }
@@ -182,6 +198,16 @@ impl Settings {
         self.overlay = self.overlay.sanitized();
         self.taskbar = self.taskbar.sanitized();
         self.theme_hue = clamp_unit(self.theme_hue, 0.75);
+        self.spotify_client_id = self.spotify_client_id.trim().chars().take(64).collect();
+        if self.mobile_port < 1024 || self.mobile_port == self.stream_port {
+            self.mobile_port = crate::phone::DEFAULT_PORT;
+        }
+        if self.mobile_enabled && !crate::phone::valid_token(&self.mobile_token) {
+            self.mobile_token = crate::phone::new_token();
+        }
+        if self.stream_port < 1024 {
+            self.stream_port = crate::stream::DEFAULT_PORT;
+        }
         crate::hotkeys::sanitize(&mut self.hotkeys);
         self.hotkey_volume_step = self.hotkey_volume_step.clamp(1, 25);
         // Un identifiant vide ou invalide (fichier d'une ancienne version, saisie effacée) reprend la valeur par défaut.
@@ -351,16 +377,19 @@ pub enum ColorMode {
     Gradient,
     /// Arc-en-ciel qui tourne.
     Rainbow,
+    /// Couleur d'accent tirée de la pochette du morceau en cours.
+    Cover,
 }
 
 impl ColorMode {
-    pub const ALL: [ColorMode; 3] = [Self::Solid, Self::Gradient, Self::Rainbow];
+    pub const ALL: [ColorMode; 4] = [Self::Solid, Self::Gradient, Self::Rainbow, Self::Cover];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Solid => "Couleur unie",
             Self::Gradient => "Dégradé de couleur",
             Self::Rainbow => "Arc en ciel",
+            Self::Cover => "Couleur de la pochette",
         }
     }
 }
@@ -430,6 +459,9 @@ pub struct OverlayConfig {
     pub color2: ColorPreset,
     pub custom_hue2: f32,
     pub gradient_dir: GradientDir,
+    /// Accent de la pochette en cours (calculé à l'exécution, jamais enregistré).
+    #[serde(skip)]
+    pub cover_accent: Option<[u8; 3]>,
     /// 0,6 – 2,0.
     pub scale: f32,
     /// 0,2 – 1,0.
@@ -466,6 +498,7 @@ impl Default for OverlayConfig {
             color2: ColorPreset::Pink,
             custom_hue2: 0.9,
             gradient_dir: GradientDir::Vertical,
+            cover_accent: None,
             scale: 1.0,
             opacity: 0.92,
             animations: true,
@@ -585,6 +618,8 @@ impl Default for Settings {
             autostart_services: true,
             launch_with_windows: false,
             check_updates: true,
+            notify_updates: true,
+            extension_dir: None,
             discord_client_id: DEFAULT_DISCORD_CLIENT_ID.into(),
             discord_client_id_spotify: DEFAULT_DISCORD_CLIENT_ID_SPOTIFY.into(),
             discord_client_id_youtube: DEFAULT_DISCORD_CLIENT_ID_YOUTUBE.into(),
@@ -603,6 +638,13 @@ impl Default for Settings {
             taskbar: TaskbarConfig::default(),
             youtube_enabled: false,
             twitch_enabled: false,
+            stream_enabled: false,
+            stream_port: crate::stream::DEFAULT_PORT,
+            mobile_enabled: false,
+            mobile_port: crate::phone::DEFAULT_PORT,
+            mobile_token: String::new(),
+            spotify_official: false,
+            spotify_client_id: String::new(),
             setup_step: 0,
         }
     }
@@ -610,7 +652,7 @@ impl Default for Settings {
 
 /// Écriture ATOMIQUE : le contenu complet est écrit dans un fichier voisin puis renommé par-dessus l'ancien. Une coupure ou un
 /// plantage en cours d'écriture laisse donc l'ancienne version intacte (avant : fichier tronqué, réglages ou jeton perdus).
-fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
     use std::io::Write;
     static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _guard = WRITING.lock().unwrap_or_else(|e| e.into_inner()); // un seul écrivain à la fois (même fichier temporaire)

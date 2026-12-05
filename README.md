@@ -6,10 +6,13 @@ Application Windows qui affiche ta musique partout : **statut Discord**, **overl
 ## Ce que ça fait
 
 - **Discord** : ton titre en cours dans ton statut (« Écoute », « Joue à » ou « Regarde », au choix par plateforme), titre et pochette cliquables, pause visible.
-- **Overlay Windows** : Toujours au premier plan. 5 styles, couleur unie, dégradé ou arc-en-ciel, taille, opacité, position libre, boutons cliquables, paroles synchronisées. Tout est customisable.
+- **Overlay Windows** : Toujours au premier plan. 5 styles, couleur unie, dégradé, arc-en-ciel ou couleur de la pochette, taille, opacité, position libre, boutons cliquables, paroles synchronisées. Tout est customisable.
 - **Barre des tâches** : panneau de contrôle (pochette, titre, boutons précédent / lecture / suivant) et publication dans le panneau multimédia de Windows (touches média).
 - **Minecraft** : overlay et menu de contrôle dans le jeu, avec les playlists Deezer.
 - **Stream Deck** : touches de lecture, volume, interrupteurs, réglages de l'overlay.
+- **Overlay de stream** : une page web locale (titre, pochette, paroles) à ajouter comme source navigateur dans OBS.
+- **Spotify officiel** (optionnel) : lecture par ton compte Spotify, sans la page web.
+- **Application Android** (optionnelle) : envoie la musique de ton téléphone au PC.
 - **Raccourcis clavier globaux** pour presque tout.
 - **Mises à jour automatiques** : une bannière te propose la nouvelle version, un clic suffit.
 
@@ -53,7 +56,7 @@ Il faut l'application Discord (pas la version navigateur) ouverte. Discord affic
 
 ### Overlay Windows
 
-*Fonctionnalités → Overlay*. Styles : Compact, Minimaliste, Classique, Étendu, Moderne. Réglages : couleur (unie, dégradé avec sens haut/bas ou gauche/droite, ou arc-en-ciel animé), taille 60–200 %, opacité 20–100 %, position (6 préréglages ou libre), police, éléments affichés, animations, paroles. Par défaut, maintiens le clic gauche sur l'overlay pour le déplacer ; décoche cette option pour que les clics le traversent. Un aperçu en direct est affiché dans les réglages.
+*Fonctionnalités → Overlay*. Styles : Compact, Minimaliste, Classique, Étendu, Moderne. Réglages : couleur (unie, dégradé avec sens haut/bas ou gauche/droite, arc-en-ciel animé, ou « Couleur de la pochette » qui suit chaque morceau), taille 60–200 %, opacité 20–100 %, position (6 préréglages ou libre), police, éléments affichés, animations, paroles. Par défaut, maintiens le clic gauche sur l'overlay pour le déplacer ; décoche cette option pour que les clics le traversent. Un aperçu en direct est affiché dans les réglages.
 
 Un jeu en **plein écran exclusif** peut masquer l'overlay ; il reste visible en fenêtré ou en plein écran sans bordure.
 
@@ -61,13 +64,25 @@ Un jeu en **plein écran exclusif** peut masquer l'overlay ; il reste visible en
 
 Les paroles synchronisées sont demandées à [LRCLIB](https://lrclib.net) (service public, sans compte) : titre, artiste, album et durée sont envoyés, rien d'autre. Elles s'affichent sous l'overlay (styles Classique, Étendu et Moderne). Interrupteur dans *Fonctionnalités*.
 
+### Overlay de stream (OBS)
+
+*Fonctionnalités → Streaming*, active l'interrupteur et copie l'adresse. Dans OBS : Sources → + → Navigateur, colle l'adresse (largeur 520, hauteur 220). Le fond est transparent. Options à ajouter à l'adresse (`?cover=0&lyrics=0`…) : `cover=0` (sans pochette), `lyrics=0` (sans paroles), `bar=0` (sans barre), `accent=0` (sans couleur de pochette), `color=ff8800` (couleur fixe), `size=1.5` (taille), `bg=0.3` (opacité du fond), `align=right`, `always=1` (visible même sans musique). La page n'est accessible que depuis ton PC. L'interrupteur existe aussi dans le Stream Deck et les raccourcis clavier.
+
+### Spotify officiel (optionnel)
+
+*Paramètres → Spotify (compte)*. Pour lire Spotify sans la page web (application Spotify sur PC ou téléphone) : crée gratuitement une application sur [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) avec l'adresse de retour affichée dans l'application, colle son Client ID, puis « Se connecter ». Les commandes (pause, suivant, volume) demandent un compte Spotify Premium ; la lecture seule fonctionne sans. Seul un jeton révocable est enregistré (pas de mot de passe). Les playlists restent propres à Deezer.
+
+### Application Android (optionnelle)
+
+*Fonctionnalités → Téléphone* affiche l'adresse et le jeton à saisir dans l'application Android (dossier `android`, construite par GitHub Actions). Elle envoie la musique du téléphone (Deezer, Spotify) au PC, qui l'affiche partout. Même Wi-Fi requis ; sens unique ; non chiffré (réseau local). Voir `android/README.md`, notamment ce qui n'est pas encore éprouvé.
+
 ### Raccourcis clavier
 
 *Paramètres → Raccourcis clavier* : clique sur « Définir » puis appuie sur la combinaison (Échap annule). Elle doit contenir Ctrl, Alt ou Win, ou être une touche F1 à F24. Un raccourci déjà pris par une autre application est signalé en rouge.
 
 ### Mises à jour
 
-L'application cherche une nouvelle version peu après son démarrage, puis toutes les heures. Quand il y en a une, une bannière apparaît : **Installer**, puis **Redémarrer maintenant**. Le fichier est vérifié avant d'être installé (signature et empreinte), et l'exécutable est remplacé à sa place, donc ton raccourci ou ton icône sur le Bureau ne bougent pas. Réglage et bouton « Rechercher maintenant » : *Paramètres → Mises à jour*.
+L'application cherche une nouvelle version peu après son démarrage, puis toutes les heures. Quand il y en a une, une notification Windows (désactivable) et une bannière apparaissent : **Installer**, puis **Redémarrer maintenant**. Le fichier est vérifié avant d'être installé (signature et empreinte), et l'exécutable est remplacé à sa place, donc ton raccourci ou ton icône sur le Bureau ne bougent pas. Réglage et bouton « Rechercher maintenant » : *Paramètres → Mises à jour*.
 
 ## Dépannage
 
@@ -79,7 +94,8 @@ L'application cherche une nouvelle version peu après son démarrage, puis toute
 | Pas de statut Discord | Discord (application) ouvert ? « Discord » activé dans *Fonctionnalités* ? Regarde le Journal. |
 | Mod : « Music Compagnon non lancé » | Lance l'application, vérifie que « Minecraft » est activé et que les services sont démarrés. |
 | Pas de pochette | Problème réseau : le reste fonctionne. |
-| Le lancement avec Windows ou la mise à jour rate | Envoie le fichier `startup.log` du dossier `%USERPROFILE%\.music-overlay\`. |
+| Le lancement avec Windows ou la mise à jour rate | Onglet *Journal* → « Exporter un rapport », puis envoie le fichier créé (jetons masqués). |
+| Bannière « extension pas à jour » | Clique sur « Mettre à jour l'extension » : les fichiers sont remplacés et l'extension se recharge. |
 
 Windows peut afficher deux entrées dans son panneau multimédia (« Brave » et « Music Compagnon ») : le navigateur publie la sienne en plus. Les sites changent parfois leur page : si Spotify, YouTube ou Twitch cessent de répondre, ouvre la console de l'onglet et lance `__MO_DIAG__()` pour obtenir un diagnostic à transmettre.
 

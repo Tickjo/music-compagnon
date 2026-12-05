@@ -75,10 +75,21 @@ fn main() {
     {
         let m = mgr.clone();
         let d = dir.clone();
-        mgr.updater.start_background(rt.handle(), move || m.settings().check_updates, move |msg| {
-            tracing::info!("{msg}");
-            music_compagnon::startlog::note(&d, msg);
-        });
+        let m2 = mgr.clone();
+        mgr.updater.start_background(
+            rt.handle(),
+            move || m.settings().check_updates,
+            move |msg| {
+                tracing::info!("{msg}");
+                music_compagnon::startlog::note(&d, msg);
+            },
+            move |version| {
+                if m2.settings().notify_updates {
+                    let (title, body) = music_compagnon::notify::update_text(version);
+                    music_compagnon::notify::show(&title, &body);
+                }
+            },
+        );
     }
     tracing::info!("Music Compagnon démarré (config : {})", dir.display());
 

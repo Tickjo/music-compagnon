@@ -46,6 +46,59 @@ impl GuiApp {
         }
     }
 
+    /// Bandeau « extension à mettre à jour » : l'extension du navigateur est plus ancienne que celle livrée avec l'application.
+    pub(super) fn extension_banner(&mut self, ui: &mut egui::Ui) {
+        let connected = self.mgr.hub.status().extension_version;
+        let bundled = crate::extension_pack::bundled_version();
+        let crate::extension_pack::ExtState::Outdated { from, auto } = crate::extension_pack::ext_state(connected.as_deref(), &bundled) else { return };
+        let from_text = if from == "0.0.0" { "ancienne version".to_string() } else { from.clone() };
+        let mut go = false;
+        Frame::new().fill(Color32::from_rgb(34, 44, 84)).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("L'extension du navigateur n'est pas à jour ({from_text} → {bundled}).")).color(Color32::WHITE));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Mettre à jour l'extension").clicked() {
+                        go = true;
+                    }
+                });
+            });
+            ui.label(RichText::new(if auto { "Les fichiers sont mis à jour, puis l'extension se recharge toute seule." } else { "Les fichiers sont mis à jour ; il restera à cliquer sur « Recharger » (↻) sur la page des extensions du navigateur." }).color(TEXT_DIM).size(13.0));
+        });
+        ui.add_space(8.0);
+        if go {
+            self.update_extension(auto);
+        }
+    }
+
+    fn update_extension(&mut self, auto: bool) {
+        use crate::extension_pack as ep;
+        let s = self.mgr.settings();
+        let known = ep::installed_dir(s.extension_dir.as_deref(), self.mgr.dir());
+        let (dir, fresh) = match known {
+            Some(d) => (d, false),
+            None => match ep::export_for_user(self.mgr.dir()) {
+                Ok(d) => (d, true),
+                Err(e) => {
+                    self.notice = Some((format!("Mise à jour de l'extension impossible : {e}"), true));
+                    return;
+                }
+            },
+        };
+        if !fresh && let Err(e) = ep::refresh(&dir) {
+            self.notice = Some((format!("Écriture des fichiers de l'extension impossible ({}) : {e}", dir.display()), true));
+            return;
+        }
+        self.mgr.set_extension_dir(Some(dir.display().to_string()));
+        self.notice = Some(if fresh {
+            (format!("L'ancien dossier de l'extension est introuvable : une copie à jour est dans {}. Dans la page des extensions du navigateur, retire l'ancienne puis charge ce dossier.", dir.display()), false)
+        } else if auto {
+            self.mgr.hub.reload_extensions();
+            ("Extension mise à jour : elle se recharge.".to_string(), false)
+        } else {
+            (format!("Fichiers mis à jour dans {}. Ouvre la page des extensions du navigateur et clique sur « Recharger » (↻) sur Music Compagnon.", dir.display()), false)
+        });
+    }
+
     /// Lance la nouvelle version (qui attend la fin de celle-ci) puis quitte proprement.
     fn restart_after_update(&mut self, ctx: &egui::Context) {
         match self.mgr.updater.relaunch() {
@@ -65,6 +118,10 @@ impl GuiApp {
             let mut on = self.mgr.settings().check_updates;
             if ui.checkbox(&mut on, "Rechercher automatiquement les mises à jour (au démarrage puis toutes les heures)").changed() {
                 self.mgr.set_check_updates(on);
+            }
+            let mut notify = self.mgr.settings().notify_updates;
+            if ui.checkbox(&mut notify, "Me prévenir par une notification Windows quand une mise à jour est disponible").changed() {
+                self.mgr.set_notify_updates(notify);
             }
             if !self.mgr.updater.configured() {
                 ui.label(RichText::new("Les mises à jour ne sont pas configurées dans cette version (adresse ou clé de l'éditeur absente).").color(TEXT_DIM));

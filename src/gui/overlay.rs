@@ -326,7 +326,7 @@ impl Overlay {
     /// Aperçu des réglages actuels, dessiné dans `ui` (jamais cliquable), avec la vraie lecture ou un exemple.
     /// Réglages du menu de la barre des tâches : l'overlay « moderne » (mêmes couleurs, police, échelle), cliquable et opaque.
     fn flyout_cfg(&self) -> OverlayConfig {
-        let mut c = self.sh.mgr.settings().overlay.clone();
+        let mut c = with_cover_accent(&self.sh.mgr.settings().overlay, self.sh.covers.accent());
         c.style = crate::config::OverlayStyle::Modern;
         c.show_buttons = true;
         c.show_progress = true;
@@ -389,10 +389,11 @@ impl Overlay {
 
     pub fn preview(&self, ui: &mut egui::Ui, view: &View, max_w: f32) {
         let s = self.sh.mgr.settings();
-        let cfg = &s.overlay;
         let real = now_playing(view);
         let np = real.clone().unwrap_or_else(sample);
         let cover = self.sh.covers.texture(ui.ctx(), real.as_ref().and_then(|n| n.cover.as_deref()));
+        let cfg_owned = with_cover_accent(&s.overlay, self.sh.covers.accent());
+        let cfg = &cfg_owned;
         let now_ms = self.sh.epoch.elapsed().as_millis() as u64;
         let family = super::fonts::family(self.sh.font_ready.load(Ordering::SeqCst));
         let size = paint_size(ui, cfg, Some(&np), &family);
@@ -413,12 +414,22 @@ fn layout_default(cfg: &OverlayConfig) -> (f32, f32) {
     layout::panel_size(cfg, false, false, 0.0)
 }
 
+/// Réglages d'overlay avec l'accent de la pochette en cours (utile seulement en mode « Couleur de la pochette »).
+fn with_cover_accent(cfg: &OverlayConfig, accent: Option<[u8; 3]>) -> OverlayConfig {
+    let mut c = cfg.clone();
+    if c.color_mode == crate::config::ColorMode::Cover {
+        c.cover_accent = accent;
+    }
+    c
+}
+
 fn palette_of(cfg: &OverlayConfig) -> Palette {
     use crate::config::ColorMode;
     use crate::gui::theme::lerp;
     let a = cfg.color.accent(cfg.custom_hue);
     match cfg.color_mode {
         ColorMode::Solid => Palette::derive(a),
+        ColorMode::Cover => Palette::derive(cfg.cover_accent.unwrap_or(a)),
         // Fond teinté par la moyenne des deux couleurs ; l'accent proprement dit est calculé à chaque endroit (`paint::Tint`)
         ColorMode::Gradient => Palette::derive(lerp(a, cfg.color2.accent(cfg.custom_hue2), 0.5)),
         ColorMode::Rainbow => Palette::derive([0x8C, 0x8C, 0x94]),
@@ -466,11 +477,12 @@ fn overlay_frame(ui: &mut egui::Ui, sh: &Shared) {
     if !s.overlay_enabled {
         return;
     }
-    let cfg = &s.overlay;
     let view = sh.mgr.hub.view();
     let np = now_playing(&view);
     let status = status_of(&view);
     let tex = sh.covers.texture(&ctx, np.as_ref().and_then(|n| n.cover.as_deref()));
+    let cfg_owned = with_cover_accent(&s.overlay, sh.covers.accent());
+    let cfg = &cfg_owned;
     let moving = sh.moving.load(Ordering::SeqCst);
     let now_ms = sh.epoch.elapsed().as_millis() as u64;
     let anim = cfg.animations;

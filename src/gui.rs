@@ -2,7 +2,7 @@
 
 use crate::config::Platform;
 use crate::logbuf::LogBuf;
-use crate::manager::{Feature, Manager};
+use crate::manager::{Feature, Manager, StreamStatus};
 use crate::media::MediaStatus;
 use crate::state::View;
 use eframe::egui::{
@@ -13,7 +13,7 @@ use std::time::Duration;
 
 mod covers;
 mod fonts;
-mod overlay;
+pub(crate) mod overlay;
 mod playlists;
 mod taskbar;
 mod theme;
@@ -60,6 +60,8 @@ pub struct GuiApp {
     overlay: overlay::Overlay,
     // champs d'édition (appliqués au clic sur « Appliquer »)
     port_edit: String,
+    spotify_id_edit: String,
+    show_mobile_token: bool,
     client_id_edit: String,
     /// Saisies des identifiants Discord propres aux plateformes (Spotify, YouTube, Twitch).
     client_id_edits: Vec<(Platform, String)>,
@@ -120,6 +122,8 @@ impl GuiApp {
         let b = mgr.bridge_cfg();
         let client_id_edits = [Platform::Spotify, Platform::Youtube, Platform::Twitch].into_iter().map(|p| (p, s.discord_override(p).to_string())).collect();
         Self {
+            spotify_id_edit: mgr.settings().spotify_client_id,
+            show_mobile_token: false,
             mgr,
             logs,
             tab: Tab::Dashboard,
@@ -416,6 +420,7 @@ impl eframe::App for GuiApp {
         egui::CentralPanel::default().frame(Frame::new().fill(bg()).inner_margin(Margin::same(24))).show(ui, |ui| {
             self.show_notice(ui);
             self.update_banner(ui);
+            self.extension_banner(ui);
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.tab {
                 Tab::Dashboard => self.dashboard(ui, &view),
                 Tab::Features => self.features(ui, &view),
@@ -779,6 +784,132 @@ impl GuiApp {
             |m, on| m.set_feature(Feature::Taskbar, on),
         );
         self.taskbar_settings(ui);
+        ui.add_space(8.0);
+        ui.label(RichText::new("Streaming").size(17.0).strong());
+        let stream_chip = match self.mgr.stream_status() {
+            StreamStatus::On(_) => Chip { color: GREEN, label: "Page disponible", detail: "" },
+            StreamStatus::Failed(_) => Chip { color: RED, label: "Erreur (voir ci-dessous)", detail: "" },
+            StreamStatus::Off if s.stream_enabled && !view.flags.running => Chip { color: GREY, label: "Services arrêtés", detail: "" },
+            StreamStatus::Off => Chip { color: GREY, label: "Désactivé", detail: "" },
+        };
+        self.feature_row(
+            ui,
+            "Overlay pour les streams (OBS)",
+            "Une page web locale (titre, pochette, paroles, couleur de la pochette) à ajouter comme « Source navigateur » dans OBS ou un autre logiciel de stream. Elle n'est accessible que depuis cet ordinateur.",
+            s.stream_enabled,
+            Some(stream_chip),
+            |m, on| m.set_feature(Feature::Stream, on),
+        );
+        self.stream_settings(ui);
+        ui.add_space(8.0);
+        ui.label(RichText::new("Téléphone").size(17.0).strong());
+        let mobile_chip = match self.mgr.mobile_status() {
+            StreamStatus::On(_) => Chip { color: GREEN, label: "En écoute sur le réseau local", detail: "" },
+            StreamStatus::Failed(_) => Chip { color: RED, label: "Erreur (voir ci-dessous)", detail: "" },
+            StreamStatus::Off if s.mobile_enabled && !view.flags.running => Chip { color: GREY, label: "Services arrêtés", detail: "" },
+            StreamStatus::Off => Chip { color: GREY, label: "Désactivé", detail: "" },
+        };
+        self.feature_row(
+            ui,
+            "Application Android (musique du téléphone)",
+            "Affiche sur le PC (Discord, overlay, barre des tâches, stream) ce qui joue sur ton téléphone Android, via l'application Music Compagnon pour Android. Ouvre un port sur ton réseau local, protégé par un jeton.",
+            s.mobile_enabled,
+            Some(mobile_chip),
+            |m, on| m.set_feature(Feature::Mobile, on),
+        );
+        self.mobile_settings(ui);
+    }
+
+    /// Appairage de l'application Android : adresse du PC, port, jeton.
+    fn mobile_settings(&mut self, ui: &mut egui::Ui) {
+        let s = self.mgr.settings();
+        let status = self.mgr.mobile_status();
+        card(ui, |ui| {
+            ui.label(RichText::new("Appairage du téléphone").size(16.0).strong());
+            if !s.mobile_enabled {
+                ui.label(RichText::new("Désactivé : active l'interrupteur ci-dessus.").color(TEXT_DIM));
+                return;
+            }
+            if let StreamStatus::Failed(e) = &status {
+                ui.label(RichText::new(format!("Impossible de démarrer l'écoute : {e}")).color(RED));
+            }
+            let addr = crate::phone::lan_address().map(|a| a.to_string()).unwrap_or_else(|| "(adresse IP du PC : commande ipconfig)".into());
+            ui.horizontal(|ui| {
+                ui.label("Adresse du PC :");
+                ui.label(RichText::new(format!("{addr}:{}", s.mobile_port)).monospace());
+            });
+            ui.horizontal(|ui| {
+                ui.label("Jeton :");
+                let shown = if self.show_mobile_token { s.mobile_token.clone() } else { "•".repeat(16) };
+                ui.label(RichText::new(shown).monospace());
+                if ui.button(if self.show_mobile_token { "Masquer" } else { "Afficher" }).clicked() {
+                    self.show_mobile_token = !self.show_mobile_token;
+                }
+                if ui.button("Copier").clicked() {
+                    ui.ctx().copy_text(s.mobile_token.clone());
+                    self.notice = Some(("Jeton copié : colle-le dans l'application du téléphone.".into(), false));
+                }
+                if ui.button("Nouveau jeton").clicked() {
+                    self.mgr.regenerate_mobile_token();
+                    self.notice = Some(("Nouveau jeton créé : le téléphone devra être appairé à nouveau.".into(), false));
+                }
+            });
+            ui.label(
+                RichText::new(
+                    "Sur le téléphone : ouvre Music Compagnon, saisis l'adresse et le jeton, autorise l'accès aux notifications puis active le relais. \
+                     Le PC et le téléphone doivent être sur le même réseau (Wi-Fi). La première fois, Windows peut demander d'autoriser le \
+                     pare-feu : choisis « Réseaux privés ». Les échanges restent sur ton réseau local, en HTTP : à n'utiliser que chez toi.",
+                )
+                .size(12.5)
+                .color(TEXT_DIM),
+            );
+        });
+    }
+
+    /// Adresse à copier dans OBS, port et options d'affichage de la page.
+    fn stream_settings(&mut self, ui: &mut egui::Ui) {
+        let s = self.mgr.settings();
+        let status = self.mgr.stream_status();
+        card(ui, |ui| {
+            ui.label(RichText::new("Source navigateur OBS").size(16.0).strong());
+            if !s.stream_enabled {
+                ui.label(RichText::new("Désactivé : active l'interrupteur ci-dessus.").color(TEXT_DIM));
+            }
+            if let StreamStatus::Failed(e) = &status {
+                ui.label(RichText::new(format!("Impossible de démarrer la page : {e}")).color(RED));
+            }
+            ui.horizontal(|ui| {
+                ui.label("Port :");
+                let id = ui.scope_id().with("stream-port");
+                let mut port = ui.data_mut(|d| *d.get_temp_mut_or(id, s.stream_port));
+                let r = ui.add(egui::DragValue::new(&mut port).range(1024..=65535));
+                ui.data_mut(|d| d.insert_temp(id, port));
+                if (r.drag_stopped() || r.lost_focus()) && port != s.stream_port {
+                    self.mgr.set_stream_port(port);
+                } else if !r.dragged() && !r.has_focus() && port != s.stream_port {
+                    ui.data_mut(|d| d.insert_temp(id, s.stream_port)); // valeur enregistrée ailleurs : on la suit
+                }
+            });
+            let url = crate::stream::url(s.stream_port);
+            ui.horizontal(|ui| {
+                ui.label("Adresse :");
+                ui.label(RichText::new(&url).monospace());
+                if ui.button("Copier").clicked() {
+                    ui.ctx().copy_text(url.clone());
+                    self.notice = Some(("Adresse copiée : colle-la dans la source navigateur d'OBS.".into(), false));
+                }
+            });
+            ui.label(
+                RichText::new(
+                    "Dans OBS : Sources → + → Navigateur, colle l'adresse, largeur 520, hauteur 220 (fond transparent automatique). \
+                     Options à ajouter à la fin de l'adresse : cover=0 (sans pochette), lyrics=0 (sans paroles), bar=0 (sans barre), \
+                     accent=0 (sans couleur de pochette), color=ff8800 (couleur fixe), size=1.5 (taille), bg=0.3 (opacité du fond), \
+                     align=right (à droite), always=1 (toujours visible). Commence par ? puis sépare par & (ex. /?size=1.5&lyrics=0).",
+                )
+                .size(12.5)
+                .color(TEXT_DIM),
+            );
+        });
     }
 
     /// Les trois réglages de démarrage (page Paramètres).
@@ -831,11 +962,76 @@ impl GuiApp {
         });
     }
 
+    /// Spotify « officiel » : connexion par compte, sans la page web (pour ceux qui écoutent dans l'application).
+    fn spotify_settings(&mut self, ui: &mut egui::Ui) {
+        use crate::spotify_api::{LinkStatus, redirect_uri, valid_client_id};
+        let s = self.mgr.settings();
+        let status = self.mgr.spotify.status();
+        let linked = self.mgr.spotify.has_account();
+        let mut official = s.spotify_official;
+        card(ui, |ui| {
+            ui.label(RichText::new("Spotify (compte)").size(16.0).strong());
+            ui.label(
+                RichText::new("Optionnel. Lit ta musique directement depuis ton compte Spotify, sans la page web : pour ceux qui écoutent avec l'application Spotify. Les commandes (pause, suivant, volume…) demandent un compte Premium. Aucun mot de passe n'est vu ni gardé : seul un jeton révocable est enregistré sur ce PC.")
+                    .size(12.5)
+                    .color(TEXT_DIM),
+            );
+            ui.horizontal(|ui| {
+                if toggle(ui, &mut official).changed() {
+                    self.mgr.set_spotify_official(official);
+                }
+                ui.label("Utiliser mon compte Spotify à la place de la page web");
+            });
+            ui.add_space(4.0);
+            ui.label(RichText::new("1. Sur developer.spotify.com/dashboard, crée une application (gratuit) avec cette adresse de retour exacte :").size(12.5).color(TEXT_DIM));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(redirect_uri()).monospace());
+                if ui.button("Copier").clicked() {
+                    ui.ctx().copy_text(redirect_uri());
+                    self.notice = Some(("Adresse de retour copiée.".into(), false));
+                }
+            });
+            ui.label(RichText::new("2. Colle ici son « Client ID » (32 caractères), puis connecte-toi :").size(12.5).color(TEXT_DIM));
+            ui.horizontal(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut self.spotify_id_edit).desired_width(300.0).hint_text("Client ID"));
+                if r.lost_focus() && self.spotify_id_edit.trim() != s.spotify_client_id {
+                    self.mgr.set_spotify_client_id(&self.spotify_id_edit);
+                }
+                let ok = valid_client_id(self.spotify_id_edit.trim());
+                if ui.add_enabled(ok, egui::Button::new(if linked { "Se reconnecter" } else { "Se connecter à Spotify" })).clicked() {
+                    self.mgr.set_spotify_client_id(&self.spotify_id_edit);
+                    self.mgr.spotify_connect();
+                    self.notice = Some(("La page de connexion Spotify s'ouvre dans ton navigateur…".into(), false));
+                }
+                if linked && ui.button("Se déconnecter").clicked() {
+                    self.mgr.spotify_disconnect();
+                    self.notice = Some(("Compte Spotify oublié ; la page web redevient la source de Spotify.".into(), false));
+                }
+            });
+            let (color, text) = match status {
+                LinkStatus::Off => (GREY, "Aucun compte relié".to_string()),
+                LinkStatus::Waiting => (ORANGE, "En attente de ta réponse dans le navigateur…".to_string()),
+                LinkStatus::Linked(s) if official && s != "arrêté" => (GREEN, format!("Compte relié : {s}")),
+                LinkStatus::Linked(_) => (GREY, if official { "Compte relié".to_string() } else { "Compte relié, mais non utilisé (interrupteur éteint)".to_string() }),
+                LinkStatus::Failed(e) => (RED, e),
+            };
+            ui.horizontal_wrapped(|ui| {
+                dot(ui, color);
+                ui.label(RichText::new(text).color(TEXT_DIM));
+            });
+            if official && !s.spotify_enabled {
+                ui.label(RichText::new("La plateforme Spotify est désactivée dans le tableau de bord : active-la pour l'utiliser.").size(12.5).color(ORANGE));
+            }
+        });
+    }
+
     fn settings(&mut self, ui: &mut egui::Ui) {
         title(ui, "Paramètres");
         ui.label(RichText::new("Les changements sont enregistrés automatiquement.").color(TEXT_DIM));
 
         self.startup_settings(ui);
+        ui.add_space(8.0);
+        self.spotify_settings(ui);
         ui.add_space(8.0);
 
         card(ui, |ui| {
@@ -1191,6 +1387,13 @@ impl GuiApp {
                         crate::config::GradientDir::Horizontal => "La couleur 1 est à gauche, la couleur 2 à droite.",
                     }).size(12.5).color(TEXT_DIM));
                 }
+                crate::config::ColorMode::Cover => {
+                    ui.label(RichText::new("L'accent est la couleur dominante de la pochette ; il change à chaque morceau. Sans pochette, la couleur unie choisie est utilisée.").size(12.5).color(TEXT_DIM));
+                    ui.label("Couleur de secours :");
+                    let (c, h) = color_picker(ui, "overlay", n.color, n.custom_hue);
+                    n.color = c;
+                    n.custom_hue = h;
+                }
                 crate::config::ColorMode::Rainbow => {
                     ui.label(RichText::new("Arc-en-ciel qui tourne (immobile si les animations sont désactivées).").size(12.5).color(TEXT_DIM));
                 }
@@ -1270,12 +1473,59 @@ impl GuiApp {
         });
     }
 
+    /// Rassemble l'état actuel et écrit le rapport de diagnostic (Bureau, sinon dossier de configuration).
+    fn export_report(&self, lines: &[String]) -> Result<std::path::PathBuf, String> {
+        let view = self.mgr.hub.view();
+        let s = self.mgr.settings();
+        let settings_json = serde_json::to_string(&s).map_err(|e| e.to_string())?;
+        let dir = self.mgr.dir().to_path_buf();
+        let mut status = vec![
+            format!("Spotify officiel : {:?} (activé : {})", self.mgr.spotify.status(), self.mgr.settings().spotify_official),
+            format!("Overlay stream : {:?}", self.mgr.stream_status()),
+            format!("Extensions connectées : {} (version {:?} ; livrée : {})", view.status.extensions, view.status.extension_version, crate::extension_pack::bundled_version()),
+            format!("Mods Minecraft connectés : {}", view.status.mods),
+            format!("Stream Deck connectés : {}", view.status.decks),
+            format!("Discord connecté : {}", view.status.discord),
+            format!("Source en cours : {:?} ; plateformes actives : {:?}", view.platform, view.active),
+            format!("Services démarrés : {}", view.flags.running),
+            format!("Port du pont : {:?}", self.mgr.bound_port()),
+            format!("Musique reçue : {}", view.state.is_some()),
+            format!("Mises à jour : {:?}", self.mgr.updater.status()),
+        ];
+        if let Some(e) = &view.bridge_error {
+            status.push(format!("Erreur du pont : {e}"));
+        }
+        let startup = std::fs::read_to_string(dir.join("startup.log")).unwrap_or_default();
+        let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).ok();
+        let text = crate::report::build(&crate::report::Inputs {
+            version: crate::update::CURRENT_VERSION,
+            settings_json: &settings_json,
+            status,
+            app_log: lines,
+            startup_log: &startup,
+            home: home.as_deref(),
+        });
+        let target = crate::report::target_dir(home.as_deref(), &dir);
+        crate::report::write(&target, &text).map_err(|e| format!("écriture dans {} : {e}", target.display()))
+    }
+
     fn log(&mut self, ui: &mut egui::Ui) {
         title(ui, "Journal");
         let lines = self.logs.lines();
-        if ui.button("Copier le journal").clicked() {
-            ui.ctx().copy_text(lines.join("\n"));
-        }
+        ui.horizontal(|ui| {
+            if ui.button("Copier le journal").clicked() {
+                ui.ctx().copy_text(lines.join("\n"));
+            }
+            if ui.button("Exporter un rapport").on_hover_text("Crée un fichier avec la version, les réglages (sans jeton), l'état, le journal et startup.log, à m'envoyer en cas de problème").clicked() {
+                self.notice = Some(match self.export_report(&lines) {
+                    Ok(p) => {
+                        ui.ctx().copy_text(p.display().to_string());
+                        (format!("Rapport créé : {} (chemin copié). Envoie ce fichier pour le diagnostic.", p.display()), false)
+                    }
+                    Err(e) => (format!("Rapport impossible : {e}"), true),
+                });
+            }
+        });
         card(ui, |ui| {
             egui::ScrollArea::vertical().stick_to_bottom(true).max_height(ui.available_height().max(300.0)).show(ui, |ui| {
                 for l in &lines {

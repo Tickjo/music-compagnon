@@ -38,6 +38,8 @@ pub struct Status {
     /// Plugins Stream Deck connectés.
     pub decks: usize,
     pub discord: bool,
+    /// Version de l'extension connectée (la plus ancienne s'il y en a plusieurs) ; « 0.0.0 » pour une extension qui n'annonce pas sa version.
+    pub extension_version: Option<String>,
 }
 
 /// Interrupteurs en vigueur. `running` = les services sont démarrés (bouton général).
@@ -86,12 +88,22 @@ pub struct View {
 }
 
 /// Interrupteurs pilotables depuis le Stream Deck (mêmes noms que dans « Fonctionnalités »).
-pub const FEATURE_IDS: [&str; 10] = ["discord", "minecraft", "lyrics", "overlay", "taskbar", "autostart", "background", "windows", "youtube", "twitch"];
+pub const FEATURE_IDS: [&str; 12] = ["discord", "minecraft", "lyrics", "overlay", "taskbar", "autostart", "background", "windows", "youtube", "twitch", "stream", "mobile"];
 
 /// Appelé quand le Stream Deck demande un interrupteur : (identifiant, valeur ou None = inverser).
 pub type FeatureHandler = std::sync::Arc<dyn Fn(&str, Option<bool>) -> Result<(), String> + Send + Sync>;
 
 /// Réglage plus riche demandé par le Stream Deck (`{"type":"deck","op":…}`) : plateformes, options et tailles de l'overlay, style…
+/// D'où vient un état musical.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Extension,
+    Api,
+    Phone,
+}
+
+/// Fonction qui exécute une commande de lecture auprès de l'API Spotify officielle (identifiant du résultat, commande).
+pub type ApiSink = std::sync::Arc<dyn Fn(&str, &Value) + Send + Sync>;
 pub type DeckHandler = std::sync::Arc<dyn Fn(&Value) -> Result<(), String> + Send + Sync>;
 
 /// Action de l'interface graphique demandée par le Stream Deck (traitée par la fenêtre principale, qui seule possède les fenêtres).
@@ -157,10 +169,15 @@ struct Inner {
     next_id: u64,
     mods: HashMap<u64, mpsc::UnboundedSender<Out>>,
     exts: HashMap<u64, mpsc::UnboundedSender<Out>>,
+    /// Version annoncée par chaque extension connectée (« 0.0.0 » = ancienne extension, sans numéro).
+    ext_versions: HashMap<u64, String>,
     decks: HashMap<u64, mpsc::UnboundedSender<Out>>,
     features: serde_json::Map<String, Value>,
     feature_handler: Option<FeatureHandler>,
     deck_handler: Option<DeckHandler>,
+    /// Spotify officiel (compte) : source de la plateforme Spotify à la place de la page web, et destinataire de ses commandes.
+    spotify_api: bool,
+    api_sink: Option<ApiSink>,
     ui_requests: std::collections::VecDeque<UiRequest>,
     volume_flash: Option<std::time::Instant>,
     waker: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
@@ -251,7 +268,13 @@ impl Hub {
     }
 
     fn status_locked(g: &Inner) -> Status {
-        Status { extensions: g.exts.len(), mods: g.mods.len(), decks: g.decks.len(), discord: g.discord }
+        let mut lowest: Option<&String> = None;
+        for v in g.ext_versions.values() {
+            if lowest.is_none_or(|l| crate::update::is_newer(l, v)) {
+                lowest = Some(v);
+            }
+        }
+        Status { extensions: g.exts.len(), mods: g.mods.len(), decks: g.decks.len(), discord: g.discord, extension_version: lowest.cloned() }
     }
 
     pub fn status(&self) -> Status {
@@ -480,6 +503,7 @@ impl Hub {
             }
             Role::Extension => {
                 g.exts.remove(&id);
+                g.ext_versions.remove(&id);
                 if g.exts.is_empty() {
                     self.drop_state(&mut g);
                 }
@@ -488,14 +512,83 @@ impl Hub {
         }
     }
 
+    /// Version annoncée par une extension dans son `hello` (absente chez les anciennes extensions).
+    pub fn note_extension_version(&self, id: u64, version: Option<&str>) {
+        let v = version.map(str::trim).filter(|v| !v.is_empty() && v.len() <= 32 && v.chars().all(|c| c.is_ascii_digit() || c == '.')).unwrap_or("0.0.0");
+        let mut g = self.inner.relock();
+        if g.exts.contains_key(&id) {
+            g.ext_versions.insert(id, v.to_string()); // lu par l'interface à chaque image : aucun message envoyé aux clients
+        }
+    }
+
+    /// Demande aux extensions connectées de se recharger (elles relisent alors leurs fichiers : nouvelle version installée).
+    pub fn reload_extensions(&self) {
+        let g = self.inner.relock();
+        for tx in g.exts.values() {
+            let _ = tx.send(Out::Text(json!({ "type": "reload" }).to_string()));
+        }
+    }
+
     /// Message venant d'une extension : seuls certains types sont relayés au(x) mod(s).
     pub fn from_extension(&self, msg: Value) {
+        self.ingest(msg, Origin::Extension);
+    }
+
+    /// Ce que joue le téléphone (application Music Compagnon Android) : même circuit qu'une extension, mais seulement des états
+    /// musicaux (`None` = plus rien), et sans dépendre de la communication avec le navigateur.
+    pub fn from_phone(&self, provider: Platform, state: Option<Value>) {
+        let mut msg = json!({ "type": "state", "provider": provider.id(), "state": state });
+        if let Some(st) = msg["state"].as_object_mut() {
+            st.insert("provider".into(), json!(provider.id())); // la plateforme est celle annoncée, jamais déduite
+        }
+        self.ingest(msg, Origin::Phone);
+    }
+
+    /// Spotify officiel : un état (`None` = rien en lecture) ou un résultat de commande venant de l'API, sans passer par le navigateur.
+    pub fn from_spotify_api(&self, state: Option<Value>) {
+        let mut msg = json!({ "type": "state", "provider": "spotify", "state": state });
+        if let Some(s) = msg["state"].as_object_mut() {
+            s.insert("provider".into(), json!("spotify"));
+        }
+        self.ingest(msg, Origin::Api);
+    }
+
+    /// Résultat d'une commande exécutée par l'API Spotify (mêmes circuits que celui d'une extension).
+    pub fn spotify_api_result(&self, id: &str, res: Result<(), String>) {
+        let msg = match res {
+            Ok(()) => json!({ "type": "result", "id": id, "ok": true }),
+            Err(e) => json!({ "type": "result", "id": id, "ok": false, "error": e }),
+        };
+        self.ingest(msg, Origin::Api);
+    }
+
+    /// Active / désactive Spotify officiel. Activé : l'état Spotify de la page web est ignoré ; l'ancien état est oublié dans les deux sens.
+    pub fn set_spotify_api(&self, on: bool, sink: Option<ApiSink>) {
+        let mut g = self.inner.relock();
+        let changed = g.spotify_api != on;
+        g.spotify_api = on;
+        g.api_sink = if on { sink } else { None };
+        if changed && g.srcs.remove(&Platform::Spotify).is_some() {
+            self.reselect(&mut g, Some(Platform::Spotify));
+        }
+    }
+
+    pub fn spotify_api_on(&self) -> bool {
+        self.inner.relock().spotify_api
+    }
+
+    fn ingest(&self, msg: Value, origin: Origin) {
         let Some(t) = msg.get("type").and_then(Value::as_str) else { return };
         if !matches!(t, "state" | "playlists" | "tracks" | "result") {
             return;
         }
         let mut g = self.inner.relock();
-        if !g.flags().deezer_on() {
+        let allowed = match origin {
+            Origin::Api => g.flags().running && g.spotify_api,
+            Origin::Phone => g.flags().running && t == "state",
+            Origin::Extension => g.flags().deezer_on(),
+        };
+        if !allowed {
             return;
         }
         if t == "state" {
@@ -507,6 +600,10 @@ impl Hub {
             };
             // Plateforme désactivée : ignorée (jamais mélangée, jamais affichée).
             if !g.active.contains(&p) {
+                return;
+            }
+            // Spotify officiel actif : seule l'API fait foi ; la page web ne s'y mêle pas (et inversement).
+            if p == Platform::Spotify && g.spotify_api && origin != Origin::Api {
                 return;
             }
             let now = Instant::now();
@@ -665,6 +762,26 @@ impl Hub {
 
     /// Prépare une commande pour l'extension : `provider` indique l'onglet visé. Les playlists et le lancement d'un titre précis
     /// sont propres à Deezer (actif ou non, quelle que soit la source du moment) ; les autres commandes vont à la SOURCE en cours.
+    /// Les commandes de cette plateforme partent-elles vers l'API Spotify (et non vers l'extension) ?
+    fn via_api(g: &Inner, provider: Platform) -> bool {
+        provider == Platform::Spotify && g.spotify_api && g.api_sink.is_some()
+    }
+
+    /// Envoie une commande déjà validée et routée : à l'API Spotify ou à toutes les extensions.
+    fn deliver(g: &Inner, cmd: &Value) {
+        let provider = cmd.get("provider").and_then(Value::as_str).and_then(Platform::from_id);
+        if provider.is_some_and(|p| Self::via_api(g, p)) {
+            if let (Some(sink), Some(id)) = (&g.api_sink, cmd.get("id").and_then(Value::as_str)) {
+                sink(id, cmd);
+            }
+            return;
+        }
+        let text = cmd.to_string();
+        for tx in g.exts.values() {
+            let _ = tx.send(Out::Text(text.clone()));
+        }
+    }
+
     fn route(g: &Inner, msg: &mut Value) -> Result<(), &'static str> {
         let provider = if is_playlist_action(msg) {
             if !g.active.contains(&Platform::Deezer) {
@@ -675,6 +792,9 @@ impl Hub {
             g.platform
         };
         msg["provider"] = json!(provider.id());
+        if Self::via_api(g, provider) {
+            return Ok(());
+        }
         if g.exts.is_empty() {
             return Err("extension_offline");
         }
@@ -685,7 +805,8 @@ impl Hub {
     /// Renvoie l'identifiant de la commande ; son résultat (ou l'échec côté extension) se lit avec [`Hub::gui_result`].
     pub fn gui_request(&self, mut msg: Value) -> Result<String, &'static str> {
         let mut g = self.inner.relock();
-        if !g.flags().deezer_on() {
+        let api_source = g.flags().running && Self::via_api(&g, g.platform);
+        if !g.flags().deezer_on() && !api_source {
             return Err("communication Deezer désactivée");
         }
         // « suivant » / « précédent » : un second ordre identique en moins de 400 ms est un double déclenchement (clic compté
@@ -710,10 +831,7 @@ impl Hub {
             Err("unsupported_platform") => return Err("Deezer n'est pas activé"),
             Err(e) => return Err(e),
         }
-        let text = msg.to_string();
-        for tx in g.exts.values() {
-            let _ = tx.send(Out::Text(text.clone()));
-        }
+        Self::deliver(&g, &msg);
         Ok(id)
     }
 
@@ -769,10 +887,7 @@ impl Hub {
         if let Err(e) = Self::route(&g, &mut out) {
             return reply(e);
         }
-        let text = out.to_string();
-        for tx in g.exts.values() {
-            let _ = tx.send(Out::Text(text.clone()));
-        }
+        Self::deliver(&g, &out);
     }
 
     /// Commande venant du plugin Stream Deck : mêmes règles que le mod, mais sans playlists ni lancement de titre précis.
@@ -804,10 +919,7 @@ impl Hub {
         // Identifiant préfixé : le résultat revient uniquement aux Stream Deck.
         let id = msg.get("id").and_then(Value::as_str).unwrap_or("0");
         out["id"] = json!(format!("sd-{}", id.chars().take(40).collect::<String>()));
-        let text = out.to_string();
-        for tx in g.exts.values() {
-            let _ = tx.send(Out::Text(text.clone()));
-        }
+        Self::deliver(&g, &out);
         drop(g);
         if is_volume {
             self.flash_volume(); // l'overlay montre le volume qui change (voir `volume_flash`)
@@ -959,6 +1071,24 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extension_version_is_tracked_and_lowest_wins() {
+        let h = Hub::new();
+        assert_eq!(h.status().extension_version, None);
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx2, _rx2) = mpsc::unbounded_channel();
+        let a = h.register(Role::Extension, tx).unwrap();
+        let b = h.register(Role::Extension, tx2).unwrap();
+        h.note_extension_version(a, Some("1.10.0"));
+        assert_eq!(h.status().extension_version.as_deref(), Some("1.10.0"));
+        h.note_extension_version(b, None);
+        assert_eq!(h.status().extension_version.as_deref(), Some("0.0.0"), "inconnue = ancienne");
+        h.note_extension_version(b, Some("<script>"));
+        assert_eq!(h.status().extension_version.as_deref(), Some("0.0.0"), "valeur invalide ignorée");
+        h.unregister(Role::Extension, b);
+        assert_eq!(h.status().extension_version.as_deref(), Some("1.10.0"));
+    }
 
     #[test]
     fn command_whitelist() {

@@ -190,6 +190,36 @@
       ]
     },
     {
+      "UUID": "com.musiccompagnon.deck.feat-stream",
+      "Name": "Interrupteur : Overlay stream (OBS)",
+      "Tooltip": "Active / désactive « Overlay stream (OBS) » (menu Fonctionnalités de Music Compagnon)",
+      "Icon": "imgs/feature",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/feature_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "UUID": "com.musiccompagnon.deck.feat-mobile",
+      "Name": "Interrupteur : Application téléphone",
+      "Tooltip": "Active / désactive « Application téléphone » (menu Fonctionnalités de Music Compagnon)",
+      "Icon": "imgs/feature",
+      "Controllers": [
+        "Keypad"
+      ],
+      "States": [
+        {
+          "Image": "imgs/feature_key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
       "UUID": "com.musiccompagnon.deck.platform",
       "Name": "Plateforme (Deezer, Spotify, YouTube, Twitch)",
       "Tooltip": "Active / désactive une plateforme musicale ; choisis laquelle dans les options de la touche",

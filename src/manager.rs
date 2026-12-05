@@ -34,6 +34,18 @@ pub enum Feature {
     Youtube,
     /// Plateforme Twitch.
     Twitch,
+    /// Overlay pour les streams (page web locale pour OBS).
+    Stream,
+    /// Application Android (le téléphone envoie sa musique au PC).
+    Mobile,
+}
+
+/// État du serveur de l'overlay stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamStatus {
+    Off,
+    On(u16),
+    Failed(String),
 }
 
 struct BridgeRun {
@@ -54,6 +66,10 @@ struct Services {
     lyrics: Option<AbortHandle>,
     /// (poignée de fenêtre utilisée, session multimédia)
     media: Option<(Option<usize>, MediaHandle)>,
+    /// (port demandé, tâche du serveur de l'overlay stream)
+    stream: Option<(u16, JoinHandle<()>)>,
+    /// ((port, jeton), tâche du serveur de l'application téléphone)
+    mobile: Option<((u16, String), JoinHandle<()>)>,
 }
 
 pub struct Manager {
@@ -77,6 +93,10 @@ pub struct Manager {
     show_paused: Arc<std::sync::atomic::AtomicBool>,
     pub hotkeys: Arc<crate::hotkeys::HotkeyService>,
     extra_moving: AtomicBool,
+    stream_status: Mutex<StreamStatus>,
+    mobile_status: Mutex<StreamStatus>,
+    /// Spotify officiel (compte relié, lecture par l'API).
+    pub spotify: Arc<crate::spotify_api::Link>,
 }
 
 impl Manager {
@@ -101,11 +121,13 @@ impl Manager {
         settings: Settings,
         connector: Option<presence::Connector>,
     ) -> Arc<Self> {
+        let hub = Arc::new(Hub::new());
+        let spotify = crate::spotify_api::Link::new(hub.clone(), dir.clone(), crate::spotify_api::Endpoints::default());
         let me = Arc::new(Self {
             rt,
             updater: crate::update::Updater::new(),
             dir,
-            hub: Arc::new(Hub::new()),
+            hub,
             running: AtomicBool::new(settings.autostart_services),
             settings: Mutex::new(settings.sanitized()),
             bridge_cfg: Mutex::new(bridge_cfg),
@@ -119,7 +141,16 @@ impl Manager {
             show_paused: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             hotkeys: Arc::new(crate::hotkeys::HotkeyService::default()),
             extra_moving: AtomicBool::new(false),
+            stream_status: Mutex::new(StreamStatus::Off),
+            mobile_status: Mutex::new(StreamStatus::Off),
+            spotify,
         });
+        let weak = Arc::downgrade(&me);
+        me.spotify.set_on_change(Arc::new(move || {
+            if let Some(m) = weak.upgrade() {
+                m.reapply();
+            }
+        }));
         // Stream Deck : les interrupteurs demandés par le plugin passent par le même chemin que l'interface graphique.
         let weak = Arc::downgrade(&me);
         me.hub.set_feature_handler(Arc::new(move |id, v| match weak.upgrade() {
@@ -166,6 +197,8 @@ impl Manager {
             ("windows", s.launch_with_windows),
             ("youtube", s.youtube_enabled),
             ("twitch", s.twitch_enabled),
+            ("stream", s.stream_enabled),
+            ("mobile", s.mobile_enabled),
         ] {
             m.insert(k.to_string(), serde_json::Value::Bool(v));
         }
@@ -273,6 +306,8 @@ impl Manager {
             "windows" => self.set_launch_with_windows(on)?,
             "youtube" => self.set_feature(Feature::Youtube, on),
             "twitch" => self.set_feature(Feature::Twitch, on),
+            "stream" => self.set_feature(Feature::Stream, on),
+            "mobile" => self.set_feature(Feature::Mobile, on),
             _ => return Err("invalid_command".into()),
         }
         Ok(())
@@ -408,6 +443,8 @@ impl Manager {
             Feature::Taskbar => s.taskbar_enabled = on,
             Feature::Youtube => s.youtube_enabled = on,
             Feature::Twitch => s.twitch_enabled = on,
+            Feature::Stream => s.stream_enabled = on,
+            Feature::Mobile => s.mobile_enabled = on,
         });
     }
 
@@ -471,6 +508,58 @@ impl Manager {
         self.rt.spawn(async move {
             me.updater.check().await;
         });
+    }
+
+    pub fn set_spotify_official(self: &Arc<Self>, on: bool) {
+        self.update(|s| s.spotify_official = on);
+    }
+
+    pub fn set_spotify_client_id(self: &Arc<Self>, id: &str) {
+        let id = id.trim().to_string();
+        self.update(|s| s.spotify_client_id = id);
+    }
+
+    /// Ouvre la page de connexion Spotify dans le navigateur ; le retour est traité en arrière-plan.
+    pub fn spotify_connect(self: &Arc<Self>) {
+        let id = self.settings().spotify_client_id;
+        self.spotify.connect_in_background(&self.rt, id);
+    }
+
+    /// Oublie le compte Spotify (jetons effacés) et revient à la page web pour Spotify.
+    pub fn spotify_disconnect(self: &Arc<Self>) {
+        self.spotify.disconnect();
+        self.reapply();
+    }
+
+    /// État du serveur de l'application téléphone.
+    pub fn mobile_status(&self) -> StreamStatus {
+        self.mobile_status.relock().clone()
+    }
+
+    /// Nouveau jeton d'appairage : le téléphone actuel devra être ré-appairé.
+    pub fn regenerate_mobile_token(self: &Arc<Self>) {
+        self.update(|s| s.mobile_token = crate::phone::new_token());
+    }
+
+    pub fn set_mobile_port(self: &Arc<Self>, port: u16) {
+        self.update(|s| s.mobile_port = port);
+    }
+
+    pub fn set_stream_port(self: &Arc<Self>, port: u16) {
+        self.update(|s| s.stream_port = port);
+    }
+
+    /// État du serveur de l'overlay stream (pour l'affichage).
+    pub fn stream_status(&self) -> StreamStatus {
+        self.stream_status.relock().clone()
+    }
+
+    pub fn set_notify_updates(self: &Arc<Self>, on: bool) {
+        self.update(|s| s.notify_updates = on);
+    }
+
+    pub fn set_extension_dir(self: &Arc<Self>, dir: Option<String>) {
+        self.update(|s| s.extension_dir = dir);
     }
 
     pub fn set_check_updates(self: &Arc<Self>, on: bool) {
@@ -640,6 +729,97 @@ impl Manager {
                 Some(c) => presence::spawn(hub.clone(), c.clone(), atype),
                 None => discord::start(hub.clone(), id.to_string(), atype),
             });
+        }
+
+        // Application téléphone : le port local n'est ouvert que si la fonctionnalité est active.
+        let want_mobile = flags.running && s.mobile_enabled;
+        let mkey = (s.mobile_port, s.mobile_token.clone());
+        if svc.mobile.as_ref().is_some_and(|(k, _)| !want_mobile || *k != mkey) {
+            let (_, t) = svc.mobile.take().unwrap();
+            t.abort();
+            let _ = t.await;
+            *self.mobile_status.relock() = StreamStatus::Off;
+            tracing::info!("application téléphone : arrêtée");
+        }
+        if want_mobile && svc.mobile.is_none() {
+            if s.mobile_port == bc.port || s.mobile_port == s.stream_port {
+                let msg = format!("le port {} est déjà utilisé par une autre fonction de Music Compagnon", s.mobile_port);
+                *self.mobile_status.relock() = StreamStatus::Failed(msg);
+            } else {
+                match crate::phone::bind(s.mobile_port).await {
+                    Ok(l) => {
+                        let port = l.local_addr().map(|a| a.port()).unwrap_or(s.mobile_port);
+                        tracing::info!("application téléphone : port {port} ouvert sur le réseau local (jeton requis)");
+                        svc.mobile = Some((mkey, tokio::spawn(crate::phone::serve(self.hub.clone(), l, s.mobile_token.clone()))));
+                        *self.mobile_status.relock() = StreamStatus::On(port);
+                    }
+                    Err(e) => {
+                        let msg = if e.kind() == std::io::ErrorKind::AddrInUse {
+                            format!("le port {} est déjà utilisé par une autre application", s.mobile_port)
+                        } else {
+                            format!("impossible d'ouvrir le port {} : {e}", s.mobile_port)
+                        };
+                        tracing::error!("application téléphone : {msg}");
+                        *self.mobile_status.relock() = StreamStatus::Failed(msg);
+                    }
+                }
+            }
+        }
+        if !want_mobile && !matches!(*self.mobile_status.relock(), StreamStatus::Off) {
+            *self.mobile_status.relock() = StreamStatus::Off;
+        }
+
+        // Spotify officiel : actif seulement si l'option est cochée ET qu'un compte est relié ; sinon la page web reste la source.
+        let want_api = flags.running && s.spotify_official && self.spotify.has_account() && crate::spotify_api::valid_client_id(&s.spotify_client_id);
+        if want_api {
+            if !self.spotify.running_for(&s.spotify_client_id) {
+                self.spotify.start(&s.spotify_client_id);
+            }
+            let (link, rt) = (self.spotify.clone(), self.rt.clone());
+            self.hub.set_spotify_api(true, Some(Arc::new(move |id, cmd| link.command(&rt, id, cmd))));
+        } else {
+            self.hub.set_spotify_api(false, None);
+            if self.spotify.running() {
+                self.spotify.stop();
+            }
+        }
+
+        // Overlay pour les streams : le serveur local n'existe que si la fonctionnalité est active.
+        let want_stream = flags.running && s.stream_enabled;
+        if svc.stream.as_ref().is_some_and(|(p, _)| !want_stream || *p != s.stream_port) {
+            let (_, t) = svc.stream.take().unwrap();
+            t.abort();
+            let _ = t.await; // attend la libération réelle du port
+            *self.stream_status.relock() = StreamStatus::Off;
+            tracing::info!("overlay stream arrêté");
+        }
+        if want_stream && svc.stream.is_none() {
+            if s.stream_port == bc.port {
+                let msg = format!("le port {} est déjà celui du serveur de l'extension : choisis-en un autre", s.stream_port);
+                tracing::error!("overlay stream : {msg}");
+                *self.stream_status.relock() = StreamStatus::Failed(msg);
+            } else {
+                match crate::stream::bind(s.stream_port).await {
+                    Ok(l) => {
+                        let port = l.local_addr().map(|a| a.port()).unwrap_or(s.stream_port);
+                        tracing::info!("overlay stream : {} (local uniquement)", crate::stream::url(port));
+                        svc.stream = Some((s.stream_port, tokio::spawn(crate::stream::serve(self.hub.clone(), l))));
+                        *self.stream_status.relock() = StreamStatus::On(port);
+                    }
+                    Err(e) => {
+                        let msg = if e.kind() == std::io::ErrorKind::AddrInUse {
+                            format!("le port {} est déjà utilisé par une autre application", s.stream_port)
+                        } else {
+                            format!("impossible d'ouvrir le port {} : {e}", s.stream_port)
+                        };
+                        tracing::error!("overlay stream : {msg}");
+                        *self.stream_status.relock() = StreamStatus::Failed(msg);
+                    }
+                }
+            }
+        }
+        if !want_stream && !matches!(*self.stream_status.relock(), StreamStatus::Off) {
+            *self.stream_status.relock() = StreamStatus::Off;
         }
 
         // Intégration multimédia du système : le thread/la session n'existent que si la fonctionnalité est active.

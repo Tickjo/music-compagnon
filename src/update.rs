@@ -343,7 +343,7 @@ impl Updater {
 
     /// Vérification peu après le démarrage puis toutes les heures tant que `enabled()` est vrai ; en cas d'échec
     /// (réseau pas prêt), nouveaux essais rapprochés. Chaque résultat est confié à `log`.
-    pub fn start_background(self: &Arc<Self>, rt: &tokio::runtime::Handle, enabled: impl Fn() -> bool + Send + Sync + 'static, log: impl Fn(&str) + Send + Sync + 'static) {
+    pub fn start_background(self: &Arc<Self>, rt: &tokio::runtime::Handle, enabled: impl Fn() -> bool + Send + Sync + 'static, log: impl Fn(&str) + Send + Sync + 'static, on_available: impl Fn(&str) + Send + Sync + 'static) {
         if !self.configured() {
             log("mises à jour désactivées (adresse ou clé publique non renseignée)");
             return;
@@ -352,6 +352,7 @@ impl Updater {
         rt.spawn(async move {
             tokio::time::sleep(Duration::from_secs(10)).await;
             let mut fails = 0usize;
+            let mut announced: Option<String> = None; // une seule annonce par version
             loop {
                 let mut wait = CHECK_EVERY;
                 if enabled() && !matches!(me.status(), Status::Installed(_) | Status::Downloading) {
@@ -359,6 +360,10 @@ impl Updater {
                         Status::Available(m) => {
                             fails = 0;
                             log(&format!("mise à jour disponible : {} (actuelle : {})", m.version, me.version));
+                            if announced.as_deref() != Some(m.version.as_str()) {
+                                announced = Some(m.version.clone());
+                                on_available(&m.version);
+                            }
                         }
                         Status::Error(e) => {
                             wait = Duration::from_secs(RETRY[fails.min(RETRY.len() - 1)]);

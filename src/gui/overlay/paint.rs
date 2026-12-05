@@ -163,14 +163,18 @@ pub struct Tint {
 impl Tint {
     pub fn of(cfg: &OverlayConfig, now_ms: u64) -> Self {
         let phase = if cfg.animations { (now_ms % 8000) as f32 / 8000.0 } else { 0.0 };
-        Self { mode: cfg.color_mode, a: cfg.color.accent(cfg.custom_hue), b: cfg.color2.accent(cfg.custom_hue2), dir: cfg.gradient_dir, phase }
+        let a = match (cfg.color_mode, cfg.cover_accent) {
+            (ColorMode::Cover, Some(c)) => c,
+            _ => cfg.color.accent(cfg.custom_hue),
+        };
+        Self { mode: cfg.color_mode, a, b: cfg.color2.accent(cfg.custom_hue2), dir: cfg.gradient_dir, phase }
     }
 
     /// Couleur à la fraction `(fx, fy)` du panneau.
     pub fn at(&self, fx: f32, fy: f32) -> [u8; 3] {
         let (fx, fy) = (fx.clamp(0.0, 1.0), fy.clamp(0.0, 1.0));
         match self.mode {
-            ColorMode::Solid => self.a,
+            ColorMode::Solid | ColorMode::Cover => self.a,
             ColorMode::Gradient => lerp(self.a, self.b, if self.dir == GradientDir::Vertical { fy } else { fx }),
             // Bandes en diagonale qui défilent : la teinte avance avec le temps
             ColorMode::Rainbow => hsb_to_rgb((fx * 0.8 + fy * 0.35 - self.phase).rem_euclid(1.0), 0.72, 1.0),
@@ -178,7 +182,7 @@ impl Tint {
     }
 
     pub fn is_solid(&self) -> bool {
-        self.mode == ColorMode::Solid
+        matches!(self.mode, ColorMode::Solid | ColorMode::Cover)
     }
 }
 
@@ -943,6 +947,28 @@ mod tint_tests {
 
     fn cfg(mode: ColorMode, dir: GradientDir, anim: bool) -> OverlayConfig {
         OverlayConfig { color_mode: mode, color: ColorPreset::Red, color2: ColorPreset::Blue, gradient_dir: dir, animations: anim, ..OverlayConfig::default() }
+    }
+
+    #[test]
+    fn cover_mode_uses_the_cover_accent_else_the_fallback_colour() {
+        let mut c = cfg(ColorMode::Cover, GradientDir::Vertical, true);
+        assert_eq!(Tint::of(&c, 0).at(0.5, 0.5), ColorPreset::Red.accent(c.custom_hue), "sans pochette : couleur de secours");
+        c.cover_accent = Some([10, 200, 30]);
+        let t = Tint::of(&c, 0);
+        assert_eq!(t.at(0.0, 0.0), [10, 200, 30]);
+        assert_eq!(t.at(1.0, 1.0), [10, 200, 30], "uni, pas de dégradé");
+        assert!(t.is_solid());
+    }
+
+    #[test]
+    fn cover_accent_is_never_saved() {
+        let mut c = OverlayConfig { color_mode: ColorMode::Cover, ..OverlayConfig::default() };
+        c.cover_accent = Some([1, 2, 3]);
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(json.contains("\"cover\"") && !json.contains("cover_accent"), "{json}");
+        let back: OverlayConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.color_mode, ColorMode::Cover);
+        assert_eq!(back.cover_accent, None);
     }
 
     #[test]

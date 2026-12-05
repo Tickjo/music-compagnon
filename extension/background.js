@@ -98,7 +98,7 @@ async function connect() {
 
   ws.onopen = () => {
     wsOpen = true; backoff = 2000; lastBridgeError = null;
-    ws.send(JSON.stringify({ type: 'hello', role: 'extension', token: cfg.token }));
+    ws.send(JSON.stringify({ type: 'hello', role: 'extension', token: cfg.token, version: chrome.runtime.getManifest().version }));
     pushAll();
   };
   ws.onmessage = (ev) => { try { onBridgeMessage(JSON.parse(ev.data)); } catch (e) { /* ignore */ } };
@@ -116,6 +116,11 @@ function onBridgeMessage(msg) {
     active = list.length ? list : ['deezer'];
     hubMulti = true;
     pushAll(); // les plateformes retirées ne sont plus relayées ; les nouvelles sont envoyées tout de suite
+    return;
+  }
+  if (msg.type === 'reload') {
+    // L'application vient d'écrire une nouvelle version des fichiers : on se recharge pour la prendre en compte.
+    setTimeout(() => chrome.runtime.reload(), 300);
     return;
   }
   if (msg.type === 'platform') {

@@ -133,6 +133,9 @@ async fn handle(hub: Arc<Hub>, stream: TcpStream, token: Arc<String>) {
                             break;
                         };
                         role = Some((r, id));
+                        if r == Role::Extension {
+                            hub.note_extension_version(id, value.get("version").and_then(Value::as_str));
+                        }
                         tracing::info!("{} connecté", role_name(r));
                     }
                     _ => {
