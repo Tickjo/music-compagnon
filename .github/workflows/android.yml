@@ -34,16 +34,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      # Partie Discord (SDK officiel) : si le dossier android/app/src/main/cpp/discord_social_sdk est dans le dépôt, il est utilisé.
-      # Sinon, si le secret DISCORD_SDK_URL (lien direct vers le zip du SDK, privé) existe, le zip est téléchargé ici.
+      # Partie Discord : si app/libs/discord_partner_sdk.aar est dans le dépôt, il est utilisé.
+      # Sinon, si le secret DISCORD_SDK_URL (lien direct privé vers ce fichier .aar) existe, il est téléchargé ici.
       - name: SDK Discord (optionnel)
         env:
           SDK_URL: ${{ secrets.DISCORD_SDK_URL }}
         run: |
-          D=app/src/main/cpp/discord_social_sdk
-          if [ -n "$(ls -A $D 2>/dev/null)" ]; then echo "SDK Discord présent dans le dépôt"
+          F=app/libs/discord_partner_sdk.aar
+          if [ -f "$F" ]; then echo "SDK Discord présent dans le dépôt"
           elif [ -n "$SDK_URL" ]; then
-            mkdir -p $D && curl -fsSL "$SDK_URL" -o /tmp/sdk.zip && unzip -q /tmp/sdk.zip -d $D && echo "SDK Discord téléchargé"
+            mkdir -p app/libs && curl -fsSL "$SDK_URL" -o "$F" && echo "SDK Discord téléchargé"
           else echo "Pas de SDK Discord : l'appli sera compilée sans la partie Discord"; fi
       - name: Tests
         run: gradle --no-daemon test

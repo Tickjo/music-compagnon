@@ -4,10 +4,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Le SDK officiel Discord (zip du portail développeur) se dézippe dans src/main/cpp/discord_social_sdk/.
-// Sans lui, l'application se compile quand même, sans la partie Discord.
-val discordSdk = file("src/main/cpp/discord_social_sdk")
-val hasDiscordSdk = discordSdk.isDirectory && (discordSdk.listFiles()?.isNotEmpty() == true)
+// Le SDK officiel Discord pour Android (discord_partner_sdk.aar, dans le zip du portail développeur : lib/release/) se place
+// dans app/libs/. Sans lui, l'application se compile quand même, sans la partie Discord.
+val hasDiscordSdk = file("libs/discord_partner_sdk.aar").isFile
 
 android {
     namespace = "com.musiccompagnon.app"
@@ -49,11 +48,13 @@ android {
     }
     buildFeatures {
         compose = true
+        prefab = hasDiscordSdk
         buildConfig = true
     }
 }
 
 dependencies {
+    if (hasDiscordSdk) implementation(group = "", name = "discord_partner_sdk", ext = "aar")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.2")
     implementation(platform("androidx.compose:compose-bom:2024.09.02"))
