@@ -1,12 +1,22 @@
 name: android
 
-# Construit l'application Android (APK de test, signé avec la clé de debug d'Android) et lance ses tests.
+# Construit l'application Android (APK signé avec la clé de debug d'Android), lance ses tests, et l'ajoute à la release
+# quand un tag « vX.Y.Z » est poussé. Pour l'ajouter à une release déjà publiée : Actions → android → Run workflow, avec le tag.
 on:
   push:
     paths: ['android/**', '.github/workflows/android.yml']
+    tags: ['v*']
   pull_request:
     paths: ['android/**']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag de la release où ajouter l'APK (ex. v1.4.0) ; vide = ne rien publier"
+        required: false
+        default: ''
+
+permissions:
+  contents: write
 
 jobs:
   apk:
@@ -28,7 +38,23 @@ jobs:
         run: gradle --no-daemon test
       - name: APK
         run: gradle --no-daemon assembleDebug
+      - name: Nommer l'APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk music-compagnon-android.apk
       - uses: actions/upload-artifact@v4
         with:
           name: music-compagnon-android-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/music-compagnon-android.apk
+      - name: Ajouter l'APK à la release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        working-directory: android
+        run: |
+          # Sur un tag, la release est créée en parallèle par le workflow « release » (compilation Windows) : on l'attend.
+          for i in $(seq 1 60); do
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && break
+            echo "Release $TAG pas encore publiée, nouvelle vérification dans 30 s ($i/60)"
+            sleep 30
+          done
+          gh release upload "$TAG" music-compagnon-android.apk --repo "$GITHUB_REPOSITORY" --clobber
