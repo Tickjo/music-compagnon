@@ -34,17 +34,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      # Partie Discord : si app/libs/discord_partner_sdk.aar est dans le dépôt, il est utilisé.
-      # Sinon, si le secret DISCORD_SDK_URL (lien direct privé vers ce fichier .aar) existe, il est téléchargé ici.
+      # Partie Discord : le SDK (app/libs/discord_partner_sdk.aar.gpg) est chiffré dans le dépôt ; le secret DISCORD_SDK_PASS le déchiffre ici.
       - name: SDK Discord (optionnel)
         env:
-          SDK_URL: ${{ secrets.DISCORD_SDK_URL }}
+          PASS: ${{ secrets.DISCORD_SDK_PASS }}
         run: |
-          F=app/libs/discord_partner_sdk.aar
-          if [ -f "$F" ]; then echo "SDK Discord présent dans le dépôt"
-          elif [ -n "$SDK_URL" ]; then
-            mkdir -p app/libs && curl -fsSL "$SDK_URL" -o "$F" && echo "SDK Discord téléchargé"
-          else echo "Pas de SDK Discord : l'appli sera compilée sans la partie Discord"; fi
+          E=app/libs/discord_partner_sdk.aar.gpg
+          if [ -f app/libs/discord_partner_sdk.aar ]; then echo "SDK Discord présent"
+          elif [ -f "$E" ] && [ -n "$PASS" ]; then
+            gpg --batch --pinentry-mode loopback --passphrase "$PASS" -d -o app/libs/discord_partner_sdk.aar "$E" && echo "SDK Discord déchiffré"
+          else echo "Pas de SDK Discord (ou secret DISCORD_SDK_PASS manquant) : l'appli sera compilée sans la partie Discord"; fi
       - name: Tests
         run: gradle --no-daemon test
       - name: APK

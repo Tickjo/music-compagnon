@@ -37,10 +37,28 @@ object Discord {
         }
     }
 
+    private var activityAttached = false
+
+    /**
+     * Le SDK Android a besoin d'une Activity (DiscordSocialSdkInit.setEngineActivity) avant tout usage. Appelé à l'ouverture de l'appli.
+     * Par réflexion pour que l'appli se compile aussi sans le SDK.
+     */
+    fun attachActivity(activity: android.app.Activity) {
+        if (!DiscordNative.loaded) return
+        activityAttached = runCatching {
+            Class.forName("com.discord.socialsdk.DiscordSocialSdkInit")
+                .getMethod("setEngineActivity", android.app.Activity::class.java)
+                .invoke(null, activity)
+            true
+        }.getOrDefault(false)
+        sync(activity)
+    }
+
     fun sync(context: Context) {
         val prefs = Prefs(context)
         if (!prefs.discordEnabled) { stop(); status = "Désactivé"; return }
         if (!DiscordNative.loaded) { status = "SDK Discord non inclus dans cette version de l'appli (voir le README)"; return }
+        if (!activityAttached) { status = "Ouvre l'appli Music Compagnon une fois après chaque redémarrage du téléphone pour activer Discord"; return }
         val provider = NowPlaying.track?.provider
         if (provider == null) {
             // Rien ne joue : on efface ce qui était affiché.

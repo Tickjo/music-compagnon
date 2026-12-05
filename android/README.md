@@ -20,8 +20,10 @@ Deux applications Discord (une par lecteur, pour que le profil affiche « Écout
 
 1. https://discord.com/developers/applications → crée l'application **Deezer** et l'application **Spotify** ; dans chacune, onglet Social SDK, remplis le formulaire (champs à étoile) ; note les deux **Application ID**.
 2. GitHub → Settings → Secrets and variables → Actions → onglet **Variables** : `DISCORD_DEEZER_ID` et `DISCORD_SPOTIFY_ID` (numéros publics, pas secrets).
-3. Onglet **Downloads** du Social SDK : télécharge `DiscordSocialSdk-<version>.zip` (le premier, SDK C++), garde **uniquement** `discord_social_sdk/lib/release/discord_partner_sdk.aar` (≈ 30 Mo) et place-le dans `android/app/libs/discord_partner_sdk.aar` (vérifie la licence du SDK avant de le publier dans un dépôt public ; sinon secret `DISCORD_SDK_URL` = lien direct privé vers ce `.aar`).
+3. Onglet **Downloads** : télécharge `DiscordSocialSdk-<version>.zip` (SDK C++) ; le SDK Android est `discord_social_sdk/lib/release/discord_partner_sdk.aar`. Pour ne pas redistribuer le SDK dans un dépôt public, il est commité **chiffré** (`android/app/libs/discord_partner_sdk.aar.gpg`, AES-256) et le secret GitHub `DISCORD_SDK_PASS` (mot de passe) le déchiffre pendant la compilation. Chiffrer : `gpg --symmetric --cipher-algo AES256 -o discord_partner_sdk.aar.gpg discord_partner_sdk.aar`.
 4. Lance le workflow `android`. L'APK obtenu contient tout.
+
+Le SDK Android exige une Activity : ouvrir l'appli une fois après chaque redémarrage du téléphone suffit pour que le statut Discord fonctionne.
 
 Côté ami : installer l'APK, autoriser l'accès aux notifications, avoir **Discord installé et connecté**. Le statut Discord est actif d'office.
 
