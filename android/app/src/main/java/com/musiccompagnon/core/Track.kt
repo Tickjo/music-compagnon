@@ -17,14 +17,12 @@ data class Track(
 
 /** Applications de musique reconnues. */
 object Providers {
-    private val byPackage = mapOf(
-        "deezer.android.app" to "deezer",
-        "com.spotify.music" to "spotify",
-    )
-
-    val packages: Set<String> get() = byPackage.keys
-
-    fun forPackage(pkg: String): String? = byPackage[pkg]
+    /** Deezer existe en plusieurs variantes (deezer.android.app, deezer.android.app.hq…) : on reconnaît le préfixe. */
+    fun forPackage(pkg: String): String? = when {
+        pkg == "deezer.android.app" || pkg.startsWith("deezer.android.app.") -> "deezer"
+        pkg == "com.spotify.music" || pkg == "com.spotify.lite" -> "spotify"
+        else -> null
+    }
 
     fun label(provider: String): String = when (provider) {
         "deezer" -> "Deezer"

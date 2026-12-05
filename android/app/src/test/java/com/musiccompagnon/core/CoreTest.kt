@@ -72,6 +72,14 @@ class CoreTest {
         assertFalse(PresenceMapper.needsUpdate(p, p.copy(positionMs = 50_000), 105_000, 100_000))
     }
 
+    @Test fun providersRecognizeDeezerVariants() {
+        assertEquals("deezer", Providers.forPackage("deezer.android.app"))
+        assertEquals("deezer", Providers.forPackage("deezer.android.app.hq"))
+        assertEquals("spotify", Providers.forPackage("com.spotify.music"))
+        assertNull(Providers.forPackage("deezer.android.appx"))
+        assertNull(Providers.forPackage("com.google.android.youtube"))
+    }
+
     @Test fun selectorPrefersPlaying() {
         val paused = track("A", playing = false)
         val playing = track("B")
