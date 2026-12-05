@@ -18,6 +18,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '25' }
-      - run: cd minecraft-mod && chmod +x gradlew && ./gradlew build
+      # Maven Central limite parfois le débit (HTTP 429) : on réessaie quelques fois avant de déclarer un échec.
+      - run: |
+          cd minecraft-mod && chmod +x gradlew
+          for i in 1 2 3 4; do
+            ./gradlew build && exit 0
+            echo "Tentative $i échouée, nouvelle tentative dans $((i * 45)) s"
+            sleep $((i * 45))
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         with: { name: music-overlay-jar, path: minecraft-mod/build/libs/*.jar }
