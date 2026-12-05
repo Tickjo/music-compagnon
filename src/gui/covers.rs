@@ -160,9 +160,9 @@ mod tests {
             // « tableau de bord » ET « overlay » interrogent à chaque image
             let a = covers.texture(&ctx, Some("https://x/a.jpg"));
             let b = covers.texture(&ctx, Some("https://x/a.jpg"));
-            assert_eq!(a.is_some(), b.is_some());
-            if a.is_some() {
-                got = a;
+            // la texture peut arriver entre les deux appels : on ne compare pas a et b, on compte seulement les téléchargements
+            if a.is_some() || b.is_some() {
+                got = a.or(b);
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
