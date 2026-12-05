@@ -2,7 +2,7 @@
 #   1. augmenter `version` dans Cargo.toml (ex. 1.4.0) et écrire les nouveautés dans RELEASE_NOTES.md
 #   2. git commit, puis :  git tag v1.4.0  &&  git push origin main --tags
 # GitHub compile sous Windows, signe avec le secret MC_SECRET_KEY (Settings → Secrets → Actions) et crée la release
-# avec music-compagnon.exe + update.json (le workflow « android » y ajoute music-compagnon-android.apk).
+# avec music-compagnon.exe + update.json.
 name: release
 on:
   push:

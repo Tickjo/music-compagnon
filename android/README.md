@@ -1,36 +1,28 @@
-# Music Compagnon pour Android
+# Music Compagnon — application Android (autonome)
 
-Envoie ce qui joue sur le téléphone (**Deezer**, **Spotify**) vers Music Compagnon sur le PC : statut Discord, overlay, barre des tâches, overlay de stream… comme une source de plus.
+Tout se passe **sur le téléphone**, sans Music Compagnon PC :
 
-## État honnête de ce projet
+- lit ce qui joue dans **Deezer** et **Spotify** (sessions média, via l'accès aux notifications ; aucune notification n'est lue) ;
+- **statut Discord** publié depuis le téléphone avec le **SDK officiel Discord Social SDK** ;
+- **contrôles** (précédent / pause / suivant) et **pochette** dans l'appli (pochette trouvée via Deezer si le lecteur n'en donne pas) ;
+- **paroles synchronisées** (LRCLIB, sans compte) ;
+- **overlay flottant** par-dessus les autres applis (pochette, parole en cours, contrôles, déplaçable).
 
-- Le côté PC (réception, jeton, réseau local) est testé automatiquement.
-- La logique Kotlin sans Android (formats, adresses, cadence d'envoi) est testée.
-- **L'application elle-même (écran, lecture des sessions média) n'a jamais été construite ni lancée sur un téléphone** : elle a été écrite sans pouvoir compiler avec le SDK Android. Le workflow `android` de GitHub la construit ; la première exécution peut révéler des erreurs de compilation à corriger.
-- Le statut Discord vient du **PC** (il faut que Music Compagnon tourne sur le PC). Afficher Discord directement depuis le téléphone n'est pas fait.
-- Sens unique : le PC ne commande pas le téléphone (pas de pause/suivant à distance).
-- La pochette n'est envoyée que si l'application de musique fournit une adresse https reconnue ; sinon le titre s'affiche sans pochette.
+## État réel (honnête)
+
+- Testé ici : la logique pure (paroles LRC, choix de la ligne, contenu du statut Discord, quand renvoyer) — 8 tests.
+- **Non testé sur un vrai téléphone** : écrans, overlay, lecture des sessions, contrôles.
+- **Discord : écrit d'après la documentation, jamais compilé ni lancé avec le vrai SDK.** Si la compilation échoue sur `discord_jni.cpp`, c'est là qu'il faut regarder (noms d'API, dossier du SDK).
+
+## Activer Discord
+
+1. https://discord.com/developers/applications → crée une application (son nom s'affiche : « Écoute Deezer »…), active **Social SDK**, note l'**Application ID**.
+2. Onglet **Downloads** du Social SDK : télécharge le SDK **Android**, dézippe-le dans `android/app/src/main/cpp/discord_social_sdk/` (vérifie la licence avant de le publier dans un dépôt public : sinon dépôt privé, ou secret `DISCORD_SDK_URL` = lien direct privé vers le zip, utilisé par le workflow).
+3. Compile (workflow `android`). Sans le dossier, l'appli se compile quand même, sans Discord.
+4. Sur le téléphone : l'**application Discord doit être installée et connectée**. Dans Music Compagnon : colle l'Application ID, active « Afficher ma musique sur Discord ».
+
+Architecture native : arm64-v8a uniquement (les téléphones récents).
 
 ## Installer
 
-1. Sur GitHub, onglet **Actions** → dernier passage vert de `android` → artefact `music-compagnon-android-debug` → `app-debug.apk`.
-2. Sur le téléphone, autorise l'installation depuis cette source et installe l'APK.
-
-### Si Android bloque l'installation (« Appli bloquée pour protéger votre appareil »)
-
-Google Play Protect, dans certains pays, refuse d'installer depuis un navigateur ou un gestionnaire de fichiers une appli qui demande la lecture des notifications (c'est ce qui permet de lire Deezer et Spotify). Ce n'est pas un défaut de l'APK. Pistes, de la plus sûre à la moins sûre :
-
-1. Installer par câble avec `adb install music-compagnon-android.apk` (débogage USB activé) : l'installation ne vient plus d'une source « téléchargée ».
-2. Désactiver temporairement l'analyse Play Protect (Play Store → profil → Play Protect → réglages), installer, puis la réactiver. Je n'ai pas pu vérifier que cela suffit sur tous les téléphones.
-
-## Utiliser
-
-1. PC : *Fonctionnalités → Téléphone*, active l'interrupteur. Note l'adresse et le jeton.
-2. Téléphone : saisis-les, appuie sur « Tester la connexion », autorise l'accès aux notifications (Android l'exige pour lire les lecteurs de musique ; aucune notification n'est lue), puis active « Envoyer ma musique au PC ».
-3. Même Wi-Fi des deux côtés. Au premier lancement, Windows demande d'autoriser le pare-feu : choisis « Réseaux privés ».
-
-## Sécurité
-
-- Désactivé par défaut côté PC. Le PC n'accepte que les adresses de réseau local ET le jeton d'appairage.
-- Les échanges sont en HTTP sur ton réseau local (non chiffrés) : à n'utiliser que chez toi. L'application refuse toute adresse qui n'est pas un réseau local.
-- « Nouveau jeton » dans l'application PC invalide les téléphones déjà appairés.
+Android/Play Protect peut bloquer l'APK (permission d'accès aux notifications). Solutions : `adb install music-compagnon-android.apk`, ou désactiver temporairement l'analyse Play Protect le temps de l'installation.

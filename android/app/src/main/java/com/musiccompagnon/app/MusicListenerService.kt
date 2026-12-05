@@ -1,6 +1,7 @@
 package com.musiccompagnon.app
 
 import android.content.ComponentName
+import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -14,8 +15,8 @@ import com.musiccompagnon.core.Selector
 import com.musiccompagnon.core.Track
 
 /**
- * Lit les sessions média des applications de musique (Deezer, Spotify) grâce à l'accès aux notifications accordé par l'utilisateur,
- * puis transmet le morceau en cours au relais. Aucune notification n'est lue : seules les sessions média sont consultées.
+ * Lit les sessions média des applications de musique (Deezer, Spotify) grâce à l'accès aux notifications accordé par l'utilisateur.
+ * Aucune notification n'est lue : seules les sessions média sont consultées. Tout reste sur le téléphone.
  */
 class MusicListenerService : NotificationListenerService() {
     private val main = Handler(Looper.getMainLooper())
@@ -25,7 +26,7 @@ class MusicListenerService : NotificationListenerService() {
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list -> bind(list ?: emptyList()) }
 
-    /** Signe de vie : la position est renvoyée régulièrement et le PC sait que le téléphone est toujours là. */
+    /** Rafraîchit la position (et donc Discord en cas de saut) même sans événement du lecteur. */
     private val heartbeat = object : Runnable {
         override fun run() {
             if (!connected) return
@@ -37,29 +38,34 @@ class MusicListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         connected = true
+        NowPlaying.init(this)
+        NowPlaying.listening = true
         val component = ComponentName(this, MusicListenerService::class.java)
         val msm = getSystemService(MediaSessionManager::class.java)
         manager = msm
         try {
             msm.addOnActiveSessionsChangedListener(sessionsListener, component)
             bind(msm.getActiveSessions(component))
-        } catch (e: SecurityException) {
-            Relay.report("Accès aux notifications refusé : autorise-le dans les réglages d'Android")
+        } catch (_: SecurityException) {
+            NowPlaying.listening = false
         }
         main.post(heartbeat)
+        if (Prefs(this).overlayEnabled) OverlayService.start(this)
     }
 
     override fun onListenerDisconnected() {
         connected = false
+        NowPlaying.listening = false
         main.removeCallbacks(heartbeat)
         manager?.removeOnActiveSessionsChangedListener(sessionsListener)
         unbindAll()
-        Relay.submit(this, null)
+        NowPlaying.update(null, null, null)
         super.onListenerDisconnected()
     }
 
     override fun onDestroy() {
         connected = false
+        NowPlaying.listening = false
         main.removeCallbacks(heartbeat)
         unbindAll()
         super.onDestroy()
@@ -86,8 +92,15 @@ class MusicListenerService : NotificationListenerService() {
     }
 
     private fun publish() {
-        val tracks = callbacks.keys.mapNotNull { toTrack(it) }
-        Relay.submit(this, Selector.pick(tracks))
+        val pairs = callbacks.keys.mapNotNull { c -> toTrack(c)?.let { it to c } }
+        val pick = Selector.pick(pairs.map { it.first })
+        val ctl = pairs.firstOrNull { it.first === pick }?.second
+        NowPlaying.update(pick, ctl, ctl?.let { art(it) })
+    }
+
+    private fun art(c: MediaController): Bitmap? {
+        val md = c.metadata ?: return null
+        return md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: md.getBitmap(MediaMetadata.METADATA_KEY_ART)
     }
 
     private fun toTrack(c: MediaController): Track? {

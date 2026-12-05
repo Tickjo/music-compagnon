@@ -10,9 +10,12 @@ data class Track(
     val playing: Boolean,
     val positionMs: Long,
     val durationMs: Long,
-)
+) {
+    /** Même morceau (changement de morceau ≠ simple lecture/pause) ? */
+    fun sameSong(o: Track?): Boolean = o != null && provider == o.provider && title == o.title && artist == o.artist
+}
 
-/** Applications de musique reconnues → identifiant de plateforme de Music Compagnon (PC). */
+/** Applications de musique reconnues. */
 object Providers {
     private val byPackage = mapOf(
         "deezer.android.app" to "deezer",
@@ -22,9 +25,15 @@ object Providers {
     val packages: Set<String> get() = byPackage.keys
 
     fun forPackage(pkg: String): String? = byPackage[pkg]
+
+    fun label(provider: String): String = when (provider) {
+        "deezer" -> "Deezer"
+        "spotify" -> "Spotify"
+        else -> provider
+    }
 }
 
-/** Choisit ce qu'on envoie au PC : ce qui joue en premier, sinon ce qui est en pause ; rien sans titre. */
+/** Choisit le morceau suivi : ce qui joue en premier, sinon ce qui est en pause ; rien sans titre. */
 object Selector {
     fun pick(candidates: List<Track>): Track? {
         val usable = candidates.filter { it.title.isNotBlank() }

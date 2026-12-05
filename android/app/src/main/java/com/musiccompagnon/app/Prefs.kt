@@ -2,19 +2,28 @@ package com.musiccompagnon.app
 
 import android.content.Context
 
-/** Réglages de l'application : adresse du PC, jeton d'appairage, interrupteur du relais. */
+/** Réglages de l'application, tous gardés sur le téléphone. */
 class Prefs(context: Context) {
-    private val sp = context.applicationContext.getSharedPreferences("relay", Context.MODE_PRIVATE)
+    private val sp = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
-    var address: String
-        get() = sp.getString("address", "") ?: ""
-        set(v) = sp.edit().putString("address", v.trim()).apply()
+    /** Identifiant d'application Discord (portail développeur), chiffres uniquement. */
+    var discordAppId: String
+        get() = sp.getString("discord_app_id", "") ?: ""
+        set(v) = sp.edit().putString("discord_app_id", v.filter { it.isDigit() }).apply()
 
-    var token: String
-        get() = sp.getString("token", "") ?: ""
-        set(v) = sp.edit().putString("token", v.trim()).apply()
+    var discordEnabled: Boolean
+        get() = sp.getBoolean("discord_enabled", false)
+        set(v) = sp.edit().putBoolean("discord_enabled", v).apply()
 
-    var enabled: Boolean
-        get() = sp.getBoolean("enabled", false)
-        set(v) = sp.edit().putBoolean("enabled", v).apply()
+    var overlayEnabled: Boolean
+        get() = sp.getBoolean("overlay_enabled", false)
+        set(v) = sp.edit().putBoolean("overlay_enabled", v).apply()
+
+    var overlayX: Int
+        get() = sp.getInt("overlay_x", 24)
+        set(v) = sp.edit().putInt("overlay_x", v).apply()
+
+    var overlayY: Int
+        get() = sp.getInt("overlay_y", 200)
+        set(v) = sp.edit().putInt("overlay_y", v).apply()
 }

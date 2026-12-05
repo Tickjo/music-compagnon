@@ -1,0 +1,82 @@
+package com.musiccompagnon.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.session.MediaController
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.musiccompagnon.core.LrcLine
+import com.musiccompagnon.core.Lrc
+import com.musiccompagnon.core.PresenceMapper
+import com.musiccompagnon.core.Track
+
+/**
+ * État partagé entre le service qui lit les lecteurs, l'écran de l'appli et l'overlay flottant.
+ * Tout est modifié depuis le fil principal.
+ */
+object NowPlaying {
+    var track by mutableStateOf<Track?>(null); private set
+    /** Lien https de la pochette (sert à Discord) ; trouvé via Deezer si le lecteur n'en donne pas. */
+    var coverUrl by mutableStateOf<String?>(null); private set
+    var cover by mutableStateOf<Bitmap?>(null); private set
+    var lyrics by mutableStateOf<List<LrcLine>>(emptyList()); private set
+    var lyricsStatus by mutableStateOf("")
+        private set
+    /** Vrai tant que le service d'accès aux notifications tourne. */
+    var listening by mutableStateOf(false)
+
+    private var controller: MediaController? = null
+    private var trackAt = 0L
+    private lateinit var app: Context
+
+    fun init(context: Context) { app = context.applicationContext }
+
+    /** Position actuelle estimée, entre deux relevés. */
+    fun positionMs(): Long {
+        val t = track ?: return 0
+        if (!t.playing) return t.positionMs
+        val p = t.positionMs + (SystemClock.elapsedRealtime() - trackAt)
+        return if (t.durationMs > 0) p.coerceAtMost(t.durationMs) else p
+    }
+
+    fun currentLine(): Int = Lrc.indexAt(lyrics, positionMs())
+
+    fun update(next: Track?, ctl: MediaController?, art: Bitmap?) {
+        val prev = track
+        val now = SystemClock.elapsedRealtime()
+        val songChanged = !(next?.sameSong(prev) ?: (prev == null))
+        val push = songChanged || PresenceMapper.needsUpdate(prev, next, now, trackAt)
+        track = next
+        trackAt = now
+        controller = ctl
+        if (songChanged) {
+            coverUrl = next?.cover?.takeIf { it.startsWith("https://") }
+            cover = art
+            lyrics = emptyList()
+            lyricsStatus = if (next == null) "" else "Recherche des paroles…"
+            if (next != null) Enrich.load(app, next)
+        } else if (cover == null && art != null) {
+            cover = art
+        }
+        if (push) Discord.sync(app)
+    }
+
+    fun setEnriched(forSong: Track, url: String?, bmp: Bitmap?) {
+        if (!forSong.sameSong(track)) return
+        if (url != null && coverUrl == null) { coverUrl = url; Discord.sync(app) }
+        if (bmp != null && cover == null) cover = bmp
+    }
+
+    fun setLyrics(forSong: Track, lines: List<LrcLine>, status: String) {
+        if (!forSong.sameSong(track)) return
+        lyrics = lines
+        lyricsStatus = status
+    }
+
+    // Contrôles : on pilote directement l'application de musique via sa session média.
+    fun playPause() { val c = controller ?: return; if (track?.playing == true) c.transportControls.pause() else c.transportControls.play() }
+    fun next() { controller?.transportControls?.skipToNext() }
+    fun previous() { controller?.transportControls?.skipToPrevious() }
+}
