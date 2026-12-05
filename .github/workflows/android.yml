@@ -48,7 +48,7 @@ jobs:
       - name: Tests
         run: gradle --no-daemon test
       - name: APK
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon assembleDebug -PdiscordAppId="${{ vars.DISCORD_APP_ID }}"
       - name: Nommer l'APK
         run: cp app/build/outputs/apk/debug/app-debug.apk music-compagnon-android.apk
       - uses: actions/upload-artifact@v4

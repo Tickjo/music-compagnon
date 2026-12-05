@@ -139,10 +139,10 @@ private fun Screen() {
         // ── Discord ──
         Text("Statut Discord", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Publié directement depuis ce téléphone avec le SDK officiel de Discord. Il faut l'application Discord installée et connectée sur ce téléphone, " +
-                "et l'identifiant d'une application créée sur discord.com/developers.",
+            "Publié directement depuis ce téléphone. Il faut l'application Discord installée et connectée sur ce téléphone.",
             style = MaterialTheme.typography.bodySmall,
         )
+        if (BuildConfig.DISCORD_APP_ID.isEmpty()) {
         OutlinedTextField(
             value = appId,
             onValueChange = { appId = it.filter(Char::isDigit); prefs.discordAppId = appId; Discord.sync(context) },
@@ -151,6 +151,7 @@ private fun Screen() {
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth(),
         )
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Switch(checked = discordOn, onCheckedChange = { discordOn = it; prefs.discordEnabled = it; Discord.sync(context) })
             Text("Afficher ma musique sur Discord")

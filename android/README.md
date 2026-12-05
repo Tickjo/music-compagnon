@@ -14,12 +14,14 @@ Tout se passe **sur le téléphone**, sans Music Compagnon PC :
 - **Non testé sur un vrai téléphone** : écrans, overlay, lecture des sessions, contrôles.
 - **Discord : écrit d'après la documentation, jamais compilé ni lancé avec le vrai SDK.** Si la compilation échoue sur `discord_jni.cpp`, c'est là qu'il faut regarder (noms d'API, dossier du SDK).
 
-## Activer Discord
+## Activer Discord (une seule fois, par le développeur — les amis n'ont rien à faire)
 
 1. https://discord.com/developers/applications → crée une application (son nom s'affiche : « Écoute Deezer »…), active **Social SDK**, note l'**Application ID**.
-2. Onglet **Downloads** du Social SDK : télécharge le SDK **Android**, dézippe-le dans `android/app/src/main/cpp/discord_social_sdk/` (vérifie la licence avant de le publier dans un dépôt public : sinon dépôt privé, ou secret `DISCORD_SDK_URL` = lien direct privé vers le zip, utilisé par le workflow).
-3. Compile (workflow `android`). Sans le dossier, l'appli se compile quand même, sans Discord.
-4. Sur le téléphone : l'**application Discord doit être installée et connectée**. Dans Music Compagnon : colle l'Application ID, active « Afficher ma musique sur Discord ».
+2. Dans le dépôt GitHub : Settings → Secrets and variables → Actions → onglet **Variables** → `DISCORD_APP_ID` = l'Application ID (public, pas secret). Il est intégré à l'APK.
+3. Onglet **Downloads** du Social SDK : télécharge le SDK **Android**, dézippe-le dans `android/app/src/main/cpp/discord_social_sdk/` (vérifie la licence avant de le publier dans un dépôt public ; sinon secret `DISCORD_SDK_URL` = lien direct privé vers le zip, utilisé par le workflow).
+4. Relance le workflow `android`. L'APK obtenu contient tout.
+
+Côté ami : installer l'APK, autoriser l'accès aux notifications, avoir **Discord installé et connecté**. Le statut Discord est actif d'office.
 
 Architecture native : arm64-v8a uniquement (les téléphones récents).
 

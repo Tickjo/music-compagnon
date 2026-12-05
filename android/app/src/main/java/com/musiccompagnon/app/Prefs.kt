@@ -8,11 +8,12 @@ class Prefs(context: Context) {
 
     /** Identifiant d'application Discord (portail développeur), chiffres uniquement. */
     var discordAppId: String
-        get() = sp.getString("discord_app_id", "") ?: ""
+        get() = (sp.getString("discord_app_id", "") ?: "").ifEmpty { BuildConfig.DISCORD_APP_ID }
         set(v) = sp.edit().putString("discord_app_id", v.filter { it.isDigit() }).apply()
 
     var discordEnabled: Boolean
-        get() = sp.getBoolean("discord_enabled", false)
+        // Activé d'office quand l'identifiant est intégré à l'APK : l'ami n'a qu'à autoriser l'accès aux notifications.
+        get() = sp.getBoolean("discord_enabled", BuildConfig.DISCORD_APP_ID.isNotEmpty())
         set(v) = sp.edit().putBoolean("discord_enabled", v).apply()
 
     var overlayEnabled: Boolean

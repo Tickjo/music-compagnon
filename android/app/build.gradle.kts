@@ -19,6 +19,9 @@ android {
         targetSdk = 34
         versionCode = 2
         versionName = "0.2.0"
+        // Identifiant d'application Discord intégré à l'APK (public, pas secret) : les amis n'ont rien à saisir.
+        val discordId = (providers.gradleProperty("discordAppId").orNull ?: "").filter { it.isDigit() }
+        buildConfigField("String", "DISCORD_APP_ID", "\"$discordId\"")
         if (hasDiscordSdk) {
             ndk { abiFilters += listOf("arm64-v8a") }
         }
@@ -43,6 +46,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
