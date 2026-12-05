@@ -78,6 +78,7 @@ class MusicListenerService : NotificationListenerService() {
 
     private fun bind(controllers: List<MediaController>) {
         unbindAll()
+        NowPlaying.seenSessions = controllers.joinToString(", ") { it.packageName }
         for (c in controllers) {
             if (Providers.forPackage(c.packageName) == null) continue
             val cb = object : MediaController.Callback() {

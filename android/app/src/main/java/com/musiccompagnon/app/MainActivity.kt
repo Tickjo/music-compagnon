@@ -100,6 +100,11 @@ private fun Screen() {
         // ── En cours de lecture ──
         if (track == null) {
             Text("Rien ne joue (Deezer ou Spotify).")
+            Text(
+                "Diagnostic : accès aux notifications " + (if (NowPlaying.listening) "actif" else "inactif") +
+                    " · sessions média vues : " + NowPlaying.seenSessions.ifBlank { "aucune" },
+                style = MaterialTheme.typography.bodySmall,
+            )
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 val bmp = NowPlaying.cover

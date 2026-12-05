@@ -24,6 +24,8 @@ object NowPlaying {
     var lyrics by mutableStateOf<List<LrcLine>>(emptyList()); private set
     var lyricsStatus by mutableStateOf("")
         private set
+    /** Diagnostic : applications dont une session média est visible par l'appli (pour comprendre une non-détection). */
+    var seenSessions by mutableStateOf("")
     /** Vrai tant que le service d'accès aux notifications tourne. */
     var listening by mutableStateOf(false)
 
