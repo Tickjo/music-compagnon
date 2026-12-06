@@ -2,11 +2,30 @@ package com.musiccompagnon.app
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import android.Manifest
+import android.app.StatusBarManager
+import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.core.content.ContextCompat
+import com.musiccompagnon.core.LineTemplates
+import com.musiccompagnon.core.PresenceMapper
+import com.musiccompagnon.core.Template
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -123,10 +142,16 @@ private fun Screen() {
     val context = LocalContext.current
     val prefs = remember { Prefs(context) }
     var discordOn by remember { mutableStateOf(prefs.discordEnabled) }
-    var overlayOn by remember { mutableStateOf(prefs.overlayEnabled) }
     var listenerOn by remember { mutableStateOf(isListenerEnabled(context)) }
-    var canDraw by remember { mutableStateOf(OverlayService.canDraw(context)) }
     var tick by remember { mutableLongStateOf(0L) }
+
+    // Android 13+ : la notification persistante demande une autorisation.
+    val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { Link.refresh(context) }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            askNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     // Les accès se règlent dans Android : on relit leur état au retour dans l'application.
     val owner = LocalLifecycleOwner.current
@@ -134,8 +159,8 @@ private fun Screen() {
         val obs = LifecycleEventObserver { _, e ->
             if (e == Lifecycle.Event.ON_RESUME) {
                 listenerOn = isListenerEnabled(context)
-                canDraw = OverlayService.canDraw(context)
-                if (prefs.overlayEnabled && canDraw) OverlayService.start(context)
+                discordOn = prefs.discordEnabled
+                Link.refresh(context)
             }
         }
         owner.lifecycle.addObserver(obs)
@@ -197,7 +222,7 @@ private fun Screen() {
                         }
                         Switch(
                             checked = discordOn,
-                            onCheckedChange = { discordOn = it; prefs.discordEnabled = it; Discord.sync(context) },
+                            onCheckedChange = { discordOn = it; Link.setEnabled(context, it) },
                             colors = SwitchDefaults.colors(checkedTrackColor = accent),
                         )
                     }
@@ -207,40 +232,129 @@ private fun Screen() {
                 }
             }
 
-            Appear(3) {
-                SectionCard(accent) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Overlay flottant", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                            Text("Pochette, paroles et contrôles par-dessus les autres applis. Déplace-le au doigt.", color = Dim, fontSize = 13.sp)
-                        }
-                        Switch(
-                            checked = overlayOn,
-                            enabled = canDraw,
-                            onCheckedChange = {
-                                overlayOn = it; prefs.overlayEnabled = it
-                                if (it) OverlayService.start(context) else OverlayService.stop(context)
-                            },
-                            colors = SwitchDefaults.colors(checkedTrackColor = accent),
-                        )
-                    }
-                    AnimatedVisibility(visible = !canDraw) {
-                        Column {
-                            Spacer(Modifier.height(10.dp))
-                            Button(
-                                onClick = { context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))) },
-                                colors = ButtonDefaults.buttonColors(containerColor = accent),
-                                shape = RoundedCornerShape(14.dp),
-                            ) { Text("Autoriser l'affichage par-dessus") }
-                        }
-                    }
-                }
-            }
+            Appear(3) { LinesCard(accent) }
+
+            Appear(4) { TileCard(accent) }
 
             Text(
-                "Si l'affichage s'arrête écran éteint, retire Music Compagnon des optimisations de batterie dans les réglages d'Android.",
+                "Si le statut s'arrête écran éteint, retire Music Compagnon des optimisations de batterie dans les réglages d'Android.",
                 color = Dim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp),
             )
+        }
+    }
+}
+
+/** Choix de ce qui s'affiche sur chaque ligne du statut Discord, avec un aperçu en direct. */
+@Composable
+private fun LinesCard(accent: Color) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    val start = remember { prefs.lines }
+    var details by remember { mutableStateOf(start.details) }
+    var state by remember { mutableStateOf(start.state) }
+    var tooltip by remember { mutableStateOf(start.tooltip) }
+    var focused by remember { mutableIntStateOf(0) }
+    val current = LineTemplates(details, state, tooltip)
+
+    // On enregistre et on renvoie le statut une fois la saisie terminée (pas à chaque lettre).
+    LaunchedEffect(current) {
+        if (current == prefs.lines) return@LaunchedEffect
+        delay(700)
+        prefs.lines = current
+        Discord.sync(context)
+    }
+
+    val sample = com.musiccompagnon.core.Track("deezer", "Titre du morceau", "Artiste", "Album", null, true, 30_000, 200_000)
+    val shown = NowPlaying.track?.takeIf { it.playing } ?: sample
+    val lyric = if (current.usesLyric()) (NowPlaying.currentLyric().ifBlank { if (NowPlaying.track == null) "Les paroles défilent ici" else "" }) else ""
+    val preview = PresenceMapper.map(shown, null, System.currentTimeMillis(), current, lyric)
+
+    SectionCard(accent) {
+        Text("Affichage du statut", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+        Text("Choisis ce qui s'affiche sur chaque ligne. Touche une variable pour l'ajouter.", color = Dim, fontSize = 13.sp)
+        Spacer(Modifier.height(12.dp))
+        LineField("Ligne 1", details, 0, accent, { details = it }) { focused = 0 }
+        Spacer(Modifier.height(8.dp))
+        LineField("Ligne 2", state, 1, accent, { state = it }) { focused = 1 }
+        Spacer(Modifier.height(8.dp))
+        LineField("Info-bulle de la pochette", tooltip, 2, accent, { tooltip = it }) { focused = 2 }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (t in Template.TOKENS) {
+                AssistChip(
+                    onClick = {
+                        val add = "{$t}"
+                        when (focused) { 0 -> details += add; 1 -> state += add; else -> tooltip += add }
+                    },
+                    label = { Text(if (t == "lyric") "{lyric} paroles" else "{$t}", fontSize = 13.sp) },
+                    colors = AssistChipDefaults.assistChipColors(labelColor = Color.White),
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Night.copy(alpha = 0.6f)).padding(12.dp)) {
+            Text("Aperçu", color = Dim, fontSize = 11.sp)
+            Text(preview?.details ?: "—", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(preview?.state ?: "—", color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Pochette : " + (preview?.largeText ?: "—"), color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = {
+                val d = LineTemplates(); details = d.details; state = d.state; tooltip = d.tooltip
+            }) { Text("Rétablir", color = accent) }
+        }
+        if (current.usesLyric()) {
+            Text(
+                "Les paroles en direct changent le statut à chaque ligne, avec au moins 4 secondes entre deux envois (limite de Discord).",
+                color = Dim, fontSize = 12.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LineField(label: String, value: String, index: Int, accent: Color, onChange: (String) -> Unit, onFocus: () -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onChange(it.take(Template.MAX_LEN)) },
+        label = { Text(label) },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = accent, cursorColor = accent, focusedLabelColor = accent,
+            unfocusedBorderColor = Dim.copy(alpha = 0.4f), unfocusedLabelColor = Dim,
+        ),
+        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocus() },
+    )
+}
+
+/** Android ne permet pas une icône cliquable dans la barre d'état : la tuile des réglages rapides joue ce rôle. */
+@Composable
+private fun TileCard(accent: Color) {
+    val context = LocalContext.current
+    var asked by remember { mutableStateOf<String?>(null) }
+    SectionCard(accent) {
+        Text("Activer / désactiver d'un geste", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+        Text(
+            "Ajoute la tuile « Statut Discord » à tes réglages rapides (balaye l'écran vers le bas). Tant que le statut est actif, une notification avec son icône reste affichée, avec un bouton « Désactiver ».",
+            color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp),
+        )
+        if (Build.VERSION.SDK_INT >= 33) {
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = {
+                    val sbm = context.getSystemService(StatusBarManager::class.java)
+                    sbm.requestAddTileService(
+                        ComponentName(context, MusicTileService::class.java), "Statut Discord",
+                        Icon.createWithResource(context, R.drawable.ic_stat), context.mainExecutor,
+                    ) { result -> asked = if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED || result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) "Tuile ajoutée" else null }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                shape = RoundedCornerShape(14.dp),
+            ) { Text("Ajouter la tuile") }
+            asked?.let { Text(it, color = Good, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
+        } else {
+            Text("Ouvre les réglages rapides, touche le crayon et glisse « Statut Discord » dans ta barre.", color = accent, fontSize = 12.5.sp, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }

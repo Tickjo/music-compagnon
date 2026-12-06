@@ -9,6 +9,7 @@ pub mod config;
 pub mod cover;
 pub mod discord;
 pub mod extension_pack;
+pub mod feedback;
 pub mod streamdeck_pack;
 pub mod feed;
 pub mod gui;

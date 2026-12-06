@@ -1077,6 +1077,11 @@ impl Hub {
         }
     }
 
+    /// Paroles du morceau en cours (clé, lignes), sans copier tout l'état.
+    pub fn lyrics(&self) -> Option<(String, std::sync::Arc<crate::lyrics::Lines>)> {
+        self.inner.relock().lyrics.clone()
+    }
+
     pub fn last_state(&self) -> Option<Value> {
         self.inner.relock().last_state.clone()
     }

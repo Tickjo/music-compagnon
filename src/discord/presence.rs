@@ -7,6 +7,7 @@
 
 use crate::LockExt as _;
 use super::ipc::{BoxTransport, IpcConn, IpcError};
+use super::template::{LineTemplates, Values};
 use crate::now_ms;
 use crate::NEVER_MS;
 use crate::state::Hub;
@@ -25,6 +26,11 @@ pub struct PresenceData {
     pub track: String,
     pub artist: String,
     pub source: String,
+    pub album: String,
+    /// Ligne de paroles chantée en ce moment (vide si inconnue) ; sert à la variable `{lyric}`.
+    pub lyric: String,
+    /// Modèles des lignes du statut (rempli par le groupe de connexions ; défaut = comportement d'origine).
+    pub lines: LineTemplates,
     pub is_playing: bool,
     pub album_art: Option<String>,
     pub current_time: f64,
@@ -38,6 +44,7 @@ pub struct PresenceData {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 enum Op {
     Set(PresenceData),
     Clear,
@@ -62,6 +69,8 @@ struct PoolState {
     holder: Option<String>,
     /// libellé de plateforme → type d'activité (0 Joue à, 2 Écoute, 3 Regarde)
     types: std::collections::HashMap<String, u8>,
+    /// modèles des lignes du statut
+    lines: LineTemplates,
     /// dernier statut demandé (renvoyé si le type d'une plateforme change pendant la lecture)
     last: Option<PresenceData>,
 }
@@ -103,6 +112,26 @@ impl PresenterPool {
         }
     }
 
+    /// Modèles des lignes du statut. Un changement est appliqué tout de suite au statut affiché.
+    pub fn set_lines(&self, lines: LineTemplates) {
+        let resend = {
+            let mut g = self.0.relock();
+            if g.lines == lines {
+                return;
+            }
+            g.lines = lines;
+            g.last.clone().filter(|_| g.holder.is_some())
+        };
+        if let Some(d) = resend {
+            self.set(d);
+        }
+    }
+
+    /// Une ligne affiche-t-elle les paroles en direct ? (le flux doit alors renvoyer le statut à chaque changement de ligne)
+    pub fn uses_lyric(&self) -> bool {
+        self.0.relock().lines.uses_lyric()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.relock().conns.is_empty()
     }
@@ -110,6 +139,7 @@ impl PresenterPool {
     fn set(&self, mut d: PresenceData) {
         let mut g = self.0.relock();
         d.activity_type = g.types.get(&d.source).copied().or(d.activity_type);
+        d.lines = g.lines.clone();
         g.last = Some(d.clone());
         let Some(id) = g.ids.get(&d.source).or_else(|| g.conns.keys().next()).cloned() else { return };
         if let Some(prev) = g.holder.clone().filter(|h| *h != id)
@@ -137,6 +167,10 @@ impl Presenter {
     pub fn pooled(pool: PresenterPool) -> Presenter {
         let (tx, _rx) = mpsc::unbounded_channel();
         Presenter { tx, pool: Some(pool) }
+    }
+    /// Le flux doit-il renvoyer le statut à chaque changement de ligne de paroles ?
+    pub fn uses_lyric(&self) -> bool {
+        self.pool.as_ref().is_some_and(|p| p.uses_lyric())
     }
     pub fn set(&self, d: PresenceData) {
         match &self.pool {
@@ -211,14 +245,16 @@ pub fn build_activity(d: &PresenceData, elapsed_since_queued: f64, wall_ms: i64,
     if d.is_playing {
         cur += elapsed_since_queued * rate; // le retard d'envoi est en temps réel : la lecture a avancé de rate fois plus
     }
+    let service = if d.source.is_empty() { "Musique" } else { d.source.as_str() };
+    let (details, state, tooltip) = d.lines.render(&Values { title: &d.track, artist: &d.artist, album: &d.album, service, lyric: &d.lyric });
     let mut a = json!({
         "type": d.activity_type.unwrap_or(activity_type),
-        "details": truncate128(&d.track),
-        "state": if d.is_playing { truncate128(&d.artist) } else { truncate128(&paused_line(d)) },
+        "details": truncate128(&details),
+        "state": if d.is_playing { truncate128(&state) } else { truncate128(&paused_line(d)) },
         "instance": false,
         "assets": {
             "large_image": d.album_art.clone().filter(|s| crate::cover::allowed(s)).unwrap_or_else(|| "music".into()),
-            "large_text": if d.source.is_empty() { "Musique" } else { d.source.as_str() },
+            "large_text": truncate128(&tooltip),
             "small_image": if d.is_playing { "playing" } else { "paused" },
             "small_text": if d.is_playing { "▶ En lecture" } else { "⏸ En pause" },
         },
@@ -356,6 +392,9 @@ mod tests {
             track: track.into(),
             artist: "Artiste".into(),
             source: "Deezer".into(),
+            album: "Album".into(),
+            lyric: String::new(),
+            lines: LineTemplates::default(),
             is_playing: playing,
             album_art: Some("https://cdn-images.dzcdn.net/c.jpg".into()),
             current_time: cur,
@@ -378,6 +417,25 @@ mod tests {
         // position 30 + 2 s de retard rattrapé
         assert_eq!(a["timestamps"]["start"], 1_000_000 - 32_000);
         assert_eq!(a["timestamps"]["end"], 1_000_000 + 168_000);
+    }
+
+    #[test]
+    fn custom_lines_use_lyric_and_keep_pause_text() {
+        let mut d = data("Titre", true, 30.0, 200.0);
+        d.lyric = "Une ligne de paroles".into();
+        d.lines = LineTemplates { details: "{artist} — {title}".into(), state: "♪ {lyric}".into(), tooltip: "{album} · {service}".into() };
+        let a = build_activity(&d, 0.0, 0, 2);
+        assert_eq!(a["details"], "Artiste — Titre");
+        assert_eq!(a["state"], "♪ Une ligne de paroles");
+        assert_eq!(a["assets"]["large_text"], "Album · Deezer");
+        // en pause, la ligne 2 reste le chrono figé (information qu'aucun modèle ne remplace)
+        d.is_playing = false;
+        assert_eq!(build_activity(&d, 0.0, 0, 2)["state"], "⏸ En pause 0:30 / 3:20 · Artiste");
+        // sans paroles : séparateur orphelin retiré
+        d.is_playing = true;
+        d.lyric.clear();
+        d.lines.state = "{artist} · {lyric}".into();
+        assert_eq!(build_activity(&d, 0.0, 0, 2)["state"], "Artiste");
     }
 
     #[test]

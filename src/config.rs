@@ -156,6 +156,8 @@ pub struct Settings {
     pub discord_activity_types: std::collections::BTreeMap<String, u8>,
     /// Pendant une pause, garder le statut (« en pause ») au lieu de le retirer après quelques secondes.
     pub discord_show_paused: bool,
+    /// Textes des lignes du statut Discord (variables {title} {artist} {album} {service} {lyric}).
+    pub discord_lines: crate::discord::LineTemplates,
     /// Raccourcis clavier globaux : identifiant d'action → « Ctrl+Alt+P ». Vide par défaut (aucun raccourci).
     pub hotkeys: std::collections::BTreeMap<String, String>,
     /// Pas du volume pour les raccourcis (en %).
@@ -200,6 +202,7 @@ impl Settings {
         }
         crate::hotkeys::sanitize(&mut self.hotkeys);
         self.hotkey_volume_step = self.hotkey_volume_step.clamp(1, 25);
+        self.discord_lines = std::mem::take(&mut self.discord_lines).sanitized();
         // Un identifiant vide ou invalide (fichier d'une ancienne version, saisie effacée) reprend la valeur par défaut.
         for p in Platform::ALL {
             let id = match p {
@@ -617,6 +620,7 @@ impl Default for Settings {
             discord_activity_type: 2,
             discord_activity_types: Default::default(),
             discord_show_paused: true,
+            discord_lines: Default::default(),
             hotkeys: Default::default(),
             hotkey_volume_step: 5,
             overlay_enabled: false,

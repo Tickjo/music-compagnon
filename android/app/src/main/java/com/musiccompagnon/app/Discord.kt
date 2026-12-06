@@ -3,6 +3,7 @@ package com.musiccompagnon.app
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -31,6 +32,7 @@ object Discord {
         override fun run() {
             if (!ready) return
             runCatching { DiscordNative.nativeTick() }
+            if (++ticks % 4 == 0) refreshLyric()
             val err = runCatching { DiscordNative.nativeLastError() }.getOrDefault("")
             if (err.isNotEmpty()) status = "Erreur Discord : $err"
             main.postDelayed(this, 250)
@@ -38,6 +40,25 @@ object Discord {
     }
 
     private var activityAttached = false
+    private var lastSent: List<String?> = emptyList()
+    private var lastSentAt = 0L
+    private var app: Context? = null
+    private var ticks = 0
+
+    /** Discord limite les mises à jour de statut (environ 5 par 20 s) : une ligne de paroles ne se renvoie pas plus vite. */
+    private const val LYRIC_MIN_GAP_MS = 4_000L
+
+    /** Appelé environ chaque seconde : renvoie le statut quand la ligne de parole affichée a changé. */
+    private fun refreshLyric() {
+        val ctx = app ?: return
+        if (!shown) return
+        val lines = Prefs(ctx).lines
+        if (!lines.usesLyric()) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSentAt < LYRIC_MIN_GAP_MS) return
+        val model = PresenceMapper.map(NowPlaying.track, NowPlaying.coverUrl, System.currentTimeMillis(), lines, NowPlaying.currentLyric()) ?: return
+        if (listOf(model.details, model.state, model.largeText) != lastSent) sync(ctx)
+    }
 
     /**
      * Le SDK Android a besoin d'une Activity (DiscordSocialSdkInit.setEngineActivity) avant tout usage. Appelé à l'ouverture de l'appli.
@@ -55,6 +76,7 @@ object Discord {
     }
 
     fun sync(context: Context) {
+        app = context.applicationContext
         val prefs = Prefs(context)
         if (!prefs.discordEnabled) { stop(); status = "Désactivé"; return }
         if (!DiscordNative.loaded) { status = "SDK Discord non inclus dans cette version de l'appli (voir le README)"; return }
@@ -79,7 +101,9 @@ object Discord {
             main.removeCallbacks(tick)
             main.post(tick)
         }
-        val model = PresenceMapper.map(NowPlaying.track, NowPlaying.coverUrl, System.currentTimeMillis())
+        val lines = prefs.lines
+        val lyric = if (lines.usesLyric()) NowPlaying.currentLyric() else ""
+        val model = PresenceMapper.map(NowPlaying.track, NowPlaying.coverUrl, System.currentTimeMillis(), lines, lyric)
         if (model == null) {
             if (shown) runCatching { DiscordNative.nativeClear() }
             shown = false
@@ -95,7 +119,10 @@ object Discord {
             )
         }
         shown = true
+        lastSent = listOf(model.details, model.state, model.largeText)
+        lastSentAt = SystemClock.elapsedRealtime()
         status = "Envoyé à Discord : ${model.details}"
+        Link.refreshNotification(context)
     }
 
     fun stop() {

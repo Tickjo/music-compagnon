@@ -1,6 +1,8 @@
 pub mod ipc;
 pub mod presence;
+pub mod template;
 
+pub use template::LineTemplates;
 pub use presence::{PresenceData, Presenter, PresenterPool};
 
 use crate::state::Hub;

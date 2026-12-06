@@ -13,7 +13,7 @@ import com.musiccompagnon.core.PresenceMapper
 import com.musiccompagnon.core.Track
 
 /**
- * État partagé entre le service qui lit les lecteurs, l'écran de l'appli et l'overlay flottant.
+ * État partagé entre le service qui lit les lecteurs, l'écran de l'appli et le statut Discord.
  * Tout est modifié depuis le fil principal.
  */
 object NowPlaying {
@@ -47,6 +47,9 @@ object NowPlaying {
 
     fun currentLine(): Int = Lrc.indexAt(lyrics, positionMs())
 
+    /** Texte de la parole chantée en ce moment (vide avant la première ligne, ou sans paroles synchronisées). */
+    fun currentLyric(): String = lyrics.getOrNull(currentLine())?.text?.trim().orEmpty()
+
     fun update(next: Track?, ctl: MediaController?, art: Bitmap?) {
         val prev = track
         val now = SystemClock.elapsedRealtime()
@@ -79,6 +82,7 @@ object NowPlaying {
         if (!forSong.sameSong(track)) return
         lyrics = lines
         lyricsStatus = status
+        if (lines.isNotEmpty()) Discord.sync(app) // les paroles viennent d'arriver : la ligne en direct peut s'afficher
     }
 
     private fun accentOf(b: Bitmap): Int? = try {

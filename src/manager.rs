@@ -588,6 +588,11 @@ impl Manager {
         }
     }
 
+    /// Textes des lignes du statut Discord ; appliqués tout de suite au statut affiché.
+    pub fn set_discord_lines(self: &Arc<Self>, lines: crate::discord::LineTemplates) {
+        self.update(|s| s.discord_lines = lines.sanitized());
+    }
+
     pub fn set_discord_show_paused(self: &Arc<Self>, on: bool) {
         self.update(|s| s.discord_show_paused = on);
     }
@@ -701,6 +706,7 @@ impl Manager {
             let hub = self.hub.clone();
             let connector = self.connector.clone();
             svc.pool.set_types(crate::config::Platform::ALL.iter().map(|p| (p.label().to_string(), s.activity_type_for(*p))).collect());
+            svc.pool.set_lines(s.discord_lines.clone());
             self.show_paused.store(s.discord_show_paused, std::sync::atomic::Ordering::Relaxed);
             svc.pool.sync(ids, |id| match &connector {
                 Some(c) => presence::spawn(hub.clone(), c.clone(), atype),

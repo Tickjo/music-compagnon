@@ -101,3 +101,9 @@ Windows peut afficher deux entrées dans son panneau multimédia (« Brave » et
 - Seuls les paroles (LRCLIB), les pochettes (sites des plateformes) et les mises à jour (GitHub) font des requêtes sur Internet.
 - Les mises à jour ne s'installent que si elles sont signées par la clé de l'éditeur.
 
+
+## Retours, statut personnalisable, application téléphone
+
+- **Paramètres → Aide et retours** : « Votre avis », « Signaler un bug » et « Suggestion » envoient le message directement à l'auteur sur Discord (webhook intégré à la compilation via le secret GitHub `MC_FEEDBACK_WEBHOOK` ; sans lui, l'envoi est indisponible).
+- **Discord Rich Presence → Texte du statut** (PC) et **Affichage du statut** (téléphone) : un modèle par ligne avec `{title}` `{artist}` `{album}` `{service}` `{lyric}`. `{lyric}` affiche la parole chantée en ce moment (fonctionnalité Paroles requise sur PC) ; le statut est renvoyé à chaque ligne, au plus toutes les ~4 s (limite de Discord).
+- **Application téléphone** : ne fait plus que le lien Discord. Notification persistante tant qu'il est actif (bouton « Désactiver ») et tuile « Statut Discord » dans les réglages rapides.

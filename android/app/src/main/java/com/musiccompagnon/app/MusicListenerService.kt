@@ -50,7 +50,7 @@ class MusicListenerService : NotificationListenerService() {
             NowPlaying.listening = false
         }
         main.post(heartbeat)
-        if (Prefs(this).overlayEnabled) OverlayService.start(this)
+        Link.refresh(this)
     }
 
     override fun onListenerDisconnected() {

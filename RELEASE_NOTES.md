@@ -1,1 +1,1 @@
-Plugin Stream Deck : alerte de mise à jour. YouTube en x2 : la barre Discord suit la vitesse. Animations et interface retravaillées (PC et téléphone).
+Statut Discord personnalisable (texte de chaque ligne, paroles en direct). Boutons Votre avis / Signaler un bug / Suggestion qui m'écrivent directement. Appli téléphone : overlay retiré, notification persistante et tuile pour activer/désactiver le statut, vraie icône.

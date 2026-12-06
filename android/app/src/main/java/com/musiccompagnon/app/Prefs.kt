@@ -1,6 +1,8 @@
 package com.musiccompagnon.app
 
 import android.content.Context
+import com.musiccompagnon.core.LineTemplates
+import com.musiccompagnon.core.Template
 
 /** Réglages de l'application, tous gardés sur le téléphone. */
 class Prefs(context: Context) {
@@ -18,15 +20,16 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("discord_enabled", true)
         set(v) = sp.edit().putBoolean("discord_enabled", v).apply()
 
-    var overlayEnabled: Boolean
-        get() = sp.getBoolean("overlay_enabled", false)
-        set(v) = sp.edit().putBoolean("overlay_enabled", v).apply()
-
-    var overlayX: Int
-        get() = sp.getInt("overlay_x", 24)
-        set(v) = sp.edit().putInt("overlay_x", v).apply()
-
-    var overlayY: Int
-        get() = sp.getInt("overlay_y", 200)
-        set(v) = sp.edit().putInt("overlay_y", v).apply()
+    /** Lignes du statut Discord (variables {title} {artist} {album} {service} {lyric}). */
+    var lines: LineTemplates
+        get() = LineTemplates(
+            sp.getString("line_details", null) ?: Template.DEFAULT_DETAILS,
+            sp.getString("line_state", null) ?: Template.DEFAULT_STATE,
+            sp.getString("line_tooltip", null) ?: Template.DEFAULT_TOOLTIP,
+        )
+        set(v) = sp.edit()
+            .putString("line_details", v.details.take(Template.MAX_LEN))
+            .putString("line_state", v.state.take(Template.MAX_LEN))
+            .putString("line_tooltip", v.tooltip.take(Template.MAX_LEN))
+            .apply()
 }

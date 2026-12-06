@@ -99,4 +99,31 @@ class CoreTest {
         assertEquals("A", Selector.pick(listOf(paused))!!.title)
         assertNull(Selector.pick(listOf(track(" "))))
     }
+
+    @Test fun templateRendersTokens() {
+        val v = mapOf("title" to "Song", "artist" to "Art", "album" to "", "service" to "Deezer", "lyric" to "")
+        assertEquals("Song — Art", Template.render("{title} — {artist}", v))
+        assertEquals("Song", Template.render("{TITLE}", v))
+        assertEquals("{inconnu}", Template.render("{inconnu}", v))
+        // sans parole, le séparateur orphelin disparaît
+        assertEquals("Song", Template.render("{title} — {lyric}", v))
+        assertEquals("Song — la la", Template.render("{title} — {lyric}", v + ("lyric" to "la la")))
+        assertEquals("", Template.render("{album}", v))
+        assertTrue(LineTemplates(state = "♪ {lyric}").usesLyric())
+        assertFalse(LineTemplates().usesLyric())
+    }
+
+    @Test fun mapUsesTemplatesAndNeverLeavesLinesEmpty() {
+        val t = track("Song").copy(artist = "Art", album = null)
+        val m = PresenceMapper.map(t, null, 1_000_000, LineTemplates("{artist}", "{lyric}", "{album}"), lyric = "hello there")!!
+        assertEquals("Art", m.details)
+        assertEquals("hello there", m.state)
+        assertEquals("Deezer", m.largeText) // {album} vide → service
+        val e = PresenceMapper.map(t, null, 1_000_000, LineTemplates("{album}", "{lyric}", "{lyric}"), lyric = "")!!
+        assertEquals("Song", e.details) // ligne vide → titre
+        assertEquals("Art", e.state)
+        // valeurs par défaut = comportement d'origine
+        val d = PresenceMapper.map(t, null, 1_000_000)!!
+        assertEquals("Song", d.details); assertEquals("Art", d.state)
+    }
 }

@@ -24,6 +24,9 @@ jobs:
           $tag = $env:TAG.TrimStart('v')
           if ($cargo -ne $tag) { Write-Error "Cargo.toml dit $cargo mais l'étiquette est $tag : corrige l'un des deux."; exit 1 }
       - name: Compiler
+        env:
+          # Webhook Discord des boutons « Votre avis / Signaler un bug / Suggestions » (secret GitHub, facultatif).
+          MC_FEEDBACK_WEBHOOK: ${{ secrets.MC_FEEDBACK_WEBHOOK }}
         run: cargo build --release --bin music-compagnon --bin mc-release
       - name: Signer
         shell: pwsh

@@ -50,6 +50,16 @@ pub enum Tab {
     Log,
 }
 
+/// Formulaire d'envoi d'un retour à l'auteur (voir `feedback`).
+struct FeedbackForm {
+    kind: crate::feedback::Kind,
+    text: String,
+    contact: String,
+    with_log: bool,
+    sending: bool,
+    result: Arc<std::sync::Mutex<Option<Result<(), String>>>>,
+}
+
 pub struct GuiApp {
     mgr: Arc<Manager>,
     logs: LogBuf,
@@ -65,6 +75,11 @@ pub struct GuiApp {
     port_edit: String,
     spotify_id_edit: String,
     client_id_edit: String,
+    /// Dernière ligne du statut Discord (0, 1, 2) où l'utilisateur a cliqué : les variables s'y ajoutent.
+    lines_focus: usize,
+    rt: tokio::runtime::Handle,
+    /// Formulaire « avis / bug / suggestion » (None = fermé).
+    fb: Option<FeedbackForm>,
     /// Saisies des identifiants Discord propres aux plateformes (Spotify, YouTube, Twitch).
     client_id_edits: Vec<(Platform, String)>,
     show_token: bool,
@@ -117,6 +132,7 @@ impl GuiApp {
         let tray = window_icon().and_then(|i| tray::Tray::new(&cc.egui_ctx, &i, hwnd));
         let start_hidden = start_minimized && tray.is_some() && st.run_in_background;
         crate::startlog::note(mgr.dir(), &format!("interface créée (démarrage réduit : {start_minimized}, icône de notification : {}, masquée au départ : {start_hidden})", tray.is_some()));
+        let rt_handle = rt.clone();
         let covers = covers::Covers::new(rt);
         let overlay = overlay::Overlay::new(mgr.clone(), covers.clone());
         let taskbar = taskbar::Taskbar::new(mgr.clone(), covers.set(), overlay.clone());
@@ -135,6 +151,9 @@ impl GuiApp {
             overlay,
             port_edit: b.port.to_string(),
             client_id_edit: s.discord_client_id,
+            lines_focus: 0,
+            rt: rt_handle,
+            fb: None,
             client_id_edits,
             show_token: false,
             logo,
@@ -1034,6 +1053,108 @@ impl GuiApp {
         });
     }
 
+    /// « Votre avis », « Signaler un bug », « Suggestions » : envoyés directement à l'auteur sur Discord.
+    fn feedback_card(&mut self, ui: &mut egui::Ui) {
+        use crate::feedback::{self, Kind};
+        // Résultat d'un envoi terminé.
+        if let Some(f) = &mut self.fb {
+            let done = f.result.lock().ok().and_then(|mut r| r.take());
+            if let Some(r) = done {
+                f.sending = false;
+                match r {
+                    Ok(()) => {
+                        self.notice = Some(("Merci ! Ton message est bien arrivé.".into(), false));
+                        self.fb = None;
+                    }
+                    Err(e) => {
+                        feedback::LIMITER.release();
+                        self.notice = Some((e, true));
+                    }
+                }
+            }
+        }
+        card(ui, |ui| {
+            ui.label(RichText::new("Aide et retours").size(16.0).strong());
+            ui.label(RichText::new("Ton message m'arrive directement sur Discord.").size(12.5).color(TEXT_DIM));
+            let url = feedback::webhook_url();
+            if url.is_none() {
+                ui.label(RichText::new("L'envoi n'est pas disponible dans cette version (compilation sans canal de retours).").size(12.5).color(ORANGE));
+            }
+            ui.horizontal(|ui| {
+                for k in Kind::ALL {
+                    let open = self.fb.as_ref().is_some_and(|f| f.kind == k);
+                    if ui.add_enabled(url.is_some(), egui::Button::new(k.label()).selected(open)).clicked() {
+                        self.fb = if open {
+                            None
+                        } else {
+                            let keep = self.fb.take();
+                            Some(FeedbackForm {
+                                kind: k,
+                                text: keep.as_ref().map(|f| f.text.clone()).unwrap_or_default(),
+                                contact: keep.as_ref().map(|f| f.contact.clone()).unwrap_or_default(),
+                                with_log: false,
+                                sending: false,
+                                result: Default::default(),
+                            })
+                        };
+                    }
+                }
+            });
+            let Some(url) = url else { return };
+            let Some(f) = &mut self.fb else { return };
+            ui.add_space(6.0);
+            ui.add(
+                egui::TextEdit::multiline(&mut f.text)
+                    .hint_text(f.kind.placeholder())
+                    .desired_rows(5)
+                    .desired_width(f32::INFINITY)
+                    .char_limit(feedback::MAX_MESSAGE),
+            );
+            ui.horizontal(|ui| {
+                ui.label("Ton pseudo Discord (facultatif) :");
+                ui.add(egui::TextEdit::singleline(&mut f.contact).desired_width(160.0).char_limit(60));
+            });
+            ui.checkbox(&mut f.with_log, "Joindre la fin du journal de l'application")
+                .on_hover_text("Utile pour un bug. Le dossier de ton compte Windows est masqué ; le journal peut mentionner les titres écoutés.");
+            ui.label(RichText::new("Envoyés avec le message : la version de l'application et ton système. Rien d'autre.").size(12.0).color(TEXT_DIM));
+            let mut cancel = false;
+            ui.horizontal(|ui| {
+                let ready = f.text.trim().chars().count() >= 5 && !f.sending;
+                if ui.add_enabled(ready, egui::Button::new(if f.sending { "Envoi…" } else { "Envoyer" })).clicked() {
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+                    match feedback::LIMITER.take(now) {
+                        Err(wait) => self.notice = Some((format!("Patiente encore {wait} s avant d'envoyer un autre message."), true)),
+                        Ok(()) => {
+                            let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).ok();
+                            let log = f.with_log.then(|| {
+                                let l = self.logs.lines().join("\n");
+                                crate::report::anonymize(&l, home.as_deref())
+                            });
+                            let body = feedback::payload(f.kind, &f.text, &f.contact, crate::update::CURRENT_VERSION, log.as_deref());
+                            f.sending = true;
+                            let slot = f.result.clone();
+                            let ctx = ui.ctx().clone();
+                            self.rt.spawn(async move {
+                                let r = feedback::send(url, &body).await;
+                                if let Ok(mut g) = slot.lock() {
+                                    *g = Some(r);
+                                }
+                                ctx.request_repaint();
+                            });
+                        }
+                    }
+                }
+                if ui.button("Annuler").clicked() {
+                    cancel = true;
+                }
+                ui.label(RichText::new(format!("{}/{}", f.text.chars().count(), feedback::MAX_MESSAGE)).size(12.0).color(TEXT_DIM));
+            });
+            if cancel {
+                self.fb = None;
+            }
+        });
+    }
+
     fn settings(&mut self, ui: &mut egui::Ui) {
         title(ui, "Paramètres");
         ui.label(RichText::new("Les changements sont enregistrés automatiquement.").color(TEXT_DIM));
@@ -1041,6 +1162,8 @@ impl GuiApp {
         self.startup_settings(ui);
         ui.add_space(8.0);
         self.spotify_settings(ui);
+        ui.add_space(8.0);
+        self.feedback_card(ui);
         ui.add_space(8.0);
 
         card(ui, |ui| {
@@ -1164,6 +1287,7 @@ impl GuiApp {
                     self.mgr.set_activity_type_for(p, t);
                 }
             }
+            self.discord_lines_ui(ui);
             let mut paused = self.mgr.settings().discord_show_paused;
             if ui
                 .checkbox(&mut paused, "Pendant une pause, garder le statut (« en pause ») au lieu de le retirer")
@@ -1178,6 +1302,82 @@ impl GuiApp {
                     .weak(),
             );
         }
+    }
+
+    /// Texte de chaque ligne du statut Discord, avec variables (dont les paroles en direct) et aperçu.
+    fn discord_lines_ui(&mut self, ui: &mut egui::Ui) {
+        use crate::discord::template::{self, Values};
+        ui.add_space(6.0);
+        ui.label(RichText::new("Texte du statut").strong());
+        let cur = self.mgr.settings().discord_lines;
+        let mut lines = cur.clone();
+        let labels = ["Ligne 1", "Ligne 2", "Info-bulle de la pochette"];
+        for (i, label) in labels.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.add_sized([150.0, 20.0], egui::Label::new(*label));
+                let text = match i {
+                    0 => &mut lines.details,
+                    1 => &mut lines.state,
+                    _ => &mut lines.tooltip,
+                };
+                let r = ui.add(egui::TextEdit::singleline(text).desired_width(280.0).char_limit(template::MAX_LEN));
+                if r.has_focus() || r.clicked() {
+                    self.lines_focus = i;
+                }
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Ajouter :");
+            for t in template::TOKENS {
+                let tag = format!("{{{t}}}");
+                let hint = if t == "lyric" { "La parole chantée en ce moment (active la fonctionnalité Paroles)" } else { "Insère cette variable dans la ligne choisie" };
+                if ui.small_button(&tag).on_hover_text(hint).clicked() {
+                    match self.lines_focus {
+                        0 => lines.details.push_str(&tag),
+                        1 => lines.state.push_str(&tag),
+                        _ => lines.tooltip.push_str(&tag),
+                    }
+                }
+            }
+            if ui.small_button("Rétablir").on_hover_text("Remet les textes d'origine").clicked() {
+                lines = Default::default();
+            }
+        });
+        if lines != cur {
+            self.mgr.set_discord_lines(lines.clone());
+        }
+        // Aperçu : le morceau en cours, ou un exemple.
+        let v = self.mgr.hub.view();
+        let get = |k: &str| v.state.as_ref().and_then(|s| s.get(k)).and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let (title, artist, album) = if v.state.is_some() { (get("title"), get("artist"), get("album")) } else { ("Titre du morceau".into(), "Artiste".into(), "Album".into()) };
+        let service = v.platform.label();
+        let lyric = if lines.uses_lyric() {
+            v.state
+                .as_ref()
+                .and_then(|s| {
+                    let (k, l) = v.lyrics.as_ref()?;
+                    (crate::lyrics::track_key(s)?.0 == *k).then(|| crate::lyrics::lines_at(l, s.get("position").and_then(|p| p.as_f64()).unwrap_or(0.0) + 0.15).0)
+                })
+                .unwrap_or_else(|| if v.state.is_none() { "Les paroles défilent ici".into() } else { String::new() })
+        } else {
+            String::new()
+        };
+        let (d, st, tip) = lines.render(&Values { title: &title, artist: &artist, album: &album, service, lyric: &lyric });
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(RichText::new("Aperçu").small().weak());
+            ui.label(RichText::new(d).strong());
+            ui.label(st);
+            ui.label(RichText::new(format!("Pochette : {tip}")).small().weak());
+        });
+        if lines.uses_lyric() {
+            ui.label(
+                RichText::new("Les paroles en direct demandent la fonctionnalité « Paroles » activée ; le statut est renvoyé à chaque nouvelle ligne (Discord impose environ 3,5 s entre deux envois).")
+                    .small()
+                    .weak(),
+            );
+        }
+        ui.add_space(6.0);
     }
 
     /// Apparence de l'application elle-même.
