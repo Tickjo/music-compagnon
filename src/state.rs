@@ -88,7 +88,7 @@ pub struct View {
 }
 
 /// Interrupteurs pilotables depuis le Stream Deck (mêmes noms que dans « Fonctionnalités »).
-pub const FEATURE_IDS: [&str; 12] = ["discord", "minecraft", "lyrics", "overlay", "taskbar", "autostart", "background", "windows", "youtube", "twitch", "stream", "mobile"];
+pub const FEATURE_IDS: [&str; 11] = ["discord", "minecraft", "lyrics", "overlay", "taskbar", "autostart", "background", "windows", "youtube", "twitch", "stream"];
 
 /// Appelé quand le Stream Deck demande un interrupteur : (identifiant, valeur ou None = inverser).
 pub type FeatureHandler = std::sync::Arc<dyn Fn(&str, Option<bool>) -> Result<(), String> + Send + Sync>;
@@ -99,7 +99,6 @@ pub type FeatureHandler = std::sync::Arc<dyn Fn(&str, Option<bool>) -> Result<()
 enum Origin {
     Extension,
     Api,
-    Phone,
 }
 
 /// Fonction qui exécute une commande de lecture auprès de l'API Spotify officielle (identifiant du résultat, commande).
@@ -534,16 +533,6 @@ impl Hub {
         self.ingest(msg, Origin::Extension);
     }
 
-    /// Ce que joue le téléphone (application Music Compagnon Android) : même circuit qu'une extension, mais seulement des états
-    /// musicaux (`None` = plus rien), et sans dépendre de la communication avec le navigateur.
-    pub fn from_phone(&self, provider: Platform, state: Option<Value>) {
-        let mut msg = json!({ "type": "state", "provider": provider.id(), "state": state });
-        if let Some(st) = msg["state"].as_object_mut() {
-            st.insert("provider".into(), json!(provider.id())); // la plateforme est celle annoncée, jamais déduite
-        }
-        self.ingest(msg, Origin::Phone);
-    }
-
     /// Spotify officiel : un état (`None` = rien en lecture) ou un résultat de commande venant de l'API, sans passer par le navigateur.
     pub fn from_spotify_api(&self, state: Option<Value>) {
         let mut msg = json!({ "type": "state", "provider": "spotify", "state": state });
@@ -585,7 +574,6 @@ impl Hub {
         let mut g = self.inner.relock();
         let allowed = match origin {
             Origin::Api => g.flags().running && g.spotify_api,
-            Origin::Phone => g.flags().running && t == "state",
             Origin::Extension => g.flags().deezer_on(),
         };
         if !allowed {

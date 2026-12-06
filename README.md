@@ -12,7 +12,6 @@ Application Windows qui affiche ta musique partout : **statut Discord**, **overl
 - **Stream Deck** : touches de lecture, volume, interrupteurs, réglages de l'overlay.
 - **Overlay de stream** : une page web locale (titre, pochette, paroles) à ajouter comme source navigateur dans OBS.
 - **Spotify officiel** (optionnel) : lecture par ton compte Spotify, sans la page web.
-- **Application Android** (optionnelle) : envoie la musique de ton téléphone au PC.
 - **Raccourcis clavier globaux** pour presque tout.
 - **Mises à jour automatiques** : une bannière te propose la nouvelle version, un clic suffit.
 
@@ -71,10 +70,6 @@ Les paroles synchronisées sont demandées à [LRCLIB](https://lrclib.net) (serv
 ### Spotify officiel (optionnel)
 
 *Paramètres → Spotify (compte)*. Pour lire Spotify sans la page web (application Spotify sur PC ou téléphone) : crée gratuitement une application sur [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) avec l'adresse de retour affichée dans l'application, colle son Client ID, puis « Se connecter ». Les commandes (pause, suivant, volume) demandent un compte Spotify Premium ; la lecture seule fonctionne sans. Seul un jeton révocable est enregistré (pas de mot de passe). Les playlists restent propres à Deezer.
-
-### Application Android (optionnelle)
-
-*Fonctionnalités → Téléphone* affiche l'adresse et le jeton à saisir dans l'application Android (dossier `android`, construite par GitHub Actions). Elle envoie la musique du téléphone (Deezer, Spotify) au PC, qui l'affiche partout. Même Wi-Fi requis ; sens unique ; non chiffré (réseau local). Voir `android/README.md`, notamment ce qui n'est pas encore éprouvé.
 
 ### Raccourcis clavier
 

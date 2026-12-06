@@ -19,7 +19,6 @@ pub mod media;
 pub mod manager;
 pub mod notify;
 pub mod report;
-pub mod phone;
 pub mod single;
 pub mod spotify_api;
 pub mod stream;

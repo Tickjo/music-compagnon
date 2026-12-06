@@ -1,1 +1,1 @@
-Notification Windows à l'arrivée d'une mise à jour, mise à jour guidée de l'extension, couleur de la pochette pour l'overlay, export de rapport de diagnostic, overlay de stream pour OBS, Spotify officiel (compte) optionnel, projet d'application Android.
+Interface plus cohérente : une seule carte par fonctionnalité (Discord, overlay, barre des tâches, OBS) avec ses réglages dedans ; le menu Téléphone est retiré du PC (l'application Android est désormais autonome).

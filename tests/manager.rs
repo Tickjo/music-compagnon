@@ -525,7 +525,7 @@ async fn streamdeck_toggles_every_feature_for_real() {
     let port = e.mgr.bound_port().unwrap();
     let mut d = deck(port).await;
     let f = next_of_type(&mut d, "features").await;
-    for k in ["discord", "minecraft", "lyrics", "overlay", "taskbar", "autostart", "background", "windows", "youtube", "twitch", "stream", "mobile"] {
+    for k in ["discord", "minecraft", "lyrics", "overlay", "taskbar", "autostart", "background", "windows", "youtube", "twitch", "stream"] {
         assert!(f["features"][k].is_boolean(), "interrupteur manquant : {k}");
     }
     assert_eq!(f["features"]["overlay"], false);
@@ -962,52 +962,3 @@ async fn stream_overlay_reports_a_busy_port_and_refuses_the_extension_port() {
     assert!(e.mgr.bound_port().is_some());
 }
 
-#[tokio::test]
-async fn mobile_relay_is_off_by_default_gets_a_token_and_the_switch_really_opens_the_port() {
-    use music_compagnon::manager::StreamStatus;
-    let port = free_port().max(2000);
-    let e = env_with(Settings { mobile_port: port, ..Settings::default() }, false).await;
-    wait(|| e.mgr.bound_port().is_some()).await;
-    assert!(!e.mgr.settings().mobile_enabled, "désactivé par défaut");
-    assert!(tokio::net::TcpStream::connect(("127.0.0.1", port)).await.is_err(), "aucun port ouvert tant que désactivé");
-
-    e.mgr.set_feature_by_id("mobile", Some(true)).unwrap();
-    wait(|| e.mgr.mobile_status() == StreamStatus::On(port)).await;
-    let token = e.mgr.settings().mobile_token;
-    assert!(music_compagnon::phone::valid_token(&token), "un jeton est créé à l'activation");
-    assert_eq!(config::load_settings(&e.dir).unwrap().mobile_token, token, "persisté");
-
-    // le téléphone envoie : la musique apparaît dans le hub (donc partout : Discord, overlay, stream…)
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let post = |tok: String, body: String| async move {
-        // pendant un redémarrage du serveur (nouveau jeton), une connexion peut être coupée : réponse vide, on réessaie
-        let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)).await else { return String::new() };
-        let _ = s.write_all(format!("POST /phone/state HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {tok}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await;
-        let mut o = String::new();
-        let _ = s.read_to_string(&mut o).await;
-        o
-    };
-    let body = json!({"provider":"spotify","title":"Sur mon téléphone","artist":"A","playing":true}).to_string();
-    assert!(post(token.clone(), body.clone()).await.starts_with("HTTP/1.1 204"));
-    assert_eq!(e.mgr.hub.view().state.unwrap()["title"], "Sur mon téléphone");
-
-    // nouveau jeton : l'ancien est refusé, le nouveau accepté
-    e.mgr.regenerate_mobile_token();
-    wait(|| e.mgr.settings().mobile_token != token).await;
-    let new = e.mgr.settings().mobile_token;
-    wait(|| e.mgr.mobile_status() == StreamStatus::On(port)).await;
-    let mut ok = false;
-    for _ in 0..50 {
-        if post(token.clone(), body.clone()).await.starts_with("HTTP/1.1 401") && post(new.clone(), body.clone()).await.starts_with("HTTP/1.1 204") {
-            ok = true;
-            break;
-        }
-        sleep(Duration::from_millis(40)).await;
-    }
-    assert!(ok, "l'ancien jeton doit être refusé et le nouveau accepté");
-
-    // interrupteur coupé : port fermé
-    e.mgr.set_feature_by_id("mobile", Some(false)).unwrap();
-    wait(|| e.mgr.mobile_status() == StreamStatus::Off).await;
-    wait(|| std::net::TcpListener::bind(("0.0.0.0", port)).is_ok()).await;
-}

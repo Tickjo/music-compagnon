@@ -181,10 +181,6 @@ pub struct Settings {
     /// Port de cette page (127.0.0.1 uniquement).
     pub stream_port: u16,
     /// Spotify officiel (connexion par compte) : lecture via l'API Spotify, sans la page web.
-    /// Application Android : le téléphone envoie sa musique au PC (réseau local, jeton d'appairage).
-    pub mobile_enabled: bool,
-    pub mobile_port: u16,
-    pub mobile_token: String,
     pub spotify_official: bool,
     /// Client ID de l'application Spotify créée par l'utilisateur (public, pas un secret).
     pub spotify_client_id: String,
@@ -199,12 +195,6 @@ impl Settings {
         self.taskbar = self.taskbar.sanitized();
         self.theme_hue = clamp_unit(self.theme_hue, 0.75);
         self.spotify_client_id = self.spotify_client_id.trim().chars().take(64).collect();
-        if self.mobile_port < 1024 || self.mobile_port == self.stream_port {
-            self.mobile_port = crate::phone::DEFAULT_PORT;
-        }
-        if self.mobile_enabled && !crate::phone::valid_token(&self.mobile_token) {
-            self.mobile_token = crate::phone::new_token();
-        }
         if self.stream_port < 1024 {
             self.stream_port = crate::stream::DEFAULT_PORT;
         }
@@ -640,9 +630,6 @@ impl Default for Settings {
             twitch_enabled: false,
             stream_enabled: false,
             stream_port: crate::stream::DEFAULT_PORT,
-            mobile_enabled: false,
-            mobile_port: crate::phone::DEFAULT_PORT,
-            mobile_token: String::new(),
             spotify_official: false,
             spotify_client_id: String::new(),
             setup_step: 0,
@@ -735,7 +722,7 @@ pub fn load_settings(dir: &Path) -> std::io::Result<Settings> {
         s.twitch_enabled = s.platform == Platform::Twitch;
         s = s.sanitized();
     }
-    let stale = raw.as_deref().is_some_and(|t| t.contains("phone"));
+    let stale = raw.as_deref().is_some_and(|t| t.contains("phone") || t.contains("mobile_"));
     if raw.is_none() || stale || legacy || single_platform {
         save_settings(dir, &s)?;
     }
@@ -825,14 +812,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("compagnon.json"),
-            r#"{"discord_enabled": false, "phone_enabled": true, "phone_token": "x", "phone_port": 3000}"#,
+            r#"{"discord_enabled": false, "phone_enabled": true, "phone_token": "x", "mobile_enabled": true, "mobile_token": "y", "mobile_port": 3000}"#,
         )
         .unwrap();
         let s = load_settings(&dir).unwrap();
         assert!(!s.discord_enabled, "l'ancien interrupteur Discord est conservé");
         assert!(s.minecraft_enabled, "les nouveaux ont leur défaut");
         let raw = std::fs::read_to_string(dir.join("compagnon.json")).unwrap();
-        assert!(!raw.contains("phone"), "plus aucune trace du téléphone : {raw}");
+        assert!(!raw.contains("phone") && !raw.contains("mobile"), "plus aucune trace du téléphone : {raw}");
         let mut s2 = s.clone();
         s2.discord_enabled = false;
         s2.launch_with_windows = true;

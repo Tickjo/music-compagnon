@@ -61,7 +61,6 @@ pub struct GuiApp {
     // champs d'édition (appliqués au clic sur « Appliquer »)
     port_edit: String,
     spotify_id_edit: String,
-    show_mobile_token: bool,
     client_id_edit: String,
     /// Saisies des identifiants Discord propres aux plateformes (Spotify, YouTube, Twitch).
     client_id_edits: Vec<(Platform, String)>,
@@ -123,7 +122,6 @@ impl GuiApp {
         let client_id_edits = [Platform::Spotify, Platform::Youtube, Platform::Twitch].into_iter().map(|p| (p, s.discord_override(p).to_string())).collect();
         Self {
             spotify_id_edit: mgr.settings().spotify_client_id,
-            show_mobile_token: false,
             mgr,
             logs,
             tab: Tab::Dashboard,
@@ -671,10 +669,41 @@ impl GuiApp {
         ui: &mut egui::Ui,
         title: &str,
         desc: &str,
-        mut on: bool,
+        on: bool,
         chip: Option<Chip>,
         apply: impl FnOnce(&Arc<Manager>, bool),
     ) {
+        self.feature_card_impl(ui, title, desc, on, chip, apply, false, |_, _| {});
+    }
+
+    /// Une seule carte par fonctionnalité : interrupteur + description en haut, réglages dessous (visibles seulement quand elle est active).
+    #[allow(clippy::too_many_arguments)]
+    fn feature_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        title: &str,
+        desc: &str,
+        on: bool,
+        chip: Option<Chip>,
+        apply: impl FnOnce(&Arc<Manager>, bool),
+        body: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
+        self.feature_card_impl(ui, title, desc, on, chip, apply, true, body);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn feature_card_impl(
+        &mut self,
+        ui: &mut egui::Ui,
+        title: &str,
+        desc: &str,
+        mut on: bool,
+        chip: Option<Chip>,
+        apply: impl FnOnce(&Arc<Manager>, bool),
+        has_body: bool,
+        body: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
+        let enabled = on;
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 if toggle(ui, &mut on).changed() {
@@ -695,6 +724,12 @@ impl GuiApp {
                     });
                 }
             });
+            if enabled && has_body {
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(4.0);
+                body(self, ui);
+            }
         });
     }
 
@@ -705,13 +740,14 @@ impl GuiApp {
                 .color(TEXT_DIM),
         );
         let s = self.mgr.settings();
-        self.feature_row(
+        self.feature_card(
             ui,
             "Discord Rich Presence",
             "Affiche la musique en cours dans ton statut Discord.",
             s.discord_enabled,
             Some(discord_chip(view)),
             |m, on| m.set_feature(Feature::Discord, on),
+            |this, ui| this.discord_settings(ui),
         );
         self.feature_row(
             ui,
@@ -748,15 +784,15 @@ impl GuiApp {
         } else {
             Chip { color: GREEN, label: "Affiché", detail: "" }
         };
-        self.feature_row(
+        self.feature_card(
             ui,
             "Overlay musical permanent",
-            "Même overlay que dans Minecraft (5 styles, couleurs, position libre…), toujours au premier plan sur ton bureau. Indépendant de l'overlay Minecraft. Réglages juste en dessous.",
+            "Même overlay que dans Minecraft (5 styles, couleurs, position libre…), toujours au premier plan sur ton bureau. Indépendant de l'overlay Minecraft.",
             s.overlay_enabled,
             Some(overlay_chip),
             |m, on| m.set_feature(Feature::Overlay, on),
+            |this, ui| this.overlay_settings(ui, view),
         );
-        self.overlay_settings(ui, view);
         let np_present = np.is_some();
         let media_chip = if !s.taskbar_enabled {
             Chip { color: GREY, label: "Désactivé", detail: "" }
@@ -775,15 +811,15 @@ impl GuiApp {
                 _ => Chip { color: ORANGE, label: "Masqué : barre introuvable", detail: "" },
             }
         };
-        self.feature_row(
+        self.feature_card(
             ui,
             "Panneau dans la barre des tâches Windows",
             "Affiche un vrai panneau de contrôle dans la barre des tâches : pochette, titre, artiste et boutons précédent / lecture-pause / suivant. Le titre est aussi publié dans le panneau multimédia de Windows (touches média, volume). Se masque en plein écran.",
             s.taskbar_enabled,
             Some(media_chip),
             |m, on| m.set_feature(Feature::Taskbar, on),
+            |this, ui| this.taskbar_settings(ui),
         );
-        self.taskbar_settings(ui);
         ui.add_space(8.0);
         ui.label(RichText::new("Streaming").size(17.0).strong());
         let stream_chip = match self.mgr.stream_status() {
@@ -792,89 +828,22 @@ impl GuiApp {
             StreamStatus::Off if s.stream_enabled && !view.flags.running => Chip { color: GREY, label: "Services arrêtés", detail: "" },
             StreamStatus::Off => Chip { color: GREY, label: "Désactivé", detail: "" },
         };
-        self.feature_row(
+        self.feature_card(
             ui,
             "Overlay pour les streams (OBS)",
             "Une page web locale (titre, pochette, paroles, couleur de la pochette) à ajouter comme « Source navigateur » dans OBS ou un autre logiciel de stream. Elle n'est accessible que depuis cet ordinateur.",
             s.stream_enabled,
             Some(stream_chip),
             |m, on| m.set_feature(Feature::Stream, on),
+            |this, ui| this.stream_settings(ui),
         );
-        self.stream_settings(ui);
-        ui.add_space(8.0);
-        ui.label(RichText::new("Téléphone").size(17.0).strong());
-        let mobile_chip = match self.mgr.mobile_status() {
-            StreamStatus::On(_) => Chip { color: GREEN, label: "En écoute sur le réseau local", detail: "" },
-            StreamStatus::Failed(_) => Chip { color: RED, label: "Erreur (voir ci-dessous)", detail: "" },
-            StreamStatus::Off if s.mobile_enabled && !view.flags.running => Chip { color: GREY, label: "Services arrêtés", detail: "" },
-            StreamStatus::Off => Chip { color: GREY, label: "Désactivé", detail: "" },
-        };
-        self.feature_row(
-            ui,
-            "Application Android (musique du téléphone)",
-            "Affiche sur le PC (Discord, overlay, barre des tâches, stream) ce qui joue sur ton téléphone Android, via l'application Music Compagnon pour Android. Ouvre un port sur ton réseau local, protégé par un jeton.",
-            s.mobile_enabled,
-            Some(mobile_chip),
-            |m, on| m.set_feature(Feature::Mobile, on),
-        );
-        self.mobile_settings(ui);
-    }
-
-    /// Appairage de l'application Android : adresse du PC, port, jeton.
-    fn mobile_settings(&mut self, ui: &mut egui::Ui) {
-        let s = self.mgr.settings();
-        let status = self.mgr.mobile_status();
-        card(ui, |ui| {
-            ui.label(RichText::new("Appairage du téléphone").size(16.0).strong());
-            if !s.mobile_enabled {
-                ui.label(RichText::new("Désactivé : active l'interrupteur ci-dessus.").color(TEXT_DIM));
-                return;
-            }
-            if let StreamStatus::Failed(e) = &status {
-                ui.label(RichText::new(format!("Impossible de démarrer l'écoute : {e}")).color(RED));
-            }
-            let addr = crate::phone::lan_address().map(|a| a.to_string()).unwrap_or_else(|| "(adresse IP du PC : commande ipconfig)".into());
-            ui.horizontal(|ui| {
-                ui.label("Adresse du PC :");
-                ui.label(RichText::new(format!("{addr}:{}", s.mobile_port)).monospace());
-            });
-            ui.horizontal(|ui| {
-                ui.label("Jeton :");
-                let shown = if self.show_mobile_token { s.mobile_token.clone() } else { "•".repeat(16) };
-                ui.label(RichText::new(shown).monospace());
-                if ui.button(if self.show_mobile_token { "Masquer" } else { "Afficher" }).clicked() {
-                    self.show_mobile_token = !self.show_mobile_token;
-                }
-                if ui.button("Copier").clicked() {
-                    ui.ctx().copy_text(s.mobile_token.clone());
-                    self.notice = Some(("Jeton copié : colle-le dans l'application du téléphone.".into(), false));
-                }
-                if ui.button("Nouveau jeton").clicked() {
-                    self.mgr.regenerate_mobile_token();
-                    self.notice = Some(("Nouveau jeton créé : le téléphone devra être appairé à nouveau.".into(), false));
-                }
-            });
-            ui.label(
-                RichText::new(
-                    "Sur le téléphone : ouvre Music Compagnon, saisis l'adresse et le jeton, autorise l'accès aux notifications puis active le relais. \
-                     Le PC et le téléphone doivent être sur le même réseau (Wi-Fi). La première fois, Windows peut demander d'autoriser le \
-                     pare-feu : choisis « Réseaux privés ». Les échanges restent sur ton réseau local, en HTTP : à n'utiliser que chez toi.",
-                )
-                .size(12.5)
-                .color(TEXT_DIM),
-            );
-        });
     }
 
     /// Adresse à copier dans OBS, port et options d'affichage de la page.
     fn stream_settings(&mut self, ui: &mut egui::Ui) {
         let s = self.mgr.settings();
         let status = self.mgr.stream_status();
-        card(ui, |ui| {
-            ui.label(RichText::new("Source navigateur OBS").size(16.0).strong());
-            if !s.stream_enabled {
-                ui.label(RichText::new("Désactivé : active l'interrupteur ci-dessus.").color(TEXT_DIM));
-            }
+        {
             if let StreamStatus::Failed(e) = &status {
                 ui.label(RichText::new(format!("Impossible de démarrer la page : {e}")).color(RED));
             }
@@ -909,7 +878,7 @@ impl GuiApp {
                 .size(12.5)
                 .color(TEXT_DIM),
             );
-        });
+        }
     }
 
     /// Les trois réglages de démarrage (page Paramètres).
@@ -1071,8 +1040,23 @@ impl GuiApp {
             });
         });
 
+        self.hotkey_settings(ui);
+
+        self.theme_settings(ui);
+
+        self.update_settings(ui);
+
         card(ui, |ui| {
-            ui.label(RichText::new("Discord").size(16.0).strong());
+            ui.label(RichText::new("À propos").size(16.0).strong());
+            ui.label(format!("Music Compagnon {}", env!("CARGO_PKG_VERSION")));
+            ui.label(RichText::new(format!("Dossier de configuration : {}", self.mgr.dir().display())).color(TEXT_DIM));
+        });
+    }
+
+    /// Réglages Discord (identifiants, type de statut, pause) : dans la carte « Discord Rich Presence ».
+    fn discord_settings(&mut self, ui: &mut egui::Ui) {
+        {
+            egui::CollapsingHeader::new("Avancé : identifiants des applications Discord").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label("Identifiant Deezer :");
                 ui.add(egui::TextEdit::singleline(&mut self.client_id_edit).desired_width(200.0));
@@ -1118,6 +1102,7 @@ impl GuiApp {
                     ui.label(RichText::new("ne pas modifier").italics().color(ORANGE));
                 });
             }
+            });
             ui.label("Affichage du statut, par plateforme :");
             for p in crate::config::Platform::ALL {
                 let cur = self.mgr.settings().activity_type_for(p);
@@ -1152,19 +1137,7 @@ impl GuiApp {
                     .small()
                     .weak(),
             );
-        });
-
-        self.hotkey_settings(ui);
-
-        self.theme_settings(ui);
-
-        self.update_settings(ui);
-
-        card(ui, |ui| {
-            ui.label(RichText::new("À propos").size(16.0).strong());
-            ui.label(format!("Music Compagnon {}", env!("CARGO_PKG_VERSION")));
-            ui.label(RichText::new(format!("Dossier de configuration : {}", self.mgr.dir().display())).color(TEXT_DIM));
-        });
+        }
     }
 
     /// Apparence de l'application elle-même.
@@ -1296,11 +1269,7 @@ impl GuiApp {
         use crate::config::TaskbarSide;
         let s = self.mgr.settings();
         let mut n = s.taskbar.clone();
-        card(ui, |ui| {
-            ui.label(RichText::new("Panneau de la barre des tâches").size(16.0).strong());
-            if !s.taskbar_enabled {
-                ui.label(RichText::new("Désactivé : active l'interrupteur ci-dessus pour le voir.").color(TEXT_DIM));
-            }
+        {
             if s.taskbar_enabled && self.taskbar.hidden_reason() == taskbar::Hidden::NoRoom {
                 ui.label(
                     RichText::new("Pas assez de place dans la barre des tâches, même en réduisant le panneau : ferme ou regroupe quelques icônes, ou réduis la distance au bord.")
@@ -1318,7 +1287,7 @@ impl GuiApp {
                 ui.label(RichText::new("à augmenter si le panneau chevauche le bouton Widgets ou les icônes").color(TEXT_DIM).size(12.0));
             });
             ui.checkbox(&mut n.show_progress, "Ligne de progression sous le panneau");
-        });
+        }
         if n != s.taskbar {
             self.mgr.update_overlay(|st| st.taskbar = n.clone());
         }
@@ -1329,11 +1298,7 @@ impl GuiApp {
         use crate::config::{OverlayPosition, OverlayStyle};
         let s = self.mgr.settings();
         let o = s.overlay.clone();
-        card(ui, |ui| {
-            ui.label(RichText::new("Overlay musical Windows").size(16.0).strong());
-            if !s.overlay_enabled {
-                ui.label(RichText::new("Désactivé : active l'interrupteur ci-dessus pour le voir.").color(TEXT_DIM));
-            }
+        {
             let mut n = o.clone();
             ui.horizontal(|ui| {
                 ui.label("Style :");
@@ -1470,7 +1435,7 @@ impl GuiApp {
             ui.add_space(6.0);
             ui.label(RichText::new("Aperçu").color(TEXT_DIM));
             self.overlay.preview(ui, view, ui.available_width().min(420.0));
-        });
+        }
     }
 
     /// Rassemble l'état actuel et écrit le rapport de diagnostic (Bureau, sinon dossier de configuration).

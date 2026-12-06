@@ -151,7 +151,6 @@ pub fn actions() -> Vec<ActionDef> {
         ("lyrics", "Paroles"),
         ("taskbar", "Barre des tâches"),
         ("stream", "Overlay stream (OBS)"),
-        ("mobile", "Application téléphone"),
     ] {
         add(&format!("feature_{id}"), label, GROUP_SERVICES);
     }
