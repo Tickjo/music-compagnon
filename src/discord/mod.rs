@@ -3,7 +3,7 @@ pub mod presence;
 pub mod template;
 
 pub use template::LineTemplates;
-pub use presence::{PresenceData, Presenter, PresenterPool};
+pub use presence::{LyricsAt, PresenceData, Presenter, PresenterPool};
 
 use crate::state::Hub;
 use std::sync::Arc;

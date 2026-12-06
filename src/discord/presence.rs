@@ -19,7 +19,33 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
 
 pub const MIN_GAP_MS: i64 = 3500;
+/// Avec les paroles en direct, Discord autorise environ 5 mises à jour par fenêtre de 20 s : on les laisse partir en rafale
+/// (au plus 1 par 1,2 s) plutôt que d'espérer 3,5 s entre chacune, ce qui faisait sauter des lignes.
+pub const LYRIC_MIN_GAP_MS: i64 = 1200;
+const LYRIC_BURST: usize = 5;
+const LYRIC_WINDOW_MS: i64 = 20_250;
+/// Avance sur la parole affichée : le temps que Discord reçoive et affiche le statut.
+pub const LYRIC_LEAD_S: f64 = 0.4;
+
+/// Quand le prochain statut peut partir. `sends` : dates (ms) des derniers envois, du plus ancien au plus récent.
+pub fn next_send_at(sends: &std::collections::VecDeque<i64>, last: i64, lyric_mode: bool) -> i64 {
+    if !lyric_mode {
+        return last + MIN_GAP_MS;
+    }
+    let mut t = last + LYRIC_MIN_GAP_MS;
+    if sends.len() >= LYRIC_BURST {
+        t = t.max(sends[sends.len() - LYRIC_BURST] + LYRIC_WINDOW_MS);
+    }
+    t
+}
 const RECONNECT_EVERY: Duration = Duration::from_secs(5);
+
+/// Paroles d'un morceau et position (en s) de la lecture au moment où l'état a été reçu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LyricsAt {
+    pub lines: Arc<crate::lyrics::Lines>,
+    pub pos: f64,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PresenceData {
@@ -27,8 +53,9 @@ pub struct PresenceData {
     pub artist: String,
     pub source: String,
     pub album: String,
-    /// Ligne de paroles chantée en ce moment (vide si inconnue) ; sert à la variable `{lyric}`.
-    pub lyric: String,
+    /// Paroles synchronisées du morceau : la ligne `{lyric}` est choisie AU MOMENT DE L'ENVOI (après l'attente imposée par
+    /// Discord), sinon elle arriverait en retard.
+    pub lyrics: Option<LyricsAt>,
     /// Modèles des lignes du statut (rempli par le groupe de connexions ; défaut = comportement d'origine).
     pub lines: LineTemplates,
     pub is_playing: bool,
@@ -54,6 +81,9 @@ enum Op {
 pub struct Presenter {
     tx: mpsc::UnboundedSender<Op>,
     pool: Option<PresenterPool>,
+    /// Tests : se comporte comme si un modèle affichait les paroles.
+    #[cfg(test)]
+    force_lyric: bool,
 }
 
 /// Plusieurs applications Discord (donc plusieurs noms affichés) restent connectées EN MÊME TEMPS, une par plateforme active :
@@ -166,10 +196,14 @@ impl Presenter {
     /// Présentateur qui répartit les statuts entre les connexions du groupe (voir `PresenterPool`).
     pub fn pooled(pool: PresenterPool) -> Presenter {
         let (tx, _rx) = mpsc::unbounded_channel();
-        Presenter { tx, pool: Some(pool) }
+        Presenter { tx, pool: Some(pool), #[cfg(test)] force_lyric: false }
     }
     /// Le flux doit-il renvoyer le statut à chaque changement de ligne de paroles ?
     pub fn uses_lyric(&self) -> bool {
+        #[cfg(test)]
+        if self.force_lyric {
+            return true;
+        }
         self.pool.as_ref().is_some_and(|p| p.uses_lyric())
     }
     pub fn set(&self, d: PresenceData) {
@@ -190,9 +224,15 @@ impl Presenter {
     }
     /// Présentateur inerte : les opérations sont lues par le récepteur renvoyé (tests).
     #[cfg(test)]
+    pub fn for_test_lyric() -> (Presenter, TestRx) {
+        let (mut p, rx) = Self::for_test();
+        p.force_lyric = true;
+        (p, rx)
+    }
+    #[cfg(test)]
     pub fn for_test() -> (Presenter, TestRx) {
         let (tx, rx) = mpsc::unbounded_channel();
-        (Presenter { tx, pool: None }, TestRx(rx))
+        (Presenter { tx, pool: None, force_lyric: false }, TestRx(rx))
     }
 }
 
@@ -246,7 +286,13 @@ pub fn build_activity(d: &PresenceData, elapsed_since_queued: f64, wall_ms: i64,
         cur += elapsed_since_queued * rate; // le retard d'envoi est en temps réel : la lecture a avancé de rate fois plus
     }
     let service = if d.source.is_empty() { "Musique" } else { d.source.as_str() };
-    let (details, state, tooltip) = d.lines.render(&Values { title: &d.track, artist: &d.artist, album: &d.album, service, lyric: &d.lyric });
+    let lyric = d
+        .lyrics
+        .as_ref()
+        .filter(|_| d.is_playing)
+        .map(|l| crate::lyrics::lines_at(&l.lines, l.pos + elapsed_since_queued * rate + LYRIC_LEAD_S).0)
+        .unwrap_or_default();
+    let (details, state, tooltip) = d.lines.render(&Values { title: &d.track, artist: &d.artist, album: &d.album, service, lyric: &lyric });
     let mut a = json!({
         "type": d.activity_type.unwrap_or(activity_type),
         "details": truncate128(&details),
@@ -285,7 +331,7 @@ struct Pending {
 pub fn spawn(hub: Arc<Hub>, connector: Connector, activity_type: u8) -> Presenter {
     let (tx, rx) = mpsc::unbounded_channel();
     tokio::spawn(run(hub, connector, activity_type, rx));
-    Presenter { tx, pool: None }
+    Presenter { tx, pool: None, #[cfg(test)] force_lyric: false }
 }
 
 fn wall_ms() -> i64 {
@@ -300,6 +346,7 @@ async fn run(hub: Arc<Hub>, connector: Connector, activity_type: u8, mut rx: mps
     let mut current: Option<PresenceData> = None; // « currentData » de l'ancien serveur
     let mut pending: Option<Pending> = None;
     let mut last_op_ts = NEVER_MS;
+    let mut sends: std::collections::VecDeque<i64> = std::collections::VecDeque::new();
     let mut next_connect = Instant::now();
     let far = Instant::now() + Duration::from_secs(86400 * 365);
 
@@ -308,7 +355,8 @@ async fn run(hub: Arc<Hub>, connector: Connector, activity_type: u8, mut rx: mps
         let op_deadline = if pending.as_ref().is_some_and(|p| matches!(p.op, Op::Clear)) {
             Instant::now()
         } else if pending.is_some() {
-            Instant::now() + Duration::from_millis((last_op_ts + MIN_GAP_MS - now_ms()).max(0) as u64)
+            let lyric_mode = matches!(&pending, Some(Pending { op: Op::Set(d), .. }) if d.lines.uses_lyric());
+            Instant::now() + Duration::from_millis((next_send_at(&sends, last_op_ts, lyric_mode) - now_ms()).max(0) as u64)
         } else {
             far
         };
@@ -327,6 +375,10 @@ async fn run(hub: Arc<Hub>, connector: Connector, activity_type: u8, mut rx: mps
             _ = sleep_until(op_deadline), if pending.is_some() => {
                 let p = pending.take().unwrap();
                 last_op_ts = now_ms();
+                sends.push_back(last_op_ts);
+                while sends.len() > 8 {
+                    sends.pop_front();
+                }
                 let ok = match (&mut conn, &p.op) {
                     (None, _) => true, // pas connecté : l'état sera ré-appliqué à la connexion
                     (Some(c), Op::Clear) => match c.set_activity(None).await {
@@ -393,7 +445,7 @@ mod tests {
             artist: "Artiste".into(),
             source: "Deezer".into(),
             album: "Album".into(),
-            lyric: String::new(),
+            lyrics: None,
             lines: LineTemplates::default(),
             is_playing: playing,
             album_art: Some("https://cdn-images.dzcdn.net/c.jpg".into()),
@@ -422,7 +474,7 @@ mod tests {
     #[test]
     fn custom_lines_use_lyric_and_keep_pause_text() {
         let mut d = data("Titre", true, 30.0, 200.0);
-        d.lyric = "Une ligne de paroles".into();
+        d.lyrics = Some(LyricsAt { lines: Arc::new(vec![(0.0, "Une ligne de paroles".into())]), pos: 30.0 });
         d.lines = LineTemplates { details: "{artist} — {title}".into(), state: "♪ {lyric}".into(), tooltip: "{album} · {service}".into() };
         let a = build_activity(&d, 0.0, 0, 2);
         assert_eq!(a["details"], "Artiste — Titre");
@@ -433,9 +485,38 @@ mod tests {
         assert_eq!(build_activity(&d, 0.0, 0, 2)["state"], "⏸ En pause 0:30 / 3:20 · Artiste");
         // sans paroles : séparateur orphelin retiré
         d.is_playing = true;
-        d.lyric.clear();
+        d.lyrics = None;
         d.lines.state = "{artist} · {lyric}".into();
         assert_eq!(build_activity(&d, 0.0, 0, 2)["state"], "Artiste");
+    }
+
+    #[test]
+    fn lyric_is_chosen_at_send_time_not_at_queue_time() {
+        let mut d = data("Titre", true, 10.0, 200.0);
+        d.lines = LineTemplates { state: "{lyric}".into(), ..Default::default() };
+        d.lyrics = Some(LyricsAt { lines: Arc::new(vec![(5.0, "A".into()), (13.0, "B".into()), (20.0, "C".into())]), pos: 10.0 });
+        assert_eq!(build_activity(&d, 0.0, 0, 2)["state"], "A");
+        // l'envoi a attendu 3,2 s : la ligne B est en cours (10 + 3,2 + avance)
+        assert_eq!(build_activity(&d, 3.2, 0, 2)["state"], "B");
+        // à 2x, le même retard fait avancer la lecture deux fois plus : on est déjà sur C
+        d.rate = 2.0;
+        assert_eq!(build_activity(&d, 5.5, 0, 2)["state"], "C");
+    }
+
+    #[test]
+    fn lyric_updates_burst_within_discord_window() {
+        use std::collections::VecDeque;
+        let mut s: VecDeque<i64> = VecDeque::new();
+        assert_eq!(next_send_at(&s, 1000, false), 1000 + MIN_GAP_MS);
+        assert_eq!(next_send_at(&s, 1000, true), 1000 + LYRIC_MIN_GAP_MS, "au début : rafale permise");
+        s.extend([0, 1500, 3000, 4500, 6000]);
+        // 5 envois en 6 s : le suivant attend la fin de la fenêtre de 20 s ouverte par le plus ancien
+        assert_eq!(next_send_at(&s, 6000, true), 20_250);
+        s.pop_front();
+        s.push_back(7200);
+        assert_eq!(next_send_at(&s, 7200, true), 1500 + 20_250);
+        s.pop_front();
+        assert_eq!(next_send_at(&s, 7200, true), 7200 + LYRIC_MIN_GAP_MS, "fenêtre libérée : retour à la rafale");
     }
 
     #[test]

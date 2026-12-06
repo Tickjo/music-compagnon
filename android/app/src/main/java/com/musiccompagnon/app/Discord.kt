@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.musiccompagnon.core.PresenceMapper
+import com.musiccompagnon.core.RateLimit
 
 /** Pont JNI vers le SDK officiel Discord Social SDK (voir cpp/discord_jni.cpp). N'existe que si le SDK a été ajouté au projet. */
 object DiscordNative {
@@ -32,7 +33,7 @@ object Discord {
         override fun run() {
             if (!ready) return
             runCatching { DiscordNative.nativeTick() }
-            if (++ticks % 4 == 0) refreshLyric()
+            refreshLyric()
             val err = runCatching { DiscordNative.nativeLastError() }.getOrDefault("")
             if (err.isNotEmpty()) status = "Erreur Discord : $err"
             main.postDelayed(this, 250)
@@ -46,16 +47,16 @@ object Discord {
     private var ticks = 0
 
     /** Discord limite les mises à jour de statut (environ 5 par 20 s) : une ligne de paroles ne se renvoie pas plus vite. */
-    private const val LYRIC_MIN_GAP_MS = 4_000L
+    private val sendTimes = ArrayDeque<Long>()
 
-    /** Appelé environ chaque seconde : renvoie le statut quand la ligne de parole affichée a changé. */
+    /** Appelé toutes les 250 ms : renvoie le statut quand la ligne de parole affichée a changé. */
     private fun refreshLyric() {
         val ctx = app ?: return
         if (!shown) return
         val lines = Prefs(ctx).lines
         if (!lines.usesLyric()) return
         val now = SystemClock.elapsedRealtime()
-        if (now - lastSentAt < LYRIC_MIN_GAP_MS) return
+        if (now < RateLimit.nextAllowed(sendTimes, true)) return
         val model = PresenceMapper.map(NowPlaying.track, NowPlaying.coverUrl, System.currentTimeMillis(), lines, NowPlaying.currentLyric()) ?: return
         if (listOf(model.details, model.state, model.largeText) != lastSent) sync(ctx)
     }
@@ -121,6 +122,8 @@ object Discord {
         shown = true
         lastSent = listOf(model.details, model.state, model.largeText)
         lastSentAt = SystemClock.elapsedRealtime()
+        sendTimes.addLast(lastSentAt)
+        while (sendTimes.size > 8) sendTimes.removeFirst()
         status = "Envoyé à Discord : ${model.details}"
         Link.refreshNotification(context)
     }

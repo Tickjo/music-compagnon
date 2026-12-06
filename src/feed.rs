@@ -8,7 +8,8 @@
 //! - **correction par rapport à l'ancien code** : une reprise avant ces 5 s annule bien le vidage (avant, le
 //!   statut pouvait disparaître alors que la musique jouait).
 
-use crate::discord::{PresenceData, Presenter};
+use crate::discord::presence::LYRIC_LEAD_S;
+use crate::discord::{LyricsAt, PresenceData, Presenter};
 use crate::now_ms;
 use crate::state::{Event, Hub};
 use serde_json::Value;
@@ -30,6 +31,10 @@ pub struct Feed {
     clear_timer: Option<AbortHandle>,
     /// Paroles synchronisées du morceau en cours (variable `{lyric}` du statut) ; `None` = fonctionnalité absente.
     lyrics: Option<LyricsSource>,
+    /// Dernier état reçu et sa date : sert à avancer la position quand un minuteur réveille le flux entre deux états.
+    raw: Option<(Value, i64)>,
+    /// Prochaine ligne de paroles à afficher : le flux se réveille à ce moment-là sans attendre le prochain état.
+    wake: Option<tokio::time::Instant>,
 }
 
 /// Fournit les paroles actuelles : (clé du morceau, lignes).
@@ -41,7 +46,7 @@ impl Feed {
     }
 
     pub fn with_paused(presenter: Presenter, show_paused: Arc<AtomicBool>) -> Self {
-        Self { presenter, show_paused, last_key: None, last_pos: None, clear_timer: None, lyrics: None }
+        Self { presenter, show_paused, last_key: None, last_pos: None, clear_timer: None, lyrics: None, raw: None, wake: None }
     }
 
     pub fn with_lyrics(mut self, source: LyricsSource) -> Self {
@@ -49,15 +54,30 @@ impl Feed {
         self
     }
 
-    /// Ligne de paroles chantée à cet instant (vide si pas de paroles synchronisées pour CE morceau).
-    fn lyric_at(&self, st: &Value, position: f64) -> String {
-        let Some(src) = &self.lyrics else { return String::new() };
-        let Some((key, lines)) = src() else { return String::new() };
-        if crate::lyrics::track_key(st).is_none_or(|(k, _)| k != key) {
-            return String::new();
+    /// Paroles du morceau décrit par `st` (rien si elles sont celles d'un autre morceau).
+    fn lyric_lines(&self, st: &Value) -> Option<Arc<crate::lyrics::Lines>> {
+        let (key, lines) = self.lyrics.as_ref()?()?;
+        crate::lyrics::track_key(st).is_some_and(|(k, _)| k == key).then_some(lines)
+    }
+
+    /// Instant où la ligne de paroles change (aucun si pas de paroles, pause ou dernière ligne).
+    fn next_line_wake(lines: &crate::lyrics::Lines, pos: f64, rate: f64) -> Option<tokio::time::Instant> {
+        let at = pos + LYRIC_LEAD_S;
+        let next = lines.get(crate::lyrics::current(lines, at).map_or(0, |i| i + 1))?.0;
+        let wait = ((next - at) / rate).max(0.0) + 0.02;
+        Some(tokio::time::Instant::now() + Duration::from_secs_f64(wait.min(600.0)))
+    }
+
+    /// Réveil du minuteur : la ligne de paroles vient de changer, on réévalue l'état avec la position avancée.
+    pub fn on_tick(&mut self) {
+        self.wake = None;
+        let Some((mut st, at)) = self.raw.clone() else { return };
+        if !st.get("playing").and_then(Value::as_bool).unwrap_or(false) {
+            return;
         }
-        // petite avance : le statut met un instant à s'afficher chez Discord
-        crate::lyrics::lines_at(&lines, position + 0.15).0
+        let pos = st.get("position").and_then(Value::as_f64).unwrap_or(0.0).max(0.0) + (now_ms() - at) as f64 / 1000.0 * crate::state::rate_of(&st);
+        st["position"] = Value::from(pos);
+        self.apply(Some(&st));
     }
 
     fn cancel_timer(&mut self) {
@@ -67,6 +87,12 @@ impl Feed {
     }
 
     pub fn on_state(&mut self, st: Option<&Value>) {
+        self.raw = st.map(|s| (s.clone(), now_ms()));
+        self.apply(st);
+    }
+
+    fn apply(&mut self, st: Option<&Value>) {
+        self.wake = None;
         let info = st.and_then(|s| {
             let title = s.get("title").and_then(Value::as_str).filter(|t| !t.trim().is_empty())?;
             Some((s, title.to_string()))
@@ -98,13 +124,19 @@ impl Feed {
         self.last_pos = Some((cur, now, rate));
 
         // La vitesse fait partie de la clé : changer de vitesse renvoie tout de suite le statut avec la barre recalée.
-        let lyric = self.lyric_at(s, s.get("position").and_then(Value::as_f64).unwrap_or(0.0).max(0.0));
+        let exact = s.get("position").and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
+        let uses_lyric = self.presenter.uses_lyric();
+        let lyrics = if uses_lyric { self.lyric_lines(s) } else { None };
+        let lyric = lyrics.as_ref().map(|l| crate::lyrics::lines_at(l, exact + LYRIC_LEAD_S).0).unwrap_or_default();
         // La ligne de paroles ne fait partie de la clé que si un modèle l'affiche : sinon elle ne doit rien renvoyer.
-        let key = if self.presenter.uses_lyric() {
+        let key = if uses_lyric {
             format!("{title}|{artist}|{playing}|{rate:.2}|{lyric}")
         } else {
             format!("{title}|{artist}|{playing}|{rate:.2}")
         };
+        if playing && let Some(l) = &lyrics {
+            self.wake = Self::next_line_wake(l, exact, rate);
+        }
         if !playing && !self.show_paused.load(Ordering::Relaxed) {
             return self.stopped(key);
         }
@@ -120,7 +152,7 @@ impl Feed {
             artist,
             source: crate::config::Platform::of_state(s).label().into(),
             album: s.get("album").and_then(Value::as_str).unwrap_or("").trim().to_string(),
-            lyric,
+            lyrics: lyrics.map(|lines| LyricsAt { lines, pos: exact }),
             lines: Default::default(),
             is_playing: playing,
             album_art: cover,
@@ -167,10 +199,14 @@ pub fn spawn(hub: &Arc<Hub>, presenter: Presenter, show_paused: Arc<AtomicBool>)
             feed.on_state(initial.as_ref());
         }
         loop {
-            match rx.recv().await {
-                Ok(Event::State(s)) => feed.on_state(s.as_ref()),
-                Ok(_) | Err(RecvError::Lagged(_)) => {}
-                Err(RecvError::Closed) => break,
+            let far = tokio::time::Instant::now() + Duration::from_secs(86_400);
+            tokio::select! {
+                ev = rx.recv() => match ev {
+                    Ok(Event::State(s)) => feed.on_state(s.as_ref()),
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => break,
+                },
+                _ = tokio::time::sleep_until(feed.wake.unwrap_or(far)), if feed.wake.is_some() => feed.on_tick(),
             }
         }
     })
@@ -311,17 +347,44 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn lyric_follows_position_and_only_for_the_same_track() {
-        let (p, mut rx) = Presenter::for_test();
+        let (p, mut rx) = Presenter::for_test_lyric();
         let lines = Arc::new(crate::lyrics::parse_lrc("[00:05.00]Première\n[00:20.00]Seconde"));
         let st = |pos: f64| json!({"title": "T", "artist": "Art", "album": "Alb", "playing": true, "position": pos, "duration": 200.0});
         let key = crate::lyrics::track_key(&st(0.0)).unwrap().0;
         let mut f = Feed::with_paused(p, Arc::new(AtomicBool::new(true))).with_lyrics(Box::new(move || Some((key.clone(), lines.clone()))));
         f.on_state(Some(&st(10.0)));
         let d = rx.next().unwrap().unwrap();
-        assert_eq!((d.lyric.as_str(), d.album.as_str()), ("Première", "Alb"));
-        assert_eq!(f.lyric_at(&st(25.0), 25.0), "Seconde");
-        assert_eq!(f.lyric_at(&st(1.0), 1.0), "", "avant la première ligne");
+        assert_eq!(d.album, "Alb");
+        assert!(d.lyrics.is_some(), "les paroles du morceau accompagnent le statut");
         let autre = json!({"title": "Autre", "artist": "Art", "album": "Alb"});
-        assert_eq!(f.lyric_at(&autre, 25.0), "", "paroles d'un autre morceau : jamais affichées");
+        assert!(f.lyric_lines(&autre).is_none(), "paroles d'un autre morceau : jamais jointes");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timer_wakes_the_feed_at_each_new_lyric_line() {
+        let (p, mut rx) = Presenter::for_test_lyric();
+        let lines = Arc::new(crate::lyrics::parse_lrc("[00:05.00]A\n[00:12.00]B\n[00:15.00]C"));
+        let st = json!({"title": "T", "artist": "Art", "album": "Alb", "playing": true, "position": 10.0, "duration": 200.0});
+        let key = crate::lyrics::track_key(&st).unwrap().0;
+        let mut f = Feed::with_paused(p, Arc::new(AtomicBool::new(true))).with_lyrics(Box::new(move || Some((key.clone(), lines.clone()))));
+        f.on_state(Some(&st));
+        assert!(rx.next().unwrap().is_some());
+        // la ligne B commence à 12 s : réveil dans ~1,6 s (avance de 0,4 s comprise), sans nouvel état reçu
+        let wake = f.wake.expect("un réveil est programmé");
+        let wait = wake - tokio::time::Instant::now();
+        assert!(wait > Duration::from_millis(1500) && wait < Duration::from_millis(1700), "{wait:?}");
+        tokio::time::advance(wait).await;
+        f.on_tick();
+        let d = rx.next().unwrap().unwrap();
+        assert!(d.lyrics.is_some());
+        assert!((d.current_time - 11.0).abs() <= 1.0, "position avancée : {}", d.current_time);
+        // puis la ligne C à 15 s
+        let wake = f.wake.expect("réveil suivant");
+        assert!(wake - tokio::time::Instant::now() > Duration::from_millis(2500));
+        // pause : plus de réveil
+        let mut paused = st.clone();
+        paused["playing"] = json!(false);
+        f.on_state(Some(&paused));
+        assert!(f.wake.is_none());
     }
 }

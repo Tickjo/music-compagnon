@@ -45,7 +45,8 @@ object NowPlaying {
         return if (t.durationMs > 0) p.coerceAtMost(t.durationMs) else p
     }
 
-    fun currentLine(): Int = Lrc.indexAt(lyrics, positionMs())
+    /** [leadMs] : avance sur la ligne affichée (le temps que Discord reçoive et affiche le statut). */
+    fun currentLine(leadMs: Long = 400): Int = Lrc.indexAt(lyrics, positionMs() + leadMs)
 
     /** Texte de la parole chantée en ce moment (vide avant la première ligne, ou sans paroles synchronisées). */
     fun currentLyric(): String = lyrics.getOrNull(currentLine())?.text?.trim().orEmpty()

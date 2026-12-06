@@ -126,4 +126,12 @@ class CoreTest {
         val d = PresenceMapper.map(t, null, 1_000_000)!!
         assertEquals("Song", d.details); assertEquals("Art", d.state)
     }
+
+    @Test fun lyricUpdatesBurstWithinDiscordWindow() {
+        assertEquals(Long.MIN_VALUE, RateLimit.nextAllowed(emptyList(), true))
+        assertEquals(1000 + RateLimit.MIN_GAP_MS, RateLimit.nextAllowed(listOf(1000L), false))
+        assertEquals(1000 + RateLimit.LYRIC_MIN_GAP_MS, RateLimit.nextAllowed(listOf(1000L), true))
+        assertEquals(20_250L, RateLimit.nextAllowed(listOf(0L, 1500L, 3000L, 4500L, 6000L), true))
+        assertEquals(6000 + RateLimit.LYRIC_MIN_GAP_MS, RateLimit.nextAllowed(listOf(1500L, 3000L, 4500L, 6000L), true))
+    }
 }

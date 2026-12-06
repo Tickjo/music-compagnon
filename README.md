@@ -107,3 +107,15 @@ Windows peut afficher deux entrées dans son panneau multimédia (« Brave » et
 - **Paramètres → Aide et retours** : « Votre avis », « Signaler un bug » et « Suggestion » envoient le message directement à l'auteur sur Discord (webhook intégré à la compilation via le secret GitHub `MC_FEEDBACK_WEBHOOK` ; sans lui, l'envoi est indisponible).
 - **Discord Rich Presence → Texte du statut** (PC) et **Affichage du statut** (téléphone) : un modèle par ligne avec `{title}` `{artist}` `{album}` `{service}` `{lyric}`. `{lyric}` affiche la parole chantée en ce moment (fonctionnalité Paroles requise sur PC) ; le statut est renvoyé à chaque ligne, au plus toutes les ~4 s (limite de Discord).
 - **Application téléphone** : ne fait plus que le lien Discord. Notification persistante tant qu'il est actif (bouton « Désactiver ») et tuile « Statut Discord » dans les réglages rapides.
+
+## Code signing policy / Politique de signature
+
+Les exécutables Windows des releases sont destinés à être signés gratuitement par [SignPath.io](https://about.signpath.io) avec un
+certificat de la [SignPath Foundation](https://signpath.org) (signature en cours de mise en place : voir `docs/SIGNPATH.md`).
+Seuls les binaires compilés par GitHub Actions à partir de ce dépôt sont signés.
+
+- **Auteur, relecteur et approbateur des releases** : [Tickjo](https://github.com/Tickjo).
+- **Confidentialité** : l'application ne transmet rien à un tiers sans que la fonctionnalité correspondante soit activée. Discord reçoit
+  le statut musical (Rich Presence) ; LRCLIB reçoit titre, artiste, album et durée pour les paroles ; GitHub est interrogé pour les
+  mises à jour. Un message de « Aide et retours » n'est envoyé que lorsque tu cliques sur « Envoyer » (message, pseudo facultatif,
+  version et système). Chaque fonctionnalité se désactive dans l'application, qui se désinstalle en supprimant son dossier.
