@@ -80,6 +80,18 @@ class CoreTest {
         assertNull(Providers.forPackage("com.google.android.youtube"))
     }
 
+    @Test fun accentPrefersVividColors() {
+        val gray = 0xFF808080.toInt()
+        val red = 0xFFFF2020.toInt()
+        // beaucoup de gris, quelques pixels rouges : le rouge l'emporte
+        val c = Accent.fromPixels(IntArray(100) { if (it < 10) red else gray })!!
+        assertTrue(((c shr 16) and 0xFF) > ((c shr 8) and 0xFF) + 30)
+        assertNull(Accent.fromPixels(IntArray(0)))
+        // image sombre : éclaircie
+        val d = Accent.fromPixels(IntArray(10) { 0xFF200010.toInt() })!!
+        assertTrue(maxOf((d shr 16) and 0xFF, (d shr 8) and 0xFF, d and 0xFF) >= 139)
+    }
+
     @Test fun selectorPrefersPlaying() {
         val paused = track("A", playing = false)
         val playing = track("B")

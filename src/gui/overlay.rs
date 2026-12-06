@@ -60,6 +60,8 @@ pub struct NowPlaying {
     pub lyric: Option<String>,
     /// Nom de la plateforme affiché dans le badge du style (Deezer, Spotify).
     pub service: &'static str,
+    /// Vitesse de lecture (1 = normale).
+    pub rate: f64,
 }
 
 impl NowPlaying {
@@ -77,7 +79,7 @@ pub fn now_playing(v: &View) -> Option<NowPlaying> {
     let duration = s.get("duration").and_then(|x| x.as_f64()).filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0);
     let mut position = s.get("position").and_then(|x| x.as_f64()).filter(|p| p.is_finite()).unwrap_or(0.0).max(0.0);
     if playing {
-        position += v.state_age_ms as f64 / 1000.0;
+        position += v.state_age_ms as f64 / 1000.0 * crate::state::rate_of(s);
     }
     if duration > 0.0 {
         position = position.min(duration);
@@ -99,6 +101,7 @@ pub fn now_playing(v: &View) -> Option<NowPlaying> {
         can_seek,
         lyric,
         service: crate::config::Platform::of_state(s).label(),
+        rate: crate::state::rate_of(s),
     })
 }
 
@@ -136,6 +139,7 @@ pub fn sample() -> NowPlaying {
         can_seek: true,
         lyric: Some("Des paroles s'affichent ici".into()),
         service: "Deezer",
+        rate: 1.0,
     }
 }
 
@@ -750,6 +754,7 @@ mod tests {
             can_seek: true,
             lyric: None,
             service: "Deezer",
+            rate: 1.0,
         }
     }
 

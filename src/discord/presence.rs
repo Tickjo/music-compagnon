@@ -29,6 +29,8 @@ pub struct PresenceData {
     pub album_art: Option<String>,
     pub current_time: f64,
     pub total_duration: f64,
+    /// Vitesse de lecture (1 = normale) : à 2x, la barre Discord (qui avance en temps réel) doit être comprimée.
+    pub rate: f64,
     /// Lien du contenu (titre cliquable dans Discord) ; seuls les liens http(s) sont envoyés.
     pub url: Option<String>,
     /// Type d'activité de CETTE plateforme (rempli par le groupe de connexions) ; `None` = valeur par défaut de la connexion.
@@ -204,9 +206,10 @@ fn paused_line(d: &PresenceData) -> String {
 /// Construit l'activité Discord (équivalent de `doApply` de l'ancien serveur).
 /// `elapsed_since_queued` : retard d'envoi à rattraper ; `wall_ms` : horloge murale (ms depuis 1970).
 pub fn build_activity(d: &PresenceData, elapsed_since_queued: f64, wall_ms: i64, activity_type: u8) -> Value {
+    let rate = if d.rate.is_finite() && d.rate > 0.0 { d.rate } else { 1.0 };
     let mut cur = d.current_time;
     if d.is_playing {
-        cur += elapsed_since_queued;
+        cur += elapsed_since_queued * rate; // le retard d'envoi est en temps réel : la lecture a avancé de rate fois plus
     }
     let mut a = json!({
         "type": d.activity_type.unwrap_or(activity_type),
@@ -226,8 +229,9 @@ pub fn build_activity(d: &PresenceData, elapsed_since_queued: f64, wall_ms: i64,
     }
     if d.is_playing && d.total_duration > 0.0 {
         a["timestamps"] = json!({
-            "start": wall_ms - (cur * 1000.0) as i64,
-            "end": wall_ms + ((d.total_duration - cur) * 1000.0) as i64,
+            // Discord compte en temps réel : à la vitesse x, il reste (durée - position) / x secondes.
+            "start": wall_ms - (cur / rate * 1000.0) as i64,
+            "end": wall_ms + ((d.total_duration - cur) / rate * 1000.0) as i64,
         });
     }
     a
@@ -356,6 +360,7 @@ mod tests {
             album_art: Some("https://cdn-images.dzcdn.net/c.jpg".into()),
             current_time: cur,
             total_duration: total,
+            rate: 1.0,
             url: None,
             activity_type: None,
         }
@@ -373,6 +378,22 @@ mod tests {
         // position 30 + 2 s de retard rattrapé
         assert_eq!(a["timestamps"]["start"], 1_000_000 - 32_000);
         assert_eq!(a["timestamps"]["end"], 1_000_000 + 168_000);
+    }
+
+    #[test]
+    fn double_speed_compresses_the_bar() {
+        // 2x : à la position 30 sur 200, il reste 170 / 2 = 85 s en temps réel ; 30 / 2 = 15 s sont déjà « écoulées ».
+        let mut d = data("Titre", true, 30.0, 200.0);
+        d.rate = 2.0;
+        let a = build_activity(&d, 0.0, 1_000_000, 2);
+        assert_eq!(a["timestamps"]["start"], 1_000_000 - 15_000);
+        assert_eq!(a["timestamps"]["end"], 1_000_000 + 85_000);
+        // 2 s de retard d'envoi = 4 s de lecture : position 34 → 17 s écoulées
+        let a = build_activity(&d, 2.0, 1_000_000, 2);
+        assert_eq!(a["timestamps"]["start"], 1_000_000 - 17_000);
+        // vitesse absurde ou absente : traitée comme 1
+        d.rate = 0.0;
+        assert_eq!(build_activity(&d, 0.0, 1_000_000, 2)["timestamps"]["start"], 1_000_000 - 30_000);
     }
 
     #[test]

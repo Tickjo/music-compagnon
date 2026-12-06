@@ -9,6 +9,8 @@ const os = require('os');
 const path = require('path');
 const WebSocket = require('ws');
 
+// Version du plugin : annoncée à l'application, qui prévient si une version plus récente est livrée (= manifest.json sans le dernier « .0 »).
+const PLUGIN_VERSION = '1.1.0';
 const VOLUME_STEP = 0.1; // pas par défaut (réglable par touche : 1 à 50 %)
 
 // Interrupteurs de « Fonctionnalités » pilotables (mêmes identifiants que l'application) et libellé court de la touche.
@@ -113,7 +115,7 @@ class Bridge {
       ws = new WebSocket(`ws://127.0.0.1:${cfg.port}`, { handshakeTimeout: 4000 });
     } catch (_) { return this._retry(); }
     this.ws = ws;
-    ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', role: 'streamdeck', token: cfg.token })));
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', role: 'streamdeck', token: cfg.token, version: PLUGIN_VERSION })));
     ws.on('message', (data) => {
       let m; try { m = JSON.parse(String(data)); } catch (_) { return; }
       this._onMessage(m);

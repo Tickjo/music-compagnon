@@ -26,7 +26,7 @@ pub struct Feed {
     /// Pause : garder le statut (« en pause ») plutôt que le retirer. Modifiable en direct.
     show_paused: Arc<AtomicBool>,
     last_key: Option<String>,
-    last_pos: Option<(f64, i64)>,
+    last_pos: Option<(f64, i64, f64)>,
     clear_timer: Option<AbortHandle>,
 }
 
@@ -63,19 +63,21 @@ impl Feed {
         let cur = s.get("position").and_then(Value::as_f64).unwrap_or(0.0).max(0.0).floor();
         let total = s.get("duration").and_then(Value::as_f64).unwrap_or(0.0).max(0.0).floor();
         let now = now_ms();
+        let rate = crate::state::rate_of(s);
 
         // Saut de position (seek, répétition du même titre) → on renvoie pour recaler la barre Discord.
         let mut resync = false;
-        if let Some((t, ts)) = self.last_pos
+        if let Some((t, ts, r)) = self.last_pos
             && playing && total > 0.0 {
-                let expected = t + (now - ts) as f64 / 1000.0;
+                let expected = t + (now - ts) as f64 / 1000.0 * r;
                 if (cur - expected).abs() > RESYNC_THRESHOLD_S {
                     resync = true;
                 }
             }
-        self.last_pos = Some((cur, now));
+        self.last_pos = Some((cur, now, rate));
 
-        let key = format!("{title}|{artist}|{playing}");
+        // La vitesse fait partie de la clé : changer de vitesse renvoie tout de suite le statut avec la barre recalée.
+        let key = format!("{title}|{artist}|{playing}|{rate:.2}");
         if !playing && !self.show_paused.load(Ordering::Relaxed) {
             return self.stopped(key);
         }
@@ -94,6 +96,7 @@ impl Feed {
             album_art: cover,
             current_time: cur,
             total_duration: total,
+            rate,
             url,
             activity_type: None,
         });
@@ -194,6 +197,32 @@ mod tests {
         tokio::time::advance(Duration::from_secs(10)).await;
         settle().await;
         assert!(rx.next().is_none(), "aucun vidage après une reprise rapide");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn double_speed_playback_does_not_resync_but_rate_change_does() {
+        let (p, mut rx) = Presenter::for_test();
+        let mut f = Feed::new(p);
+        let at = |pos: f64, rate: f64| {
+            let mut s = st("T", true, pos);
+            s["rate"] = json!(rate);
+            s
+        };
+        f.on_state(Some(&at(10.0, 2.0)));
+        let d = rx.next().unwrap().unwrap();
+        assert_eq!(d.rate, 2.0);
+        // 4 s plus tard la vidéo a avancé de 8 s : c'est normal à 2x, aucun renvoi
+        tokio::time::advance(Duration::from_secs(4)).await;
+        f.on_state(Some(&at(18.0, 2.0)));
+        assert!(rx.next().is_none(), "à 2x, +8 s en 4 s n'est pas un saut");
+        // retour à la vitesse normale : renvoi immédiat avec la barre recalée
+        tokio::time::advance(Duration::from_secs(1)).await;
+        f.on_state(Some(&at(20.0, 1.0)));
+        assert_eq!(rx.next().unwrap().unwrap().rate, 1.0);
+        // un vrai saut reste détecté
+        tokio::time::advance(Duration::from_secs(1)).await;
+        f.on_state(Some(&at(120.0, 1.0)));
+        assert_eq!(rx.next().unwrap().unwrap().current_time, 120.0);
     }
 
     #[tokio::test(start_paused = true)]

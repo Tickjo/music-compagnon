@@ -70,6 +70,37 @@ impl GuiApp {
         }
     }
 
+    /// Bandeau « plugin Stream Deck à mettre à jour » : le plugin connecté est plus ancien que celui livré avec l'application.
+    pub(super) fn deck_banner(&mut self, ui: &mut egui::Ui) {
+        let connected = self.mgr.hub.status().deck_version;
+        let bundled = crate::streamdeck_pack::bundled_version();
+        if !crate::streamdeck_pack::is_outdated(connected.as_deref(), &bundled) {
+            return;
+        }
+        let from = connected.unwrap_or_default();
+        let from_text = if from == "0.0.0" { "ancienne version".to_string() } else { from };
+        let mut go = false;
+        Frame::new().fill(Color32::from_rgb(34, 44, 84)).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("Le plugin Stream Deck n'est pas à jour ({from_text} → {bundled}).")).color(Color32::WHITE));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Mettre à jour le plugin").clicked() {
+                        go = true;
+                    }
+                });
+            });
+            ui.label(RichText::new("Les fichiers du plugin sont remplacés ; il faudra ensuite quitter puis rouvrir le logiciel Stream Deck (clic droit sur son icône de la zone de notification → Quitter).").color(TEXT_DIM).size(13.0));
+        });
+        ui.add_space(8.0);
+        if go {
+            self.notice = Some(match crate::streamdeck_pack::plugins_dir().map(|p| crate::streamdeck_pack::install(&p)) {
+                Some(Ok(dir)) => (format!("Plugin Stream Deck mis à jour dans {}. Quitte puis rouvre le logiciel Stream Deck pour qu'il le recharge.", dir.display()), false),
+                Some(Err(e)) => (format!("Mise à jour du plugin impossible : {e}"), true),
+                None => ("Mise à jour automatique du plugin impossible sur ce système.".to_string(), true),
+            });
+        }
+    }
+
     fn update_extension(&mut self, auto: bool) {
         use crate::extension_pack as ep;
         let s = self.mgr.settings();

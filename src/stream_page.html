@@ -83,7 +83,7 @@ function show(d) {
 
 function tick() {
   if (cur && cur.duration > 0) {
-    const pos = cur.position + (cur.playing ? (performance.now() - at) / 1000 : 0);
+    const pos = cur.position + (cur.playing ? (performance.now() - at) / 1000 * (cur.rate || 1) : 0);
     $('fill').style.width = Math.min(100, (pos / cur.duration) * 100) + '%';
   } else { $('fill').style.width = '0'; }
   requestAnimationFrame(tick);

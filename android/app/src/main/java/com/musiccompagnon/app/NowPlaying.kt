@@ -21,6 +21,8 @@ object NowPlaying {
     /** Lien https de la pochette (sert à Discord) ; trouvé via Deezer si le lecteur n'en donne pas. */
     var coverUrl by mutableStateOf<String?>(null); private set
     var cover by mutableStateOf<Bitmap?>(null); private set
+    /** Couleur dominante de la pochette (ARGB), pour teinter l'interface. */
+    var accent by mutableStateOf<Int?>(null); private set
     var lyrics by mutableStateOf<List<LrcLine>>(emptyList()); private set
     var lyricsStatus by mutableStateOf("")
         private set
@@ -56,11 +58,13 @@ object NowPlaying {
         if (songChanged) {
             coverUrl = next?.cover?.takeIf { it.startsWith("https://") }
             cover = art
+            accent = art?.let { accentOf(it) }
             lyrics = emptyList()
             lyricsStatus = if (next == null) "" else "Recherche des paroles…"
             if (next != null) Enrich.load(app, next)
         } else if (cover == null && art != null) {
             cover = art
+            accent = accentOf(art)
         }
         if (push) Discord.sync(app)
     }
@@ -68,7 +72,7 @@ object NowPlaying {
     fun setEnriched(forSong: Track, url: String?, bmp: Bitmap?) {
         if (!forSong.sameSong(track)) return
         if (url != null && coverUrl == null) { coverUrl = url; Discord.sync(app) }
-        if (bmp != null && cover == null) cover = bmp
+        if (bmp != null && cover == null) { cover = bmp; accent = accentOf(bmp) }
     }
 
     fun setLyrics(forSong: Track, lines: List<LrcLine>, status: String) {
@@ -76,6 +80,13 @@ object NowPlaying {
         lyrics = lines
         lyricsStatus = status
     }
+
+    private fun accentOf(b: Bitmap): Int? = try {
+        val s = Bitmap.createScaledBitmap(b, 16, 16, true)
+        val px = IntArray(256)
+        s.getPixels(px, 0, 16, 0, 0, 16, 16)
+        com.musiccompagnon.core.Accent.fromPixels(px)
+    } catch (_: Throwable) { null }
 
     // Contrôles : on pilote directement l'application de musique via sa session média.
     fun playPause() { val c = controller ?: return; if (track?.playing == true) c.transportControls.pause() else c.transportControls.play() }

@@ -123,6 +123,18 @@ pub fn install(plugins: &Path) -> std::io::Result<PathBuf> {
     Ok(target)
 }
 
+/// Version du plugin livré avec l'application (« 1.1.0 » pour le manifeste « 1.1.0.0 »).
+pub fn bundled_version() -> String {
+    let manifest = FILES.iter().find(|(n, _)| *n == "manifest.json").map_or(&b"{}"[..], |(_, c)| *c);
+    let v = serde_json::from_slice::<serde_json::Value>(manifest).ok().and_then(|v| v.get("Version").and_then(|x| x.as_str().map(str::to_string))).unwrap_or_default();
+    v.split('.').take(3).collect::<Vec<_>>().join(".")
+}
+
+/// Le plugin connecté est plus ancien que celui livré ? (`connected` : version annoncée, « 0.0.0 » = ancien plugin sans numéro.)
+pub fn is_outdated(connected: Option<&str>, bundled: &str) -> bool {
+    connected.is_some_and(|v| !bundled.is_empty() && crate::update::is_newer(bundled, v))
+}
+
 /// Le plugin est déjà déposé dans ce dossier de plugins.
 pub fn is_installed(plugins: &Path) -> bool {
     plugins.join(PLUGIN_DIR).join("manifest.json").is_file()
@@ -165,6 +177,20 @@ mod tests {
         install(&plugins).unwrap();
         assert!(!dir.join("vieux.txt").exists() && is_installed(&plugins));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn plugin_version_is_announced_and_detects_old_plugins() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("streamdeck").join(PLUGIN_DIR);
+        let core = std::fs::read_to_string(root.join("lib/core.js")).unwrap();
+        let v = bundled_version();
+        assert!(!v.is_empty() && v.split('.').count() == 3, "{v}");
+        assert!(core.contains(&format!("const PLUGIN_VERSION = '{v}';")), "core.js doit annoncer {v}");
+        assert!(core.contains("version: PLUGIN_VERSION"));
+        assert!(is_outdated(Some("0.0.0"), &v), "plugin sans numéro = ancien");
+        assert!(is_outdated(Some("1.0.0"), &v));
+        assert!(!is_outdated(Some(&v), &v));
+        assert!(!is_outdated(None, &v), "rien de connecté");
     }
 
     #[test]

@@ -68,6 +68,7 @@ pub fn snapshot(v: &View, accent: Option<[u8; 3]>) -> Value {
         "playing": n.playing,
         "position": n.position,
         "duration": n.duration,
+        "rate": n.rate,
         "lyric": n.lyric,
         "service": n.service,
         "accent": accent.filter(|_| cover.is_some()),

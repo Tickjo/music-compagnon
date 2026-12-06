@@ -1,1 +1,1 @@
-Interface plus cohérente : une seule carte par fonctionnalité (Discord, overlay, barre des tâches, OBS) avec ses réglages dedans ; le menu Téléphone est retiré du PC (l'application Android est désormais autonome).
+Plugin Stream Deck : alerte de mise à jour. YouTube en x2 : la barre Discord suit la vitesse. Animations et interface retravaillées (PC et téléphone).

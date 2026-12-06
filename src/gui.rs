@@ -54,6 +54,9 @@ pub struct GuiApp {
     mgr: Arc<Manager>,
     logs: LogBuf,
     tab: Tab,
+    /// Instant (secondes egui) où la page affichée est apparue : sert à l'animation de changement de page.
+    tab_since: f64,
+    tab_shown: Option<Tab>,
     // pochette
     covers: covers::Covers,
     cover_tex: Option<egui::TextureHandle>,
@@ -125,6 +128,8 @@ impl GuiApp {
             mgr,
             logs,
             tab: Tab::Dashboard,
+            tab_since: -10.0,
+            tab_shown: None,
             covers,
             cover_tex: None,
             overlay,
@@ -252,6 +257,7 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
 fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     Frame::new()
         .fill(card_bg())
+        .stroke(Stroke::new(1.0, Color32::from_white_alpha(10)))
         .corner_radius(CornerRadius::same(12))
         .inner_margin(Margin::same(16))
         .show(ui, |ui| {
@@ -263,10 +269,21 @@ fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 
 fn title(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).size(26.0).strong().color(Color32::WHITE));
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(40.0, 4.0), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(2), accent());
+    ui.add_space(6.0);
 }
 
 fn dot(ui: &mut egui::Ui, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
+    if color == GREEN {
+        // « En marche » : un halo qui respire, pour distinguer d'un coup d'œil ce qui est actif.
+        let t = ui.input(|i| i.time) as f32;
+        let phase = (t * 0.9).fract();
+        let alpha = ((1.0 - phase) * 90.0) as u8;
+        ui.painter().circle_filled(rect.center(), 5.0 + phase * 4.0, GREEN.gamma_multiply(alpha as f32 / 255.0));
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(40));
+    }
     ui.painter().circle_filled(rect.center(), 5.0, color);
 }
 
@@ -415,10 +432,24 @@ impl eframe::App for GuiApp {
             .frame(Frame::new().fill(sidebar()).inner_margin(Margin::same(16)))
             .show(ui, |ui| self.sidebar(ui, &view));
 
+        // Changement de page : fondu + léger glissement vers le haut (0,25 s).
+        let now = ui.input(|i| i.time);
+        if self.tab_shown != Some(self.tab) {
+            self.tab_shown = Some(self.tab);
+            self.tab_since = now;
+        }
+        let p = (((now - self.tab_since) / 0.25) as f32).clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - p).powi(3);
+        if p < 1.0 {
+            ui.ctx().request_repaint();
+        }
         egui::CentralPanel::default().frame(Frame::new().fill(bg()).inner_margin(Margin::same(24))).show(ui, |ui| {
             self.show_notice(ui);
             self.update_banner(ui);
             self.extension_banner(ui);
+            self.deck_banner(ui);
+            ui.set_opacity(ease);
+            ui.add_space((1.0 - ease) * 14.0);
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.tab {
                 Tab::Dashboard => self.dashboard(ui, &view),
                 Tab::Features => self.features(ui, &view),
@@ -473,11 +504,20 @@ impl GuiApp {
             (Tab::Log, "Journal"),
         ] {
             let selected = self.tab == tab;
-            let text = RichText::new(label).size(15.0).color(if selected { Color32::WHITE } else { TEXT_DIM });
-            let btn = egui::Button::new(text)
-                .fill(if selected { accent().gamma_multiply(0.45) } else { Color32::TRANSPARENT })
-                .min_size(Vec2::new(ui.available_width(), 36.0));
-            if ui.add(btn).clicked() {
+            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
+            // Fond et barre d'accent animés : survol (fondu) et sélection (la barre grandit).
+            let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered() && !selected, 0.12);
+            let sel = ui.ctx().animate_bool_with_time(resp.id.with("sel"), selected, 0.2);
+            let fill = Color32::TRANSPARENT.lerp_to_gamma(Color32::from_white_alpha(14), hover).lerp_to_gamma(accent().gamma_multiply(0.45), sel);
+            ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+            if sel > 0.0 {
+                let h = 18.0 * sel;
+                let bar = egui::Rect::from_center_size(egui::pos2(rect.left() + 3.0, rect.center().y), Vec2::new(3.0, h));
+                ui.painter().rect_filled(bar, CornerRadius::same(2), accent());
+            }
+            let color = TEXT_DIM.lerp_to_gamma(Color32::WHITE, sel.max(hover * 0.6));
+            ui.painter().text(egui::pos2(rect.left() + 14.0 + 3.0 * hover, rect.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(15.0), color);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 self.tab = tab;
             }
         }

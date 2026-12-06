@@ -31,7 +31,7 @@ class MusicListenerService : NotificationListenerService() {
         override fun run() {
             if (!connected) return
             publish()
-            main.postDelayed(this, 5_000)
+            main.postDelayed(this, 2_000)
         }
     }
 
@@ -92,11 +92,22 @@ class MusicListenerService : NotificationListenerService() {
         publish()
     }
 
+    private var lastKey: String? = null
+    private val followUp = Runnable { publish() }
+
     private fun publish() {
         val pairs = callbacks.keys.mapNotNull { c -> toTrack(c)?.let { it to c } }
         val pick = Selector.pick(pairs.map { it.first })
         val ctl = pairs.firstOrNull { it.first === pick }?.second
         NowPlaying.update(pick, ctl, ctl?.let { art(it) })
+        // Au changement de morceau, les lecteurs publient d'abord le nouveau titre avec l'ANCIENNE position et ne la corrigent
+        // qu'ensuite, sans événement : on relit donc tout de suite après plutôt que d'attendre le battement régulier.
+        val key = pick?.let { it.provider + "|" + it.title + "|" + it.artist }
+        if (key != lastKey) {
+            lastKey = key
+            main.removeCallbacks(followUp)
+            for (d in longArrayOf(300, 900, 2_000)) main.postDelayed(followUp, d)
+        }
     }
 
     private fun art(c: MediaController): Bitmap? {

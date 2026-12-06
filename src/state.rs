@@ -40,6 +40,8 @@ pub struct Status {
     pub discord: bool,
     /// Version de l'extension connectée (la plus ancienne s'il y en a plusieurs) ; « 0.0.0 » pour une extension qui n'annonce pas sa version.
     pub extension_version: Option<String>,
+    /// Version du plugin Stream Deck connecté (la plus ancienne s'il y en a plusieurs) ; « 0.0.0 » pour un plugin qui n'annonce pas sa version.
+    pub deck_version: Option<String>,
 }
 
 /// Interrupteurs en vigueur. `running` = les services sont démarrés (bouton général).
@@ -137,6 +139,11 @@ struct Src {
 /// Délai de mesure → réception au-delà duquel on ne compense plus (horloge changée, onglet gelé…).
 const MAX_LATENCY_MS: f64 = 10_000.0;
 
+/// Vitesse de lecture annoncée par la page (1 = normale). Bornée : une valeur absurde ne doit pas fausser la position.
+pub fn rate_of(state: &Value) -> f64 {
+    state.get("rate").and_then(Value::as_f64).filter(|r| r.is_finite() && *r > 0.0).map_or(1.0, |r| r.clamp(0.25, 4.0))
+}
+
 fn wall_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0)
 }
@@ -155,7 +162,8 @@ fn compensate(state: &mut Value) {
     }
     let pos = state.get("position").and_then(Value::as_f64).filter(|p| p.is_finite()).unwrap_or(0.0);
     let dur = state.get("duration").and_then(Value::as_f64).filter(|d| d.is_finite() && *d > 0.0);
-    let mut np = pos + lat / 1000.0;
+    let rate = rate_of(state);
+    let mut np = pos + lat / 1000.0 * rate;
     if let Some(d) = dur {
         np = np.min(d);
     }
@@ -171,6 +179,8 @@ struct Inner {
     /// Version annoncée par chaque extension connectée (« 0.0.0 » = ancienne extension, sans numéro).
     ext_versions: HashMap<u64, String>,
     decks: HashMap<u64, mpsc::UnboundedSender<Out>>,
+    /// Version annoncée par chaque plugin Stream Deck connecté (« 0.0.0 » = ancien plugin, sans numéro).
+    deck_versions: HashMap<u64, String>,
     features: serde_json::Map<String, Value>,
     feature_handler: Option<FeatureHandler>,
     deck_handler: Option<DeckHandler>,
@@ -273,7 +283,13 @@ impl Hub {
                 lowest = Some(v);
             }
         }
-        Status { extensions: g.exts.len(), mods: g.mods.len(), decks: g.decks.len(), discord: g.discord, extension_version: lowest.cloned() }
+        let mut lowest_deck: Option<&String> = None;
+        for v in g.deck_versions.values() {
+            if lowest_deck.is_none_or(|l| crate::update::is_newer(l, v)) {
+                lowest_deck = Some(v);
+            }
+        }
+        Status { extensions: g.exts.len(), mods: g.mods.len(), decks: g.decks.len(), discord: g.discord, extension_version: lowest.cloned(), deck_version: lowest_deck.cloned() }
     }
 
     pub fn status(&self) -> Status {
@@ -499,6 +515,7 @@ impl Hub {
             }
             Role::StreamDeck => {
                 g.decks.remove(&id);
+                g.deck_versions.remove(&id);
             }
             Role::Extension => {
                 g.exts.remove(&id);
@@ -517,6 +534,15 @@ impl Hub {
         let mut g = self.inner.relock();
         if g.exts.contains_key(&id) {
             g.ext_versions.insert(id, v.to_string()); // lu par l'interface à chaque image : aucun message envoyé aux clients
+        }
+    }
+
+    /// Version annoncée par un plugin Stream Deck dans son `hello` (absente chez l'ancien plugin).
+    pub fn note_deck_version(&self, id: u64, version: Option<&str>) {
+        let v = version.map(str::trim).filter(|v| !v.is_empty() && v.len() <= 32 && v.chars().all(|c| c.is_ascii_digit() || c == '.')).unwrap_or("0.0.0");
+        let mut g = self.inner.relock();
+        if g.decks.contains_key(&id) {
+            g.deck_versions.insert(id, v.to_string());
         }
     }
 
@@ -1059,6 +1085,22 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deck_version_is_tracked() {
+        let h = Hub::new();
+        assert_eq!(h.status().deck_version, None);
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let id = h.register(Role::StreamDeck, tx).unwrap();
+        h.note_deck_version(id, None);
+        assert_eq!(h.status().deck_version.as_deref(), Some("0.0.0"));
+        h.note_deck_version(id, Some("1.1.0"));
+        assert_eq!(h.status().deck_version.as_deref(), Some("1.1.0"));
+        h.note_deck_version(id, Some("<x>"));
+        assert_eq!(h.status().deck_version.as_deref(), Some("0.0.0"));
+        h.unregister(Role::StreamDeck, id);
+        assert_eq!(h.status().deck_version, None);
+    }
 
     #[test]
     fn extension_version_is_tracked_and_lowest_wins() {

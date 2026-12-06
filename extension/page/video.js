@@ -79,6 +79,8 @@
 
       const dur = media && isFinite(media.duration) && media.duration > 0 && !t.live && !ad ? media.duration : 0;
       const pos = dur > 0 ? Math.min(dur, media.currentTime || 0) : 0;
+      // Vitesse de lecture (YouTube x2…) : sans elle, la barre Discord et les paroles dérivent.
+      const rate = media && isFinite(media.playbackRate) && media.playbackRate > 0 ? Math.min(16, media.playbackRate) : 1;
       let volume = null, canVolume = false;
       if (media && isFinite(media.volume)) { volume = media.muted ? 0 : media.volume; canVolume = true; }
 
@@ -92,6 +94,7 @@
         playing: !!track && playing,
         position: pos,
         duration: dur,
+        rate,
         volume, canVolume,
         canSeek: dur > 0,
         live: !!t.live,

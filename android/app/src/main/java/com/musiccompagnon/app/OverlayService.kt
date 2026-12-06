@@ -158,7 +158,13 @@ class OverlayService : Service() {
         playBtn.text = if (t.playing) "⏸" else "▶"
         val lines = NowPlaying.lyrics
         val i = Lrc.indexAt(lines, NowPlaying.positionMs())
-        lyric.text = if (lines.isEmpty()) NowPlaying.lyricsStatus else if (i >= 0) lines[i].text.ifBlank { "♪" } else "♪"
+        val line = if (lines.isEmpty()) NowPlaying.lyricsStatus else if (i >= 0) lines[i].text.ifBlank { "♪" } else "♪"
+        if (lyric.text.toString() != line) {
+            // changement de ligne : petit fondu
+            lyric.alpha = 0f
+            lyric.text = line
+            lyric.animate().alpha(1f).setDuration(250).start()
+        }
         lyric.visibility = if (lyric.text.isNullOrBlank()) View.GONE else View.VISIBLE
     }
 

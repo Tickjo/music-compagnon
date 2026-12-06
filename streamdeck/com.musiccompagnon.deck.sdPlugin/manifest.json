@@ -2,7 +2,7 @@
   "SDKVersion": 2,
   "UUID": "com.musiccompagnon.deck",
   "Name": "Music Compagnon",
-  "Version": "1.0.0.0",
+  "Version": "1.1.0.0",
   "Author": "Music Compagnon",
   "Description": "Contrôle la musique (Deezer, Spotify, YouTube, Twitch dans Brave) et l'overlay via l'application Music Compagnon : lecture, volume, plateformes, options, taille, opacité, style, playlists.",
   "Icon": "imgs/plugin",
