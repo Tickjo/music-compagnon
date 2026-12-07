@@ -99,8 +99,7 @@ begin
     Label1 := 'Réparer';
     Text := 'Réparer l''installation (réinstalle les fichiers, tes réglages sont conservés), ou désinstaller ?';
   end;
-  Choice := TaskDialogMsgBox(Title, Text, mbInformation, MB_YESNOCANCEL,
-    [Label1, 'Désinstaller', 'Annuler'], 0);
+  Choice := TaskDialogMsgBox(Title, Text, mbInformation, MB_YESNOCANCEL, [Label1, 'Désinstaller', 'Annuler'], 0);
   case Choice of
     IDYES: Result := True;                 { réparer / mettre à jour : l'installation continue }
     IDNO:                                  { désinstaller : on lance le désinstalleur d'Inno Setup, puis on quitte }
