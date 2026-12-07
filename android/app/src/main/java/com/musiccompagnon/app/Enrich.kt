@@ -83,7 +83,8 @@ object Enrich {
             if (!strict && !Titles.sameArtist(artist, name)) continue
             val album = o.optJSONObject("album") ?: continue
             val url = album.optString("cover_xl").ifBlank { album.optString("cover_big") }
-            if (url.startsWith("https://") && !url.contains("/images/cover/")) return url // « /images/cover/ » = image vide par défaut
+            // Deezer renvoie « …/images/cover//1000x1000… » (hash vide) quand il n'a pas de pochette : à ignorer.
+            if (url.startsWith("https://") && !url.contains("/images/cover//")) return url
         }
         return null
     }

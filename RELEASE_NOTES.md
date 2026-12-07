@@ -1,1 +1,1 @@
-Appli téléphone : pochette retrouvée plus souvent (4 recherches + réessais), plus de relecture toutes les 2 s (lecture sur événement), lecture coupée quand Discord est désactivé, mises à jour installables par-dessus (clé de signature stable). PC : Aide et retours déplacé dans À propos.
+Appli téléphone : la barre de lecture et les paroles avancent de nouveau ; pochette Discord corrigée (un filtre trop strict écartait toutes les pochettes Deezer).

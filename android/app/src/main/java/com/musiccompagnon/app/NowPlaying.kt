@@ -31,6 +31,9 @@ object NowPlaying {
     /** Vrai tant que le service d'accès aux notifications tourne. */
     var listening by mutableStateOf(false)
 
+    /** Horloge d'affichage (mise à jour par l'écran) : la barre de lecture et les paroles s'y abonnent pour avancer. */
+    var clock by mutableStateOf(0L)
+
     private var controller: MediaController? = null
     private var trackAt = 0L
     private lateinit var app: Context

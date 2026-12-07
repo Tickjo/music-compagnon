@@ -143,7 +143,6 @@ private fun Screen() {
     val prefs = remember { Prefs(context) }
     var discordOn by remember { mutableStateOf(prefs.discordEnabled) }
     var listenerOn by remember { mutableStateOf(isListenerEnabled(context)) }
-    var tick by remember { mutableLongStateOf(0L) }
 
     // Android 13+ : la notification persistante demande une autorisation.
     val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { Link.refresh(context) }
@@ -167,8 +166,8 @@ private fun Screen() {
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
     // Fait avancer la barre de progression et la parole en cours.
-    LaunchedEffect(Unit) { while (true) { delay(400); tick = System.currentTimeMillis() } }
-    @Suppress("UNUSED_VARIABLE") val unused = tick
+    // L'horloge est un état lu par la barre et par les paroles elles-mêmes : seules elles se redessinent (les autres éléments sont ignorés).
+    LaunchedEffect(Unit) { while (true) { delay(400); NowPlaying.clock = System.currentTimeMillis() } }
 
     // Toute l'interface se teinte de la couleur de la pochette, en fondu.
     val accent by animateColorAsState(
@@ -453,7 +452,7 @@ private fun Cover(playing: Boolean) {
 
 @Composable
 private fun Progress(accent: Color, durationMs: Long) {
-    val pos = NowPlaying.positionMs()
+    val pos = remember(NowPlaying.clock, NowPlaying.track) { NowPlaying.positionMs() }
     val frac = if (durationMs > 0) (pos.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val animated by animateFloatAsState(frac, tween(400, easing = LinearEasing), label = "progress")
     LinearProgressIndicator(
@@ -522,7 +521,7 @@ private fun Lyrics(accent: Color) {
         AnimatedVisibility(visible = status.isNotBlank()) { Text(status, color = Dim, fontSize = 12.sp) }
         return
     }
-    val index = Lrc.indexAt(lines, NowPlaying.positionMs())
+    val index = remember(NowPlaying.clock, lines) { Lrc.indexAt(lines, NowPlaying.positionMs()) }
     // À chaque changement de ligne, le bloc se renouvelle en fondu avec un petit glissement vers le haut.
     AnimatedContent(
         targetState = index,
