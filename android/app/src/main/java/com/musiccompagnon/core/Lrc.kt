@@ -58,18 +58,72 @@ object Lrc {
         }
     }
 
+    private fun dominant(c: String): Script? {
+        val n = IntArray(Script.values().size)
+        c.forEach { ch -> scriptOf(ch)?.let { n[it.ordinal]++ } }
+        return n.indices.maxByOrNull { n[it] }?.takeIf { n[it] > 0 }?.let { Script.values()[it] }
+    }
+
+    private fun isAsian(s: Script?) = s == Script.CJK || s == Script.HANGUL
+
+    private fun scriptFits(c: String, meta: String): Boolean = when (val best = dominant(c)) {
+        null, Script.LATIN, Script.CJK, Script.HANGUL -> true
+        else -> meta.any { scriptOf(it) == best }
+    }
+
+    private const val VOWELS = "aiueoāīūēō"
+    private val ONSETS = listOf("sh", "ch", "ts", "ky", "gy", "ny", "hy", "by", "py", "my", "ry")
+
+    /** Un mot est du romaji s'il se découpe entièrement en syllabes japonaises. */
+    internal fun isRomajiWord(w: String): Boolean {
+        if (w.isEmpty()) return false
+        var i = 0
+        while (i < w.length) {
+            val ch = w[i]
+            if (ch in VOWELS) { i++ }
+            else if (ch == 'n' && (i + 1 >= w.length || (w[i + 1] !in VOWELS && w[i + 1] != 'y'))) { i++ }
+            else {
+                if (i + 1 < w.length && w[i + 1] == ch && ch != 'n') i++
+                if (w.substring(i, minOf(i + 2, w.length)) in ONSETS) i += 2
+                else if (w[i] in "kgsztdnhbpmyrwjf") i++
+                else return false
+                if (i >= w.length || w[i] !in VOWELS) return false
+                i++
+            }
+        }
+        return true
+    }
+
+    /** Surtout du romaji (japonais en lettres latines) : au moins 70 % de mots qui se découpent en syllabes japonaises. */
+    internal fun looksLikeRomaji(lrc: String): Boolean {
+        val text = StringBuilder()
+        var inTag = false
+        for (ch in lrc) when {
+            ch == '[' -> inTag = true
+            ch == ']' -> inTag = false
+            !inTag -> text.append(ch)
+        }
+        val words = text.toString().lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
+        return words.size >= 8 && words.count { isRomajiWord(it) } * 10 >= words.size * 7
+    }
+
+    /** Faut-il chercher d'autres versions ? Oui tant qu'on n'a rien, ou seulement du japonais/coréen (un romaji peut exister à côté). */
+    fun wantsMore(candidates: List<String>, meta: String): Boolean {
+        val p = pick(candidates, meta) ?: return true
+        return isAsian(dominant(p))
+    }
+
     /**
      * Choisit les paroles parmi les candidats de LRCLIB (par ordre de préférence). LRCLIB contient aussi des TRADUCTIONS publiées
      * sous le même titre (un morceau japonais « en russe ») : on écarte celles dont l'écriture dominante n'apparaît ni dans le
      * titre, ni dans l'artiste, ni dans l'album, sauf latin, japonais/chinois et coréen (un artiste japonais a souvent un titre latin).
+     * Quand le morceau existe en japonais/coréen ET en romaji, le romaji passe en premier.
      */
-    fun pick(candidates: List<String>, meta: String): String? = candidates.firstOrNull { c ->
-        val n = IntArray(Script.values().size)
-        c.forEach { ch -> scriptOf(ch)?.let { n[it.ordinal]++ } }
-        val best = n.indices.maxByOrNull { n[it] }?.takeIf { n[it] > 0 }?.let { Script.values()[it] }
-        when (best) {
-            null, Script.LATIN, Script.CJK, Script.HANGUL -> true
-            else -> meta.any { scriptOf(it) == best }
+    fun pick(candidates: List<String>, meta: String): String? {
+        val ok = candidates.filter { scriptFits(it, meta) }
+        if (ok.any { isAsian(dominant(it)) }) {
+            ok.firstOrNull { dominant(it) == Script.LATIN && looksLikeRomaji(it) }?.let { return it }
         }
+        return ok.firstOrNull()
     }
 }

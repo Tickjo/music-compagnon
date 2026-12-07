@@ -118,7 +118,7 @@ object Enrich {
         val meta = "${t.title} $artist ${t.album ?: ""}"
         val cands = ArrayList<String>()
         exact?.let { runCatching { JSONObject(it).optString("syncedLyrics") }.getOrNull() }?.takeIf { it.isNotBlank() }?.let { cands += it }
-        if (Lrc.pick(cands, meta) == null) {
+        if (Lrc.wantsMore(cands, meta)) {
             val list = get("https://lrclib.net/api/search?track_name=${enc(t.title)}&artist_name=${enc(artist)}")
                 ?: get("https://lrclib.net/api/search?q=${enc("$artist ${t.title}".trim())}")
             if (list != null) runCatching {

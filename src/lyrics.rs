@@ -131,7 +131,7 @@ pub fn lrclib_fetcher() -> Fetcher {
                 && let Some(s) = synced(&v) {
                     cands.push(s);
                 }
-            if pick_lyrics(cands.clone(), &meta).is_none()
+            if wants_more(&cands, &meta)
                 && let Some(v) = get("https://lrclib.net/api/search", vec![("track_name", q.title.clone()), ("artist_name", q.artist.clone())]).await
                 && let Some(arr) = v.as_array() {
                     cands.extend(arr.iter().filter(|c| {
@@ -187,14 +187,90 @@ fn dominant_script(text: &str) -> Option<Script> {
         .filter(|s| n[idx(*s)] > 0)
 }
 
+/// Texte des paroles sans les balises `[mm:ss.xx]` / `[ar:…]` du format LRC.
+fn lyric_text(lrc: &str) -> String {
+    let mut out = String::with_capacity(lrc.len());
+    let mut in_tag = false;
+    for ch in lrc.chars() {
+        match ch {
+            '[' => in_tag = true,
+            ']' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Un mot est du romaji s'il se découpe entièrement en syllabes japonaises (voyelle, consonne + voyelle, « n », consonne double).
+fn is_romaji_word(w: &str) -> bool {
+    const VOWELS: &str = "aiueoāīūēō";
+    const ONSETS: [&str; 11] = ["sh", "ch", "ts", "ky", "gy", "ny", "hy", "by", "py", "my", "ry"];
+    let c: Vec<char> = w.chars().collect();
+    let is_v = |ch: char| VOWELS.contains(ch);
+    let mut i = 0;
+    while i < c.len() {
+        if is_v(c[i]) {
+            i += 1;
+        } else if c[i] == 'n' && c.get(i + 1).is_none_or(|&x| !is_v(x) && x != 'y') {
+            i += 1; // « n » syllabique
+        } else {
+            if c.get(i + 1) == Some(&c[i]) && c[i] != 'n' {
+                i += 1; // consonne double (petit tsu)
+            }
+            let two: String = c[i..(i + 2).min(c.len())].iter().collect();
+            if ONSETS.contains(&two.as_str()) {
+                i += 2;
+            } else if "kgsztdnhbpmyrwjf".contains(c[i]) {
+                i += 1;
+            } else {
+                return false;
+            }
+            if !c.get(i).is_some_and(|&x| is_v(x)) {
+                return false;
+            }
+            i += 1;
+        }
+    }
+    !c.is_empty()
+}
+
+/// Vrai si le texte est surtout du romaji (japonais écrit en lettres latines) : au moins 70 % de mots qui s'y découpent.
+fn looks_like_romaji(lrc: &str) -> bool {
+    let text = lyric_text(lrc).to_lowercase();
+    let words: Vec<String> = text.split(|ch: char| !ch.is_alphabetic()).filter(|w| !w.is_empty()).map(str::to_string).collect();
+    words.len() >= 8 && words.iter().filter(|w| is_romaji_word(w)).count() * 10 >= words.len() * 7
+}
+
+/// Vrai si l'écriture des paroles est acceptable pour ce morceau (voir `pick_lyrics`).
+fn script_fits(lrc: &str, meta: &str) -> bool {
+    match dominant_script(lrc) {
+        None | Some(Script::Latin | Script::Cjk | Script::Hangul) => true,
+        Some(s) => meta.chars().any(|ch| script_of(ch) == Some(s)),
+    }
+}
+
+/// Faut-il chercher d'autres versions ? Oui tant qu'on n'a rien, ou seulement du japonais/coréen (un romaji peut exister à côté).
+fn wants_more(cands: &[String], meta: &str) -> bool {
+    match pick_lyrics(cands.to_vec(), meta) {
+        None => true,
+        Some(p) => matches!(dominant_script(&p), Some(Script::Cjk | Script::Hangul)),
+    }
+}
+
 /// Choisit les paroles parmi les candidats de LRCLIB (dans l'ordre de préférence). LRCLIB contient aussi des TRADUCTIONS publiées
 /// sous le même titre (ex. un morceau japonais « en russe ») : on écarte celles dont l'écriture dominante n'apparaît ni dans le
 /// titre, ni dans l'artiste, ni dans l'album, sauf le latin, le japonais/chinois et le coréen (un artiste japonais a souvent un titre latin).
+/// Quand le morceau existe en japonais/coréen ET en romaji, le romaji passe en premier (lisible sans connaître l'écriture).
 fn pick_lyrics(cands: Vec<String>, meta: &str) -> Option<String> {
-    cands.into_iter().find(|c| match dominant_script(c) {
-        None | Some(Script::Latin | Script::Cjk | Script::Hangul) => true,
-        Some(s) => meta.chars().any(|ch| script_of(ch) == Some(s)),
-    })
+    let ok: Vec<String> = cands.into_iter().filter(|c| script_fits(c, meta)).collect();
+    let has_asian = ok.iter().any(|c| matches!(dominant_script(c), Some(Script::Cjk | Script::Hangul)));
+    if has_asian
+        && let Some(r) = ok.iter().find(|c| dominant_script(c) == Some(Script::Latin) && looks_like_romaji(c))
+    {
+        return Some(r.clone());
+    }
+    ok.into_iter().next()
 }
 
 const CACHE_MAX: usize = 64;
@@ -292,6 +368,19 @@ mod tests {
         assert_eq!(pick_lyrics(vec![ru.clone(), ja.clone()], "ビバリウム Ado"), Some(ja));
         assert_eq!(pick_lyrics(vec![ru.clone()], "Vivarium Ado"), None, "traduction seule : pas de paroles plutôt que la mauvaise langue");
         assert_eq!(pick_lyrics(vec![ru.clone()], "Кино Группа крови"), Some(ru));
+    }
+
+    #[test]
+    fn romaji_is_preferred_over_japanese_script() {
+        let ja = "[00:01.00]暗い部屋の中で\n[00:05.00]また夢を見る".to_string();
+        let romaji = "[00:01.00]Kurai heya no naka de\n[00:05.00]Mata yume wo miru\n[00:09.00]Kimi no koe ga kikoeru\n[00:12.00]Sayonara shite shimatta".to_string();
+        let english = "[00:01.00]In a dark room\n[00:05.00]I dream again and see you\n[00:09.00]Your voice reaches me\n[00:12.00]Goodbye and good night".to_string();
+        assert!(looks_like_romaji(&romaji) && !looks_like_romaji(&english) && !looks_like_romaji(&ja));
+        assert_eq!(pick_lyrics(vec![ja.clone(), romaji.clone()], "Vivarium Ado"), Some(romaji.clone()), "romaji d'abord");
+        assert_eq!(pick_lyrics(vec![ja.clone(), english.clone()], "Vivarium Ado"), Some(ja.clone()), "une traduction anglaise n'est pas du romaji");
+        assert_eq!(pick_lyrics(vec![english.clone(), ja], "Vivarium Ado"), Some(english), "sans romaji : ordre de LRCLIB");
+        assert!(!wants_more(std::slice::from_ref(&romaji), "x"));
+        assert!(wants_more(&["[00:01.00]暗い部屋".to_string()], "x"), "japonais seul : on cherche un romaji");
     }
 
     #[test]

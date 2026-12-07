@@ -17,7 +17,7 @@ Application Windows qui affiche ta musique partout : **statut Discord**, **overl
 
 ## Installation
 
-1. Télécharge **`Music-Compagnon-Setup.exe`** sur la page [Releases](https://github.com/Tickjo/music-compagnon/releases/latest) et lance-le : l'installation se fait pour ton compte Windows seulement (aucun droit administrateur), ajoute Music Compagnon au menu Démarrer (raccourci Bureau et lancement avec Windows en option), et il se désinstalle depuis *Paramètres → Applications*. L'application se met ensuite à jour toute seule. (`music-compagnon.exe` seul reste disponible, version portable.)
+1. Télécharge **`Music-Compagnon-Setup.exe`** sur la page [Releases](https://github.com/Tickjo/music-compagnon/releases/latest) et lance-le : l'installation se fait pour ton compte Windows seulement (aucun droit administrateur), ajoute Music Compagnon au menu Démarrer (raccourci Bureau et lancement avec Windows en option), et il se désinstalle depuis *Paramètres → Applications*. L'application se met ensuite à jour toute seule.
 2. Lance Music Compagnon. Au premier lancement, un assistant te guide pas à pas :
    1. **Extension du navigateur** : clique sur « Télécharger l'extension », ouvre la page des extensions de ton navigateur (`brave://extensions`, `chrome://extensions`, `edge://extensions`…), active le mode développeur, puis « Charger l'extension non empaquetée » et choisis le dossier.
    2. **Connexion** : copie ton jeton dans l'application et colle-le une fois dans la fenêtre de l'extension.
@@ -112,4 +112,4 @@ Windows peut afficher deux entrées dans son panneau multimédia (« Brave » et
 L'application ne transmet rien à un tiers sans que la fonctionnalité correspondante soit activée. Discord reçoit
 le statut musical (Rich Presence) ; LRCLIB reçoit titre, artiste, album et durée pour les paroles ; GitHub est interrogé pour les
 mises à jour. Un message de « Aide et retours » n'est envoyé que lorsque tu cliques sur « Envoyer » (message, pseudo facultatif,
-version et système). Chaque fonctionnalité se désactive dans l'application, qui se désinstalle depuis les Applications de Windows (ou en supprimant son dossier pour la version portable).
+version et système). Chaque fonctionnalité se désactive dans l'application, qui se désinstalle depuis les Applications de Windows.

@@ -32,6 +32,19 @@ class CoreTest {
         assertEquals(ru, Lrc.pick(listOf(ru), "Кино Группа крови"))
     }
 
+    @Test fun lrcPrefersRomaji() {
+        val ja = "[00:01.00]暗い部屋の中で\n[00:05.00]また夢を見る"
+        val ro = "[00:01.00]Kurai heya no naka de\n[00:05.00]Mata yume wo miru\n[00:09.00]Kimi no koe ga kikoeru\n[00:12.00]Sayonara shite shimatta"
+        val en = "[00:01.00]In a dark room\n[00:05.00]I dream again and see you\n[00:09.00]Your voice reaches me\n[00:12.00]Goodbye and good night"
+        assertTrue(Lrc.looksLikeRomaji(ro))
+        assertTrue(!Lrc.looksLikeRomaji(en))
+        assertEquals(ro, Lrc.pick(listOf(ja, ro), "Vivarium Ado"))
+        assertEquals(ja, Lrc.pick(listOf(ja, en), "Vivarium Ado"))
+        assertEquals(en, Lrc.pick(listOf(en, ja), "Vivarium Ado"))
+        assertTrue(Lrc.wantsMore(listOf(ja), "x"))
+        assertTrue(!Lrc.wantsMore(listOf(ro), "x"))
+    }
+
     @Test fun lrcIndexAt() {
         val lines = Lrc.parse("[00:05.00]a\n[00:10.00]b\n[00:15.00]c")
         assertEquals(-1, Lrc.indexAt(lines, 4_999))

@@ -73,6 +73,46 @@ Filename: "{app}\{#MyExe}"; Description: "Lancer {#MyAppName}"; Flags: nowait po
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
 
+{ Déjà installé : on propose de réparer (ou mettre à jour) / désinstaller, au lieu de réinstaller sans rien demander.
+  Pas de question en installation silencieuse (/SILENT, /VERYSILENT). }
+function InitializeSetup(): Boolean;
+var
+  Key, Unins, Installed, Title, Text, Label1: String;
+  Choice, Code: Integer;
+begin
+  Result := True;
+  if WizardSilent then Exit;
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6D2F1A0E-7B7C-4C8A-9E55-3A1C0F6B2D41}_is1';
+  if not RegQueryStringValue(HKCU, Key, 'UninstallString', Unins) then Exit;
+  Unins := RemoveQuotes(Unins);
+  if not FileExists(Unins) then Exit;
+  if not RegQueryStringValue(HKCU, Key, 'DisplayVersion', Installed) then Installed := '';
+
+  if (Installed <> '') and (Installed <> '{#MyVersion}') then
+  begin
+    Title := '{#MyAppName} ' + Installed + ' est déjà installé.';
+    Label1 := 'Mettre à jour';
+    Text := 'Mettre à jour vers la version {#MyVersion}, ou désinstaller ?';
+  end else
+  begin
+    Title := '{#MyAppName} est déjà installé.';
+    Label1 := 'Réparer';
+    Text := 'Réparer l''installation (réinstalle les fichiers, tes réglages sont conservés), ou désinstaller ?';
+  end;
+  Choice := TaskDialogMsgBox(Title, Text, mbInformation, MB_YESNOCANCEL,
+    [Label1, 'Désinstaller', 'Annuler'], 0);
+  case Choice of
+    IDYES: Result := True;                 { réparer / mettre à jour : l'installation continue }
+    IDNO:                                  { désinstaller : on lance le désinstalleur d'Inno Setup, puis on quitte }
+      begin
+        Exec(Unins, '', '', SW_SHOWNORMAL, ewWaitUntilTerminated, Code);
+        Result := False;
+      end;
+  else
+    Result := False;
+  end;
+end;
+
 { L'application vit dans la zone de notification : « fermer » la réduit. Si elle tourne encore, on la termine pour pouvoir remplacer le fichier. }
 procedure StopApp;
 var

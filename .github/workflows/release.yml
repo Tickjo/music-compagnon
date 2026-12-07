@@ -2,7 +2,8 @@
 #   1. augmenter `version` dans Cargo.toml (ex. 1.4.0) et écrire les nouveautés dans RELEASE_NOTES.md
 #   2. git commit, puis :  git tag v1.4.0  &&  git push origin main --tags
 # GitHub compile sous Windows, signe avec le secret MC_SECRET_KEY (Settings → Secrets → Actions) et crée la release
-# avec music-compagnon.exe + update.json.
+# avec l'installateur Music-Compagnon-Setup.exe + update.json. L'exécutable seul (téléchargé par les mises à jour automatiques,
+# invisible sur la page des versions) est rangé dans la pré-version « updater ».
 name: release
 on:
   push:
@@ -37,7 +38,7 @@ jobs:
         run: |
           $notes = if (Test-Path RELEASE_NOTES.md) { (Get-Content -Raw RELEASE_NOTES.md).Trim() } else { "Nouvelle version" }
           $ver = $env:TAG.TrimStart('v')
-          $url = "https://github.com/$($env:REPO)/releases/download/$($env:TAG)/music-compagnon.exe"
+          $url = "https://github.com/$($env:REPO)/releases/download/updater/music-compagnon-$ver.exe"
           Copy-Item target\release\music-compagnon.exe music-compagnon.exe
           .\target\release\mc-release.exe sign --exe music-compagnon.exe --version $ver --url $url --notes $notes
       - name: Installateur (Inno Setup)
@@ -56,10 +57,27 @@ jobs:
           & $iscc "/DMyVersion=$ver" "/DSourceExe=$((Resolve-Path music-compagnon.exe).Path)" installer\music-compagnon.iss
           if ($LASTEXITCODE -ne 0) { Write-Error "Compilation de l'installateur échouée"; exit 1 }
           if (-not (Test-Path dist\Music-Compagnon-Setup.exe)) { Write-Error "dist\Music-Compagnon-Setup.exe absent"; exit 1 }
+      # Fichier téléchargé par les mises à jour automatiques (update.json pointe dessus) : dans une pré-version « updater »
+      # à part, pour que la page des versions n'affiche que l'installateur. Un fichier par version, donc aucune course.
+      - name: Ranger l'exécutable des mises à jour
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $ver = $env:TAG.TrimStart('v')
+          Copy-Item music-compagnon.exe "music-compagnon-$ver.exe"
+          gh release view updater 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create updater --prerelease --latest=false --title "Fichiers des mises à jour automatiques (ne pas supprimer)" --notes "Exécutables téléchargés par la mise à jour automatique de Music Compagnon. Pour installer l'application, utilise Music-Compagnon-Setup.exe de la dernière version."
+            if ($LASTEXITCODE -ne 0) { gh release view updater | Out-Null; if ($LASTEXITCODE -ne 0) { Write-Error "création de la release updater impossible"; exit 1 } }
+          }
+          gh release upload updater "music-compagnon-$ver.exe" --clobber
+          if ($LASTEXITCODE -ne 0) { Write-Error "envoi de l'exécutable impossible"; exit 1 }
       - name: Publier la release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            music-compagnon.exe
             update.json
             dist/Music-Compagnon-Setup.exe

@@ -22,7 +22,7 @@ fn main() {
     tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).with_writer(logs.clone()).init();
 
     let dir = config::config_dir();
-    let (bridge, settings) = match (config::load_bridge(&dir), config::load_settings(&dir)) {
+    let (bridge, mut settings) = match (config::load_bridge(&dir), config::load_settings(&dir)) {
         (Ok(b), Ok(s)) => (b, s),
         (Err(e), _) | (_, Err(e)) => {
             eprintln!("Erreur : lecture de la configuration impossible : {e}");
@@ -67,6 +67,11 @@ fn main() {
         music_compagnon::update::cleanup_old(&exe);
     }
 
+    // L'installateur a pu inscrire le démarrage avec Windows (case cochée) : le réglage de l'application doit le refléter.
+    if !settings.launch_with_windows && music_compagnon::autostart::is_registered() {
+        settings.launch_with_windows = true;
+        let _ = config::save_settings(&dir, &settings);
+    }
     music_compagnon::autostart::refresh(settings.launch_with_windows);
 
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("runtime tokio");
