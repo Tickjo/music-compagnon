@@ -17,8 +17,8 @@ Application Windows qui affiche ta musique partout : **statut Discord**, **overl
 
 ## Installation
 
-1. Télécharge `music-compagnon.exe` sur la page [Releases](https://github.com/Tickjo/music-compagnon/releases/latest) et place-le dans un dossier à toi (il est conseillé de le mettre sur le bureau). Il n'y a rien à installer.
-2. Lance-le. Au premier lancement, un assistant te guide pas à pas :
+1. Télécharge **`Music-Compagnon-Setup.exe`** sur la page [Releases](https://github.com/Tickjo/music-compagnon/releases/latest) et lance-le : l'installation se fait pour ton compte Windows seulement (aucun droit administrateur), ajoute Music Compagnon au menu Démarrer (raccourci Bureau et lancement avec Windows en option), et il se désinstalle depuis *Paramètres → Applications*. L'application se met ensuite à jour toute seule. (`music-compagnon.exe` seul reste disponible, version portable.)
+2. Lance Music Compagnon. Au premier lancement, un assistant te guide pas à pas :
    1. **Extension du navigateur** : clique sur « Télécharger l'extension », ouvre la page des extensions de ton navigateur (`brave://extensions`, `chrome://extensions`, `edge://extensions`…), active le mode développeur, puis « Charger l'extension non empaquetée » et choisis le dossier.
    2. **Connexion** : copie ton jeton dans l'application et colle-le une fois dans la fenêtre de l'extension.
    3. **Options** : mod Minecraft et plugin Stream Deck, si tu en as besoin.

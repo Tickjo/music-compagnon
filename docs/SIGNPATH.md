@@ -19,7 +19,7 @@ et prouve que l'exécutable vient bien de ce dépôt. Le workflow `release.yml` 
 3. Une fois accepté, dans SignPath :
    - note l'**Organization ID** (Organization → détails) ;
    - crée le projet `music-compagnon` ;
-   - colle le contenu de `.signpath/artifact-configuration.xml` dans une configuration d'artefact nommée `default` ;
+   - colle le contenu de `.signpath/artifact-configuration.xml` dans une configuration d'artefact nommée `default`, et celui de `.signpath/artifact-configuration-installer.xml` dans une seconde nommée `installer` (signature de l'installateur `Music-Compagnon-Setup.exe`) ;
    - ajoute le *trusted build system* **GitHub.com** et relie-le au projet ;
    - crée la *signing policy* `release-signing` (certificat fourni par la Foundation, approbation manuelle recommandée) ;
    - crée un utilisateur « submitter » (ou utilise le tien) et génère son **API token**.

@@ -1,1 +1,1 @@
-Appli téléphone : la barre de lecture et les paroles avancent de nouveau ; pochette Discord corrigée (un filtre trop strict écartait toutes les pochettes Deezer).
+Nouveau : programme d'installation (Music-Compagnon-Setup.exe) — installation sans droits administrateur, menu Démarrer, lancement avec Windows en option, désinstallation depuis les Applications de Windows. La version portable music-compagnon.exe reste disponible et les mises à jour automatiques fonctionnent comme avant.

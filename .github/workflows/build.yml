@@ -12,6 +12,21 @@ jobs:
       - run: cargo build --release
       - uses: actions/upload-artifact@v4
         with: { name: music-compagnon-windows, path: target/release/music-compagnon.exe }
+      # Compile l'installateur à chaque push : une erreur du script se voit ici, pas le jour d'une release.
+      - name: Installateur (Inno Setup)
+        shell: pwsh
+        run: |
+          $candidates = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { Write-Error "Inno Setup introuvable"; exit 1 }
+          & $iscc "/DMyVersion=0.0.0" "/DSourceExe=$((Resolve-Path target\release\music-compagnon.exe).Path)" installer\music-compagnon.iss
+          if ($LASTEXITCODE -ne 0) { Write-Error "Compilation de l'installateur échouée"; exit 1 }
+      - uses: actions/upload-artifact@v4
+        with: { name: music-compagnon-installateur, path: dist/Music-Compagnon-Setup.exe }
   mod-jar:
     runs-on: ubuntu-latest
     steps:
