@@ -36,7 +36,9 @@ object Discord {
             refreshLyric()
             val err = runCatching { DiscordNative.nativeLastError() }.getOrDefault("")
             if (err.isNotEmpty()) status = "Erreur Discord : $err"
-            main.postDelayed(this, 250)
+            // 4 fois par seconde seulement quand une ligne de paroles doit suivre la chanson ; sinon une fois par seconde (batterie).
+            val fast = shown && app?.let { Prefs(it).lines.usesLyric() } == true
+            main.postDelayed(this, if (fast) 250 else 1_000)
         }
     }
 

@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
 import com.musiccompagnon.core.Lrc
+import com.musiccompagnon.core.Titles
 import com.musiccompagnon.core.Track
 import org.json.JSONArray
 import org.json.JSONObject
@@ -13,6 +14,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** Cherche la pochette (Deezer) et les paroles synchronisées (LRCLIB) d'un morceau, sans compte ni clé. */
 object Enrich {
@@ -20,16 +22,26 @@ object Enrich {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var latest: Track? = null
 
+    private val retries = Executors.newSingleThreadScheduledExecutor()
+
     fun load(context: Context, t: Track) {
         latest = t
         io.execute {
             if (!t.sameSong(latest)) return@execute
-            val url = t.cover?.takeIf { it.startsWith("https://") } ?: runCatching { deezerCover(t) }.getOrNull()
-            val bmp = url?.let { runCatching { bitmap(it) }.getOrNull() }
-            main.post { NowPlaying.setEnriched(t, url, bmp) }
+            coverAttempt(t, 0)
             if (!t.sameSong(latest)) return@execute
             val (lines, status) = runCatching { lyrics(t) }.getOrElse { emptyList<com.musiccompagnon.core.LrcLine>() to "Paroles indisponibles (réseau ?)" }
             main.post { NowPlaying.setLyrics(t, lines, status) }
+        }
+    }
+
+    /** Cherche la pochette ; en cas d'échec (réseau, titre introuvable) on réessaie après 8 s, 25 s puis 60 s. */
+    private fun coverAttempt(t: Track, n: Int) {
+        val url = t.cover?.takeIf { it.startsWith("https://") } ?: runCatching { findCover(t) }.getOrNull()
+        val bmp = url?.let { runCatching { bitmap(it) }.getOrNull() }
+        main.post { NowPlaying.setEnriched(t, url, bmp) }
+        if (url == null && n < 3) {
+            retries.schedule({ if (t.sameSong(latest)) io.execute { if (t.sameSong(latest)) coverAttempt(t, n + 1) } }, longArrayOf(8, 25, 60)[n], TimeUnit.SECONDS)
         }
     }
 
@@ -45,14 +57,47 @@ object Enrich {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-    private fun deezerCover(t: Track): String? {
-        val artist = t.artist?.replace("\"", "") ?: return null
-        val q = "artist:\"$artist\" track:\"${t.title.replace("\"", "")}\""
-        val body = get("https://api.deezer.com/search?limit=1&q=${enc(q)}") ?: return null
+    /** Plusieurs tentatives de plus en plus souples : Deezer exact, Deezer avec titre nettoyé, Deezer libre, iTunes. */
+    private fun findCover(t: Track): String? {
+        val artist = t.artist?.replace("\"", "")?.trim().orEmpty()
+        val first = Titles.firstArtist(t.artist).replace("\"", "")
+        val title = t.title.replace("\"", "")
+        val clean = Titles.clean(t.title).replace("\"", "")
+        if (artist.isEmpty()) return null
+        deezer("artist:\"$artist\" track:\"$title\"", first, strict = true)?.let { return it }
+        deezer("artist:\"$first\" track:\"$clean\"", first, strict = true)?.let { return it }
+        deezer("$first $clean", first, strict = false)?.let { return it }
+        t.album?.takeIf { it.isNotBlank() }?.let { al ->
+            deezer("artist:\"$first\" album:\"${Titles.clean(al).replace("\"", "")}\"", first, strict = true)?.let { return it }
+        }
+        return itunes("$first $clean", first)
+    }
+
+    private fun deezer(q: String, artist: String, strict: Boolean): String? {
+        val body = get("https://api.deezer.com/search?limit=5&q=${enc(q)}") ?: return null
         val data = JSONObject(body).optJSONArray("data") ?: return null
-        if (data.length() == 0) return null
-        val album = data.getJSONObject(0).optJSONObject("album") ?: return null
-        return album.optString("cover_xl").ifBlank { album.optString("cover_big") }.takeIf { it.startsWith("https://") }
+        for (i in 0 until data.length()) {
+            val o = data.getJSONObject(i)
+            val name = o.optJSONObject("artist")?.optString("name").orEmpty()
+            // Une recherche exacte fait confiance au premier résultat ; une recherche libre vérifie l'artiste.
+            if (!strict && !Titles.sameArtist(artist, name)) continue
+            val album = o.optJSONObject("album") ?: continue
+            val url = album.optString("cover_xl").ifBlank { album.optString("cover_big") }
+            if (url.startsWith("https://") && !url.contains("/images/cover/")) return url // « /images/cover/ » = image vide par défaut
+        }
+        return null
+    }
+
+    private fun itunes(q: String, artist: String): String? {
+        val body = get("https://itunes.apple.com/search?media=music&entity=song&limit=5&term=${enc(q)}") ?: return null
+        val res = JSONObject(body).optJSONArray("results") ?: return null
+        for (i in 0 until res.length()) {
+            val o = res.getJSONObject(i)
+            if (!Titles.sameArtist(artist, o.optString("artistName"))) continue
+            val art = o.optString("artworkUrl100")
+            if (art.startsWith("https://")) return art.replace("100x100bb", "600x600bb")
+        }
+        return null
     }
 
     private fun bitmap(url: String): Bitmap? {

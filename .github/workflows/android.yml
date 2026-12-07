@@ -44,10 +44,36 @@ jobs:
           elif [ -f "$E" ] && [ -n "$PASS" ]; then
             gpg --batch --pinentry-mode loopback --passphrase "$PASS" -d -o app/libs/discord_partner_sdk.aar "$E" && echo "SDK Discord déchiffré"
           else echo "Pas de SDK Discord (ou secret DISCORD_SDK_PASS manquant) : l'appli sera compilée sans la partie Discord"; fi
+      # Clé de signature stable, pour que chaque nouvelle version s'installe PAR-DESSUS la précédente (sans désinstaller).
+      # Créée une seule fois puis conservée chiffrée (AES256, mot de passe = secret DISCORD_SDK_PASS) dans la release « signing-keys ».
+      - name: Clé de signature stable
+        env:
+          PASS: ${{ secrets.DISCORD_SDK_PASS }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$PASS" ]; then echo "Pas de secret DISCORD_SDK_PASS : APK signé avec la clé de debug (mises à jour impossibles par-dessus)"; exit 0; fi
+          mkdir -p app/keys
+          if gh release download signing-keys -p signing.keystore.gpg -D app/keys --repo "$GITHUB_REPOSITORY" 2>/dev/null; then
+            gpg --batch --pinentry-mode loopback --passphrase "$PASS" -d -o app/keys/signing.keystore app/keys/signing.keystore.gpg && echo "Clé de signature récupérée"
+          else
+            keytool -genkeypair -keystore app/keys/signing.keystore -alias musiccompagnon -keyalg RSA -keysize 2048 -validity 36500 \
+              -storepass "$PASS" -keypass "$PASS" -dname "CN=Music Compagnon, O=Music Compagnon"
+            gpg --batch --yes --pinentry-mode loopback --passphrase "$PASS" --symmetric --cipher-algo AES256 -o app/keys/signing.keystore.gpg app/keys/signing.keystore
+            if gh release create signing-keys --repo "$GITHUB_REPOSITORY" --prerelease --title "Clé de signature Android (chiffrée, ne pas supprimer)" \
+                 --notes "Clé de signature de l'APK, chiffrée. Ne pas supprimer : sans elle, les mises à jour de l'application Android demanderaient de la désinstaller." \
+                 app/keys/signing.keystore.gpg; then echo "Nouvelle clé de signature créée"
+            else
+              # Un autre travail l'a créée entre-temps : on reprend celle-là.
+              gh release download signing-keys -p signing.keystore.gpg -D app/keys --repo "$GITHUB_REPOSITORY" --clobber
+              gpg --batch --yes --pinentry-mode loopback --passphrase "$PASS" -d -o app/keys/signing.keystore app/keys/signing.keystore.gpg
+            fi
+          fi
       - name: Tests
         run: gradle --no-daemon test
       - name: APK
-        run: gradle --no-daemon assembleDebug -PdiscordDeezerId="${{ vars.DISCORD_DEEZER_ID }}" -PdiscordSpotifyId="${{ vars.DISCORD_SPOTIFY_ID }}"
+        env:
+          PASS: ${{ secrets.DISCORD_SDK_PASS }}
+        run: gradle --no-daemon assembleDebug -PandroidKeystore="$PWD/app/keys/signing.keystore" -PandroidKeystorePass="$PASS" -PdiscordDeezerId="${{ vars.DISCORD_DEEZER_ID }}" -PdiscordSpotifyId="${{ vars.DISCORD_SPOTIFY_ID }}"
       - name: Nommer l'APK
         run: cp app/build/outputs/apk/debug/app-debug.apk music-compagnon-android.apk
       - uses: actions/upload-artifact@v4

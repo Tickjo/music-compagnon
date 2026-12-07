@@ -1,6 +1,8 @@
 package com.musiccompagnon.app
 
 import android.content.ComponentName
+import android.content.Context
+import androidx.core.app.NotificationManagerCompat
 import android.graphics.Bitmap
 import android.media.MediaMetadata
 import android.media.session.MediaController
@@ -26,19 +28,18 @@ class MusicListenerService : NotificationListenerService() {
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list -> bind(list ?: emptyList()) }
 
-    /** Rafraîchit la position (et donc Discord en cas de saut) même sans événement du lecteur. */
-    private val heartbeat = object : Runnable {
-        override fun run() {
-            if (!connected) return
-            publish()
-            main.postDelayed(this, 2_000)
-        }
-    }
-
     override fun onListenerConnected() {
         super.onListenerConnected()
         connected = true
+        instance = this
         NowPlaying.init(this)
+        // Statut Discord désactivé : on ne lit rien (économie de batterie). L'activation le relie de nouveau (Link.refresh).
+        if (!Prefs(this).discordEnabled) {
+            NowPlaying.listening = false
+            connected = false
+            requestUnbind()
+            return
+        }
         NowPlaying.listening = true
         val component = ComponentName(this, MusicListenerService::class.java)
         val msm = getSystemService(MediaSessionManager::class.java)
@@ -49,14 +50,13 @@ class MusicListenerService : NotificationListenerService() {
         } catch (_: SecurityException) {
             NowPlaying.listening = false
         }
-        main.post(heartbeat)
         Link.refresh(this)
     }
 
     override fun onListenerDisconnected() {
         connected = false
+        if (instance === this) instance = null
         NowPlaying.listening = false
-        main.removeCallbacks(heartbeat)
         manager?.removeOnActiveSessionsChangedListener(sessionsListener)
         unbindAll()
         NowPlaying.update(null, null, null)
@@ -65,10 +65,27 @@ class MusicListenerService : NotificationListenerService() {
 
     override fun onDestroy() {
         connected = false
+        if (instance === this) instance = null
         NowPlaying.listening = false
-        main.removeCallbacks(heartbeat)
         unbindAll()
         super.onDestroy()
+    }
+
+    companion object {
+        @Volatile private var instance: MusicListenerService? = null
+
+        /** Relie (si besoin) la lecture des sessions média, quand le statut Discord est activé. */
+        fun ensureBound(context: Context) {
+            if (instance != null) return
+            val pkg = context.packageName
+            if (pkg !in NotificationManagerCompat.getEnabledListenerPackages(context)) return // accès aux notifications pas encore accordé
+            runCatching { requestRebind(ComponentName(context, MusicListenerService::class.java)) }
+        }
+
+        /** Délie la lecture des sessions média : plus aucun réveil tant que le statut Discord est désactivé. */
+        fun release() {
+            instance?.requestUnbind()
+        }
     }
 
     private fun unbindAll() {

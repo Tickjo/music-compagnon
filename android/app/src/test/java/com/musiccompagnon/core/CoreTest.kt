@@ -134,4 +134,19 @@ class CoreTest {
         assertEquals(20_250L, RateLimit.nextAllowed(listOf(0L, 1500L, 3000L, 4500L, 6000L), true))
         assertEquals(6000 + RateLimit.LYRIC_MIN_GAP_MS, RateLimit.nextAllowed(listOf(1500L, 3000L, 4500L, 6000L), true))
     }
+
+    @Test fun titlesAreCleanedForCoverSearch() {
+        assertEquals("Titre", Titles.clean("Titre (feat. X) - Remastered 2011"))
+        assertEquals("Titre", Titles.clean("Titre [Live]"))
+        assertEquals("Song", Titles.clean("Song feat. Someone"))
+        assertEquals("(Intro)", Titles.clean("(Intro)"))
+        assertEquals("A", Titles.firstArtist("A, B"))
+        assertEquals("A", Titles.firstArtist("A & B"))
+        assertEquals("Eminem", Titles.firstArtist("Eminem"))
+        assertEquals("", Titles.firstArtist(null))
+        assertTrue(Titles.sameArtist("Beyoncé", "BEYONCE"))
+        assertTrue(Titles.sameArtist("Daft Punk", "Daft Punk, Pharrell"))
+        assertFalse(Titles.sameArtist("Daft Punk", "Justice"))
+        assertFalse(Titles.sameArtist("", "Justice"))
+    }
 }

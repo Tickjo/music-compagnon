@@ -16,8 +16,8 @@ android {
         applicationId = "com.musiccompagnon.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.4.1"
+        versionCode = 6
+        versionName = "0.5.0"
         // Identifiants d'applications Discord intégrés à l'APK (publics, pas secrets) : une application par lecteur,
         // pour que le profil affiche « Écoute Deezer » ou « Écoute Spotify ». Les amis n'ont rien à saisir.
         for ((prop, field) in listOf("discordDeezerId" to "DISCORD_DEEZER_ID", "discordSpotifyId" to "DISCORD_SPOTIFY_ID")) {
@@ -34,7 +34,24 @@ android {
         }
     }
 
+    // Clé de signature STABLE (fournie par le workflow) : sans elle, chaque compilation est signée avec une clé de debug
+    // différente et Android refuse la mise à jour par-dessus l'ancienne version (« package en conflit »).
+    val keystore = (project.findProperty("androidKeystore") as String?)?.takeIf { it.isNotBlank() && file(it).exists() }
+    if (keystore != null) {
+        signingConfigs {
+            create("stable") {
+                storeFile = file(keystore)
+                storePassword = project.findProperty("androidKeystorePass") as String
+                keyAlias = "musiccompagnon"
+                keyPassword = project.findProperty("androidKeystorePass") as String
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (keystore != null) signingConfig = signingConfigs.getByName("stable")
+        }
         release {
             isMinifyEnabled = false
         }

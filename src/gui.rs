@@ -1073,8 +1073,11 @@ impl GuiApp {
                 }
             }
         }
-        card(ui, |ui| {
-            ui.label(RichText::new("Aide et retours").size(16.0).strong());
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(6.0);
+        (|ui: &mut egui::Ui| {
+            ui.label(RichText::new("Aide et retours").size(15.0).strong());
             ui.label(RichText::new("Ton message m'arrive directement sur Discord.").size(12.5).color(TEXT_DIM));
             let url = feedback::webhook_url();
             if url.is_none() {
@@ -1152,7 +1155,7 @@ impl GuiApp {
             if cancel {
                 self.fb = None;
             }
-        });
+        })(ui);
     }
 
     fn settings(&mut self, ui: &mut egui::Ui) {
@@ -1163,9 +1166,6 @@ impl GuiApp {
         ui.add_space(8.0);
         self.spotify_settings(ui);
         ui.add_space(8.0);
-        self.feedback_card(ui);
-        ui.add_space(8.0);
-
         card(ui, |ui| {
             ui.label(RichText::new("Communication avec Brave et Minecraft").size(16.0).strong());
             ui.label(RichText::new("Serveur local (127.0.0.1 uniquement), utilisé par l'extension Brave et par le mod.").size(12.5).color(TEXT_DIM));
@@ -1213,6 +1213,7 @@ impl GuiApp {
             ui.label(RichText::new("À propos").size(16.0).strong());
             ui.label(format!("Music Compagnon {}", env!("CARGO_PKG_VERSION")));
             ui.label(RichText::new(format!("Dossier de configuration : {}", self.mgr.dir().display())).color(TEXT_DIM));
+            self.feedback_card(ui);
         });
     }
 

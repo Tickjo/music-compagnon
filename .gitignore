@@ -4,3 +4,4 @@ target/
 update_secret_key.txt
 target/
 update.json
+android/app/keys/

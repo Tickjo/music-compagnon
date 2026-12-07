@@ -40,6 +40,7 @@ object Link {
     fun refresh(context: Context) {
         val app = context.applicationContext
         if (enabled(app)) {
+            MusicListenerService.ensureBound(app)
             try {
                 app.startForegroundService(Intent(app, PresenceService::class.java))
             } catch (_: Exception) {
@@ -48,6 +49,7 @@ object Link {
                 notify(app, build(app))
             }
         } else {
+            MusicListenerService.release()
             app.stopService(Intent(app, PresenceService::class.java))
             app.getSystemService(NotificationManager::class.java).cancel(NOTIF_ID)
         }
