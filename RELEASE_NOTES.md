@@ -1,1 +1,1 @@
-L'installateur coche désormais par défaut « Créer un raccourci sur le Bureau » et « Lancer avec Windows » (décochables pendant l'installation).
+Paroles : les traductions publiées sous le même titre dans une autre écriture (ex. un morceau japonais « en russe ») sont maintenant ignorées, sur PC comme sur téléphone ; la recherche de secours respecte aussi la durée du morceau.

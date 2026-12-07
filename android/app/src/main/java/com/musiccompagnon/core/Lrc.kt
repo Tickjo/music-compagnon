@@ -40,4 +40,36 @@ object Lrc {
         }
         return found
     }
+
+    private enum class Script { LATIN, CJK, HANGUL, CYRILLIC, GREEK, ARABIC, HEBREW, THAI, DEVANAGARI }
+
+    private fun scriptOf(c: Char): Script? {
+        if (!c.isLetter()) return null
+        return when (c.code) {
+            in 0x3040..0x30FF, in 0x3400..0x4DBF, in 0x4E00..0x9FFF, in 0xFF66..0xFF9F -> Script.CJK
+            in 0xAC00..0xD7AF, in 0x1100..0x11FF, in 0x3130..0x318F -> Script.HANGUL
+            in 0x400..0x52F -> Script.CYRILLIC
+            in 0x370..0x3FF -> Script.GREEK
+            in 0x600..0x6FF, in 0x750..0x77F -> Script.ARABIC
+            in 0x590..0x5FF -> Script.HEBREW
+            in 0xE00..0xE7F -> Script.THAI
+            in 0x900..0x97F -> Script.DEVANAGARI
+            else -> Script.LATIN
+        }
+    }
+
+    /**
+     * Choisit les paroles parmi les candidats de LRCLIB (par ordre de préférence). LRCLIB contient aussi des TRADUCTIONS publiées
+     * sous le même titre (un morceau japonais « en russe ») : on écarte celles dont l'écriture dominante n'apparaît ni dans le
+     * titre, ni dans l'artiste, ni dans l'album, sauf latin, japonais/chinois et coréen (un artiste japonais a souvent un titre latin).
+     */
+    fun pick(candidates: List<String>, meta: String): String? = candidates.firstOrNull { c ->
+        val n = IntArray(Script.values().size)
+        c.forEach { ch -> scriptOf(ch)?.let { n[it.ordinal]++ } }
+        val best = n.indices.maxByOrNull { n[it] }?.takeIf { n[it] > 0 }?.let { Script.values()[it] }
+        when (best) {
+            null, Script.LATIN, Script.CJK, Script.HANGUL -> true
+            else -> meta.any { scriptOf(it) == best }
+        }
+    }
 }

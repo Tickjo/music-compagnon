@@ -124,19 +124,76 @@ pub fn lrclib_fetcher() -> Fetcher {
             if q.duration > 0 {
                 p.push(("duration", q.duration.to_string()));
             }
+            let synced = |c: &Value| c.get("syncedLyrics").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string);
+            let meta = format!("{} {} {}", q.title, q.artist, q.album);
+            let mut cands: Vec<String> = Vec::new();
             if let Some(v) = get("https://lrclib.net/api/get", p).await
-                && let Some(s) = v.get("syncedLyrics").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
-                    return Some(s.to_string());
+                && let Some(s) = synced(&v) {
+                    cands.push(s);
                 }
-            let v = get("https://lrclib.net/api/search", vec![("track_name", q.title.clone()), ("artist_name", q.artist.clone())]).await?;
-            v.as_array()?
-                .iter()
-                .filter(|c| {
-                    let d = c.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
-                    q.duration == 0 || (d - q.duration as f64).abs() <= 3.0
-                })
-                .find_map(|c| c.get("syncedLyrics").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string))
+            if pick_lyrics(cands.clone(), &meta).is_none()
+                && let Some(v) = get("https://lrclib.net/api/search", vec![("track_name", q.title.clone()), ("artist_name", q.artist.clone())]).await
+                && let Some(arr) = v.as_array() {
+                    cands.extend(arr.iter().filter(|c| {
+                        let d = c.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
+                        q.duration == 0 || (d - q.duration as f64).abs() <= 3.0
+                    }).filter_map(synced));
+                }
+            pick_lyrics(cands, &meta)
         })
+    })
+}
+
+#[derive(PartialEq, Clone, Copy, Debug)]
+enum Script {
+    Latin,
+    Cjk,
+    Hangul,
+    Cyrillic,
+    Greek,
+    Arabic,
+    Hebrew,
+    Thai,
+    Devanagari,
+}
+
+fn script_of(c: char) -> Option<Script> {
+    if !c.is_alphabetic() {
+        return None;
+    }
+    Some(match c as u32 {
+        0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xFF66..=0xFF9F => Script::Cjk,
+        0xAC00..=0xD7AF | 0x1100..=0x11FF | 0x3130..=0x318F => Script::Hangul,
+        0x400..=0x52F => Script::Cyrillic,
+        0x370..=0x3FF => Script::Greek,
+        0x600..=0x6FF | 0x750..=0x77F => Script::Arabic,
+        0x590..=0x5FF => Script::Hebrew,
+        0xE00..=0xE7F => Script::Thai,
+        0x900..=0x97F => Script::Devanagari,
+        _ => Script::Latin,
+    })
+}
+
+/// Écriture dominante d'un texte (celle qui compte le plus de lettres).
+fn dominant_script(text: &str) -> Option<Script> {
+    let mut n = [0usize; 9];
+    let idx = |s: Script| s as usize;
+    for s in text.chars().filter_map(script_of) {
+        n[idx(s)] += 1;
+    }
+    [Script::Latin, Script::Cjk, Script::Hangul, Script::Cyrillic, Script::Greek, Script::Arabic, Script::Hebrew, Script::Thai, Script::Devanagari]
+        .into_iter()
+        .max_by_key(|s| n[idx(*s)])
+        .filter(|s| n[idx(*s)] > 0)
+}
+
+/// Choisit les paroles parmi les candidats de LRCLIB (dans l'ordre de préférence). LRCLIB contient aussi des TRADUCTIONS publiées
+/// sous le même titre (ex. un morceau japonais « en russe ») : on écarte celles dont l'écriture dominante n'apparaît ni dans le
+/// titre, ni dans l'artiste, ni dans l'album, sauf le latin, le japonais/chinois et le coréen (un artiste japonais a souvent un titre latin).
+fn pick_lyrics(cands: Vec<String>, meta: &str) -> Option<String> {
+    cands.into_iter().find(|c| match dominant_script(c) {
+        None | Some(Script::Latin | Script::Cjk | Script::Hangul) => true,
+        Some(s) => meta.chars().any(|ch| script_of(ch) == Some(s)),
     })
 }
 
@@ -223,6 +280,18 @@ mod tests {
             "trié, métadonnées et lignes illisibles ignorées, plusieurs horodatages gérés"
         );
         assert!(parse_lrc("").is_empty() && parse_lrc("juste du texte").is_empty());
+    }
+
+    #[test]
+    fn translated_lyrics_in_another_script_are_skipped() {
+        let ru = "[00:01.00]В смутном, полутёмном виварии\n[00:05.00]Без конца я снова вижу сон".to_string();
+        let ja = "[00:01.00]暗い部屋の中で\n[00:05.00]また夢を見る".to_string();
+        let romaji = "[00:01.00]Kurai heya no naka de".to_string();
+        assert_eq!(pick_lyrics(vec![ru.clone(), ja.clone()], "Vivarium Ado"), Some(ja.clone()), "le japonais original passe devant la traduction");
+        assert_eq!(pick_lyrics(vec![ru.clone(), romaji.clone()], "Vivarium Ado"), Some(romaji));
+        assert_eq!(pick_lyrics(vec![ru.clone(), ja.clone()], "ビバリウム Ado"), Some(ja));
+        assert_eq!(pick_lyrics(vec![ru.clone()], "Vivarium Ado"), None, "traduction seule : pas de paroles plutôt que la mauvaise langue");
+        assert_eq!(pick_lyrics(vec![ru.clone()], "Кино Группа крови"), Some(ru));
     }
 
     #[test]

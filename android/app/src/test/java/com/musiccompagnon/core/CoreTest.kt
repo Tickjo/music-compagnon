@@ -24,6 +24,14 @@ class CoreTest {
         assertTrue(Lrc.parse("pas de paroles").isEmpty())
     }
 
+    @Test fun lrcPickSkipsTranslations() {
+        val ru = "[00:01.00]В смутном, полутёмном виварии"
+        val ja = "[00:01.00]暗い部屋の中で"
+        assertEquals(ja, Lrc.pick(listOf(ru, ja), "Vivarium Ado"))
+        assertNull(Lrc.pick(listOf(ru), "Vivarium Ado"))
+        assertEquals(ru, Lrc.pick(listOf(ru), "Кино Группа крови"))
+    }
+
     @Test fun lrcIndexAt() {
         val lines = Lrc.parse("[00:05.00]a\n[00:10.00]b\n[00:15.00]c")
         assertEquals(-1, Lrc.indexAt(lines, 4_999))

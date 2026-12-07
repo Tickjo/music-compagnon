@@ -115,17 +115,23 @@ object Enrich {
         val artist = t.artist ?: ""
         val dur = if (t.durationMs > 0) "&duration=${t.durationMs / 1000}" else ""
         val exact = get("https://lrclib.net/api/get?track_name=${enc(t.title)}&artist_name=${enc(artist)}&album_name=${enc(t.album ?: "")}$dur")
-        var synced = exact?.let { runCatching { JSONObject(it).optString("syncedLyrics") }.getOrNull() }
-        if (synced.isNullOrBlank()) {
-            val list = get("https://lrclib.net/api/search?q=${enc("$artist ${t.title}".trim())}")
-            if (list != null) {
+        val meta = "${t.title} $artist ${t.album ?: ""}"
+        val cands = ArrayList<String>()
+        exact?.let { runCatching { JSONObject(it).optString("syncedLyrics") }.getOrNull() }?.takeIf { it.isNotBlank() }?.let { cands += it }
+        if (Lrc.pick(cands, meta) == null) {
+            val list = get("https://lrclib.net/api/search?track_name=${enc(t.title)}&artist_name=${enc(artist)}")
+                ?: get("https://lrclib.net/api/search?q=${enc("$artist ${t.title}".trim())}")
+            if (list != null) runCatching {
                 val arr = JSONArray(list)
                 for (i in 0 until arr.length()) {
-                    val s = arr.getJSONObject(i).optString("syncedLyrics")
-                    if (s.isNotBlank()) { synced = s; break }
+                    val o = arr.getJSONObject(i)
+                    val d = o.optDouble("duration", 0.0)
+                    if (t.durationMs > 0 && d > 0 && Math.abs(d - t.durationMs / 1000.0) > 3.0) continue
+                    o.optString("syncedLyrics").takeIf { it.isNotBlank() }?.let { cands += it }
                 }
             }
         }
+        val synced = Lrc.pick(cands, meta)
         val lines = Lrc.parse(synced)
         return lines to if (lines.isEmpty()) "Pas de paroles synchronisées pour ce morceau" else ""
     }
