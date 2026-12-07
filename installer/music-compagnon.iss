@@ -51,8 +51,8 @@ RestartApplications=no
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Créer un raccourci sur le Bureau"; Flags: unchecked
-Name: "startup"; Description: "Lancer Music Compagnon à l'ouverture de Windows (dans la zone de notification)"; Flags: unchecked
+Name: "desktopicon"; Description: "Créer un raccourci sur le Bureau"
+Name: "startup"; Description: "Lancer Music Compagnon à l'ouverture de Windows (dans la zone de notification)"
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "{#MyExe}"; Flags: ignoreversion

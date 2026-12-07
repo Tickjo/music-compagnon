@@ -12,9 +12,6 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
-    env:
-      # Signature Authenticode via SignPath : active seulement si le secret SIGNPATH_API_TOKEN existe (voir docs/SIGNPATH.md).
-      SIGNPATH_ON: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -31,35 +28,6 @@ jobs:
           # Webhook Discord des boutons « Votre avis / Signaler un bug / Suggestions » (secret GitHub, facultatif).
           MC_FEEDBACK_WEBHOOK: ${{ secrets.MC_FEEDBACK_WEBHOOK }}
         run: cargo build --release --bin music-compagnon --bin mc-release
-      - name: Envoyer l'exécutable à SignPath
-        if: env.SIGNPATH_ON == 'true'
-        id: unsigned
-        uses: actions/upload-artifact@v4
-        with:
-          name: music-compagnon-non-signe
-          path: target/release/music-compagnon.exe
-      - name: Signature Authenticode (SignPath)
-        if: env.SIGNPATH_ON == 'true'
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'music-compagnon' }}
-          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
-          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: signed
-      - name: Remplacer l'exécutable par la version signée
-        if: env.SIGNPATH_ON == 'true'
-        shell: pwsh
-        run: |
-          if (-not (Test-Path signed\music-compagnon.exe)) { Write-Error "SignPath n'a pas renvoyé music-compagnon.exe"; exit 1 }
-          Copy-Item signed\music-compagnon.exe target\release\music-compagnon.exe -Force
-          $sig = Get-AuthenticodeSignature target\release\music-compagnon.exe
-          Write-Host "Signature Authenticode : $($sig.Status) — $($sig.SignerCertificate.Subject)"
-          if ($sig.Status -ne 'Valid') { Write-Error "Signature invalide : $($sig.Status)"; exit 1 }
-      # IMPORTANT : la signature propre à l'application (mc-release, mises à jour automatiques) vient APRÈS Authenticode,
-      # car elle porte sur l'empreinte du fichier final.
       - name: Signer
         shell: pwsh
         env:
@@ -88,34 +56,6 @@ jobs:
           & $iscc "/DMyVersion=$ver" "/DSourceExe=$((Resolve-Path music-compagnon.exe).Path)" installer\music-compagnon.iss
           if ($LASTEXITCODE -ne 0) { Write-Error "Compilation de l'installateur échouée"; exit 1 }
           if (-not (Test-Path dist\Music-Compagnon-Setup.exe)) { Write-Error "dist\Music-Compagnon-Setup.exe absent"; exit 1 }
-      - name: Envoyer l'installateur à SignPath
-        if: env.SIGNPATH_ON == 'true'
-        id: unsigned_setup
-        uses: actions/upload-artifact@v4
-        with:
-          name: installateur-non-signe
-          path: dist/Music-Compagnon-Setup.exe
-      - name: Signature Authenticode de l'installateur (SignPath)
-        if: env.SIGNPATH_ON == 'true'
-        uses: signpath/github-action-submit-signing-request@v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'music-compagnon' }}
-          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
-          artifact-configuration-slug: installer
-          github-artifact-id: ${{ steps.unsigned_setup.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: signed-setup
-      - name: Remplacer l'installateur par la version signée
-        if: env.SIGNPATH_ON == 'true'
-        shell: pwsh
-        run: |
-          if (-not (Test-Path signed-setup\Music-Compagnon-Setup.exe)) { Write-Error "SignPath n'a pas renvoyé l'installateur"; exit 1 }
-          Copy-Item signed-setup\Music-Compagnon-Setup.exe dist\Music-Compagnon-Setup.exe -Force
-          $sig = Get-AuthenticodeSignature dist\Music-Compagnon-Setup.exe
-          Write-Host "Signature de l'installateur : $($sig.Status)"
-          if ($sig.Status -ne 'Valid') { Write-Error "Signature invalide : $($sig.Status)"; exit 1 }
       - name: Publier la release
         uses: softprops/action-gh-release@v2
         with:

@@ -1,1 +1,1 @@
-Nouveau : programme d'installation (Music-Compagnon-Setup.exe) — installation sans droits administrateur, menu Démarrer, lancement avec Windows en option, désinstallation depuis les Applications de Windows. La version portable music-compagnon.exe reste disponible et les mises à jour automatiques fonctionnent comme avant.
+L'installateur coche désormais par défaut « Créer un raccourci sur le Bureau » et « Lancer avec Windows » (décochables pendant l'installation).
