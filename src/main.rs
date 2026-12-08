@@ -16,6 +16,7 @@ fn main() {
             std::process::exit(code);
         }
     }
+    music_compagnon::crash::install(config::config_dir());
     let logs = LogBuf::default();
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));

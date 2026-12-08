@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.png" alt="Music Compagnon" width="128"></p>
+
 # Music Compagnon
 
 Application Windows qui affiche ta musique partout : **statut Discord**, **overlay sur le bureau**, **panneau dans la barre des tâches** et **overlay dans Minecraft**. Elle lit la musique une seule fois, dans ton navigateur (Deezer, Spotify, YouTube ou Twitch), et la distribue à tout le reste. On lance l'application et tout démarre.

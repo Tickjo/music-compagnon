@@ -1,0 +1,186 @@
+//! Bandeaux et cartes ajoutés autour de l'interface : rapport de plantage, « Quoi de neuf » et diagnostic.
+
+use super::*;
+use crate::update::CURRENT_VERSION;
+use std::sync::Mutex;
+
+/// Notes de la version en cours (fichier `RELEASE_NOTES.md`, intégré à l'exécutable).
+pub const NOTES: &str = include_str!("../../RELEASE_NOTES.md");
+
+/// Un contrôle du diagnostic : nom, réussi, détail.
+pub type DiagRow = (String, bool, String);
+
+#[derive(Default)]
+pub struct Extras {
+    /// Rapport d'un plantage précédent, en attente de décision de l'utilisateur.
+    pub crash: Option<String>,
+    crash_sending: bool,
+    crash_result: Arc<Mutex<Option<Result<(), String>>>>,
+    /// « Quoi de neuf » affiché (après une mise à jour) ou demandé depuis Paramètres.
+    pub whats_new: bool,
+    /// Contrôles réseau du diagnostic (None = jamais lancé, Some(None) = en cours).
+    diag: Option<Arc<Mutex<Option<Vec<DiagRow>>>>>,
+}
+
+impl Extras {
+    /// Au démarrage : plantage laissé par la session précédente, et nouveautés à montrer après une mise à jour.
+    pub fn new(dir: &std::path::Path, last_seen: &str, setup_done: bool) -> Self {
+        Self { crash: crate::crash::pending(dir), whats_new: setup_done && last_seen != crate::update::CURRENT_VERSION && !NOTES.trim().is_empty(), ..Default::default() }
+    }
+}
+
+impl GuiApp {
+    pub(super) fn extra_banners(&mut self, ui: &mut egui::Ui) {
+        self.crash_banner(ui);
+        self.whats_new_banner(ui);
+    }
+
+    fn crash_banner(&mut self, ui: &mut egui::Ui) {
+        let Some(report) = self.extras.crash.clone() else { return };
+        // Résultat d'un envoi.
+        let done = self.extras.crash_result.lock().ok().and_then(|mut r| r.take());
+        if let Some(r) = done {
+            self.extras.crash_sending = false;
+            match r {
+                Ok(()) => {
+                    self.notice = Some(("Merci ! Le rapport de plantage est bien arrivé.".into(), false));
+                    crate::crash::clear(self.mgr.dir());
+                    self.extras.crash = None;
+                    return;
+                }
+                Err(e) => self.notice = Some((e, true)),
+            }
+        }
+        let url = crate::feedback::webhook_url();
+        let (mut send, mut ignore) = (false, false);
+        Frame::new().fill(Color32::from_rgb(70, 28, 32)).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+            ui.label(RichText::new("Music Compagnon s'est arrêté de façon inattendue la dernière fois.").color(Color32::WHITE).strong());
+            ui.label(RichText::new("Tu peux envoyer un rapport à l'auteur pour que le problème soit corrigé : version, heure, message d'erreur et pile d'appels (ton nom d'utilisateur Windows est masqué). Rien n'est envoyé sans ton clic.").size(12.5).color(Color32::from_rgb(230, 210, 210)));
+            ui.horizontal(|ui| {
+                let label = if self.extras.crash_sending { "Envoi…" } else { "Envoyer le rapport" };
+                if ui.add_enabled(url.is_some() && !self.extras.crash_sending, egui::Button::new(label)).clicked() {
+                    send = true;
+                }
+                if ui.button("Ignorer").clicked() {
+                    ignore = true;
+                }
+                if url.is_none() {
+                    ui.label(RichText::new("Envoi indisponible dans cette version.").size(12.0).color(ORANGE));
+                }
+            });
+        });
+        ui.add_space(8.0);
+        if ignore {
+            crate::crash::clear(self.mgr.dir());
+            self.extras.crash = None;
+        }
+        if send && let Some(url) = url {
+            let home = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).ok();
+            let text = crate::report::anonymize(&report, home.as_deref());
+            let body = crate::feedback::payload(crate::feedback::Kind::Crash, &text, "", crate::update::CURRENT_VERSION, None);
+            self.extras.crash_sending = true;
+            let slot = self.extras.crash_result.clone();
+            let ctx = ui.ctx().clone();
+            self.rt.spawn(async move {
+                let r = crate::feedback::send(url, &body).await;
+                if let Ok(mut g) = slot.lock() {
+                    *g = Some(r);
+                }
+                ctx.request_repaint();
+            });
+        }
+    }
+
+    fn whats_new_banner(&mut self, ui: &mut egui::Ui) {
+        if !self.extras.whats_new {
+            return;
+        }
+        let mut close = false;
+        Frame::new().fill(Color32::from_rgb(34, 44, 84)).corner_radius(CornerRadius::same(8)).inner_margin(Margin::same(10)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Quoi de neuf dans la version {CURRENT_VERSION}")).color(Color32::WHITE).strong());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.small_button("Fermer").clicked() {
+                        close = true;
+                    }
+                });
+            });
+            for line in NOTES.lines().filter(|l| !l.trim().is_empty()) {
+                ui.label(RichText::new(format!("• {}", line.trim())).size(13.0).color(Color32::from_rgb(220, 224, 240)));
+            }
+        });
+        ui.add_space(8.0);
+        if close {
+            self.extras.whats_new = false;
+        }
+        // Montré une fois : la version est mémorisée dès l'affichage.
+        if self.mgr.settings().last_seen_version != CURRENT_VERSION {
+            self.mgr.update_overlay(|s| s.last_seen_version = CURRENT_VERSION.to_string());
+        }
+    }
+
+    /// Carte « Diagnostic » (bas des Paramètres) : état de chaque composant + contrôles réseau.
+    pub(super) fn diagnostic_card(&mut self, ui: &mut egui::Ui, view: &View) {
+        card(ui, |ui| {
+            ui.label(RichText::new("Diagnostic").size(16.0).strong());
+            ui.label(RichText::new("Vérifie chaque composant pour savoir lequel pose problème.").size(12.5).color(TEXT_DIM));
+            let chips = [
+                ("Extension du navigateur", brave_chip(view)),
+                (view.platform.label(), player_chip(view)),
+                ("Discord", discord_chip(view)),
+                ("Mod Minecraft", minecraft_chip(view)),
+            ];
+            for (name, c) in chips {
+                ui.horizontal(|ui| {
+                    dot(ui, c.color);
+                    ui.label(RichText::new(name).strong());
+                    ui.label(RichText::new(format!("{} — {}", c.label, c.detail)).color(TEXT_DIM));
+                });
+            }
+            ui.horizontal(|ui| {
+                let ok = view.bridge_error.is_none();
+                dot(ui, if ok { GREEN } else { RED });
+                ui.label(RichText::new("Serveur local").strong());
+                ui.label(RichText::new(view.bridge_error.clone().unwrap_or_else(|| "à l'écoute".into())).color(TEXT_DIM));
+            });
+            let running = self.extras.diag.as_ref().is_some_and(|d| d.lock().is_ok_and(|g| g.is_none()));
+            if ui.add_enabled(!running, egui::Button::new(if running { "Vérification…" } else { "Tester la connexion (paroles, mises à jour)" })).clicked() {
+                let slot: Arc<Mutex<Option<Vec<DiagRow>>>> = Arc::default();
+                self.extras.diag = Some(slot.clone());
+                let ctx = ui.ctx().clone();
+                self.rt.spawn(async move {
+                    let rows = run_network_checks().await;
+                    if let Ok(mut g) = slot.lock() {
+                        *g = Some(rows);
+                    }
+                    ctx.request_repaint();
+                });
+            }
+            if let Some(rows) = self.extras.diag.as_ref().and_then(|d| d.lock().ok().and_then(|g| g.clone())) {
+                for (name, ok, detail) in rows {
+                    ui.horizontal(|ui| {
+                        dot(ui, if ok { GREEN } else { RED });
+                        ui.label(RichText::new(name).strong());
+                        ui.label(RichText::new(detail).color(TEXT_DIM));
+                    });
+                }
+            }
+        });
+    }
+}
+
+async fn run_network_checks() -> Vec<DiagRow> {
+    let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(8)).user_agent(concat!("Music-Compagnon/", env!("CARGO_PKG_VERSION"))).build() {
+        Ok(c) => c,
+        Err(e) => return vec![("Réseau".into(), false, e.to_string())],
+    };
+    let mut rows = vec![];
+    for (name, url) in [("Paroles (LRCLIB)", "https://lrclib.net/api/search?q=test"), ("Mises à jour (GitHub)", "https://github.com/Tickjo/music-compagnon/releases/latest"), ("Discord", "https://discord.com/api/v10/gateway")] {
+        rows.push(match client.get(url).send().await {
+            Ok(r) if r.status().is_success() || r.status().is_redirection() => (name.to_string(), true, "accessible".to_string()),
+            Ok(r) => (name.to_string(), false, format!("réponse {}", r.status().as_u16())),
+            Err(_) => (name.to_string(), false, "injoignable : vérifie ta connexion ou ton pare-feu".to_string()),
+        });
+    }
+    rows
+}

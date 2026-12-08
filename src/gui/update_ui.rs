@@ -145,7 +145,12 @@ impl GuiApp {
         let status = self.mgr.updater.status();
         card(ui, |ui| {
             ui.label(RichText::new("Mises à jour").size(16.0).strong());
-            ui.label(RichText::new(format!("Version installée : {CURRENT_VERSION}")).color(TEXT_DIM));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Version installée : {CURRENT_VERSION}")).color(TEXT_DIM));
+                if ui.small_button("Notes de la version").clicked() {
+                    self.extras.whats_new = true;
+                }
+            });
             let mut on = self.mgr.settings().check_updates;
             if ui.checkbox(&mut on, "Rechercher automatiquement les mises à jour (au démarrage puis toutes les heures)").changed() {
                 self.mgr.set_check_updates(on);

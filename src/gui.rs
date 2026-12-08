@@ -17,6 +17,7 @@ pub(crate) mod overlay;
 mod playlists;
 mod taskbar;
 mod theme;
+mod extras;
 mod tray;
 mod update_ui;
 mod tuto;
@@ -93,6 +94,8 @@ pub struct GuiApp {
     rt: tokio::runtime::Handle,
     /// Formulaire « avis / bug / suggestion » (None = fermé).
     fb: Option<FeedbackForm>,
+    /// Rapport de plantage, « Quoi de neuf » et diagnostic (voir `extras`).
+    extras: extras::Extras,
     /// Saisies des identifiants Discord propres aux plateformes (Spotify, YouTube, Twitch).
     client_id_edits: Vec<(Platform, String)>,
     show_token: bool,
@@ -147,6 +150,7 @@ impl GuiApp {
         let tray = window_icon().and_then(|i| tray::Tray::new(&cc.egui_ctx, &i, hwnd));
         let start_hidden = start_minimized && tray.is_some() && st.run_in_background;
         crate::startlog::note(mgr.dir(), &format!("interface créée (démarrage réduit : {start_minimized}, icône de notification : {}, masquée au départ : {start_hidden})", tray.is_some()));
+        let extras = extras::Extras::new(mgr.dir(), &st.last_seen_version, st.setup_step >= crate::config::SETUP_DONE);
         let rt_handle = rt.clone();
         let covers = covers::Covers::new(rt);
         let overlay = overlay::Overlay::new(mgr.clone(), covers.clone());
@@ -179,6 +183,7 @@ impl GuiApp {
             start_hidden,
             frames: 0,
             notice: None,
+            extras,
             hk_capture: None,
             hk_seen: false,
             wiz_sub: None,
@@ -484,6 +489,7 @@ impl eframe::App for GuiApp {
         }
         egui::CentralPanel::default().frame(Frame::new().fill(bg()).inner_margin(Margin::same(24))).show(ui, |ui| {
             self.show_notice(ui);
+            self.extra_banners(ui);
             self.update_banner(ui);
             self.extension_banner(ui);
             self.deck_banner(ui);
@@ -492,7 +498,7 @@ impl eframe::App for GuiApp {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.tab {
                 Tab::Dashboard => self.dashboard(ui, &view),
                 Tab::Features => self.features(ui, &view),
-                Tab::Settings => self.settings(ui),
+                Tab::Settings => self.settings(ui, &view),
                 Tab::Tuto => self.tuto(ui, &view),
                 Tab::Log => self.log(ui),
             });
@@ -1178,7 +1184,7 @@ impl GuiApp {
         })(ui);
     }
 
-    fn settings(&mut self, ui: &mut egui::Ui) {
+    fn settings(&mut self, ui: &mut egui::Ui, view: &View) {
         title(ui, "Paramètres");
         ui.label(RichText::new("Les changements sont enregistrés automatiquement.").color(TEXT_DIM));
 
@@ -1229,6 +1235,8 @@ impl GuiApp {
 
         self.update_settings(ui);
 
+        self.diagnostic_card(ui, view);
+        ui.add_space(8.0);
         card(ui, |ui| {
             ui.label(RichText::new("À propos").size(16.0).strong());
             ui.label(format!("Music Compagnon {}", env!("CARGO_PKG_VERSION")));

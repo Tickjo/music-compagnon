@@ -171,6 +171,8 @@ pub struct Settings {
     /// Teinte 0..1 utilisée par le préréglage « Personnalisée » du thème.
     pub theme_hue: f32,
     /// Type de couleur de l'application : unie (`theme_color`), dégradé (`theme_color` → `theme_color2`) ou pochette en cours.
+    /// Dernière version dont les nouveautés ont été montrées (vide = jamais ; sert à afficher « Quoi de neuf » après une mise à jour).
+    pub last_seen_version: String,
     pub theme_mode: ColorMode,
     pub theme_color2: ColorPreset,
     pub theme_hue2: f32,
@@ -636,6 +638,7 @@ impl Default for Settings {
             overlay: OverlayConfig::default(),
             theme_color: ColorPreset::Violet,
             theme_hue: 0.75,
+            last_seen_version: String::new(),
             theme_mode: ColorMode::Solid,
             theme_color2: ColorPreset::Pink,
             theme_hue2: 0.9,

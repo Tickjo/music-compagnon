@@ -21,6 +21,8 @@ pub enum Kind {
     Opinion,
     Bug,
     Suggestion,
+    /// Rapport de plantage envoyé depuis la bannière (pas un bouton du formulaire).
+    Crash,
 }
 
 impl Kind {
@@ -31,6 +33,7 @@ impl Kind {
             Kind::Opinion => "Votre avis",
             Kind::Bug => "Signaler un bug",
             Kind::Suggestion => "Suggestion",
+            Kind::Crash => "Rapport de plantage",
         }
     }
 
@@ -39,6 +42,7 @@ impl Kind {
             Kind::Opinion => "💬",
             Kind::Bug => "🐛",
             Kind::Suggestion => "💡",
+            Kind::Crash => "💥",
         }
     }
 
@@ -47,6 +51,7 @@ impl Kind {
             Kind::Opinion => 0x5865F2,
             Kind::Bug => 0xED4245,
             Kind::Suggestion => 0xFEE75C,
+            Kind::Crash => 0x992D22,
         }
     }
 
@@ -55,6 +60,7 @@ impl Kind {
             Kind::Opinion => "Ce que tu penses de Music Compagnon…",
             Kind::Bug => "Que s'est-il passé ? Que faisais-tu ? Qu'attendais-tu ?",
             Kind::Suggestion => "Quelle fonctionnalité aimerais-tu avoir ?",
+            Kind::Crash => "",
         }
     }
 }

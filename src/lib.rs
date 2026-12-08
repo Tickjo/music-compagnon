@@ -7,6 +7,7 @@ pub mod autostart;
 pub mod bridge;
 pub mod config;
 pub mod cover;
+pub mod crash;
 pub mod discord;
 pub mod extension_pack;
 pub mod feedback;
