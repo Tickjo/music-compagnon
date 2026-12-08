@@ -28,7 +28,7 @@ pub struct Query {
     pub duration: u32,
 }
 
-pub type Fetcher = Arc<dyn Fn(Query) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync>;
+pub type Fetcher = Arc<dyn Fn(Query) -> Pin<Box<dyn Future<Output = Vec<String>> + Send>> + Send + Sync>;
 
 /// Clé d'un morceau (titre, artiste, album) : change quand le morceau change. La DURÉE n'en fait volontairement pas partie : le
 /// lecteur la corrige en cours de morceau (estimation puis valeur réelle, changement de source de mesure, mise en mémoire
@@ -99,6 +99,7 @@ pub fn lines_at(lines: &[(f64, String)], pos: f64) -> (String, String) {
 pub fn lrclib_fetcher() -> Fetcher {
     Arc::new(|q: Query| {
         Box::pin(async move {
+          let r: Option<Vec<String>> = async move {
             let client = reqwest::Client::builder()
                 .timeout(Duration::from_secs(8))
                 .user_agent(concat!("Music-Compagnon/", env!("CARGO_PKG_VERSION"), " (https://github.com)"))
@@ -139,7 +140,10 @@ pub fn lrclib_fetcher() -> Fetcher {
                         q.duration == 0 || (d - q.duration as f64).abs() <= 3.0
                     }).filter_map(synced));
                 }
-            pick_lyrics(cands, &meta)
+            Some(ordered_lyrics(cands, &meta))
+          }
+          .await;
+          r.unwrap_or_default()
         })
     })
 }
@@ -258,19 +262,130 @@ fn wants_more(cands: &[String], meta: &str) -> bool {
     }
 }
 
-/// Choisit les paroles parmi les candidats de LRCLIB (dans l'ordre de préférence). LRCLIB contient aussi des TRADUCTIONS publiées
+/// Classe les candidats de LRCLIB (sans doublon) par ordre de préférence. LRCLIB contient aussi des TRADUCTIONS publiées
 /// sous le même titre (ex. un morceau japonais « en russe ») : on écarte celles dont l'écriture dominante n'apparaît ni dans le
 /// titre, ni dans l'artiste, ni dans l'album, sauf le latin, le japonais/chinois et le coréen (un artiste japonais a souvent un titre latin).
 /// Quand le morceau existe en japonais/coréen ET en romaji, le romaji passe en premier (lisible sans connaître l'écriture).
-fn pick_lyrics(cands: Vec<String>, meta: &str) -> Option<String> {
-    let ok: Vec<String> = cands.into_iter().filter(|c| script_fits(c, meta)).collect();
+/// Les autres versions restent disponibles (bouton « Autre version »).
+fn ordered_lyrics(cands: Vec<String>, meta: &str) -> Vec<String> {
+    let mut ok: Vec<String> = Vec::new();
+    for c in cands.into_iter().filter(|c| script_fits(c, meta)) {
+        if !ok.contains(&c) {
+            ok.push(c);
+        }
+    }
     let has_asian = ok.iter().any(|c| matches!(dominant_script(c), Some(Script::Cjk | Script::Hangul)));
     if has_asian
-        && let Some(r) = ok.iter().find(|c| dominant_script(c) == Some(Script::Latin) && looks_like_romaji(c))
+        && let Some(i) = ok.iter().position(|c| dominant_script(c) == Some(Script::Latin) && looks_like_romaji(c))
     {
-        return Some(r.clone());
+        let r = ok.remove(i);
+        ok.insert(0, r);
     }
-    ok.into_iter().next()
+    ok
+}
+
+/// Meilleure version (compatibilité des tests et de `wants_more`).
+fn pick_lyrics(cands: Vec<String>, meta: &str) -> Option<String> {
+    ordered_lyrics(cands, meta).into_iter().next()
+}
+
+/// Empreinte d'une version de paroles (FNV-1a) : identifie la version choisie sans stocker son texte.
+pub fn fingerprint(text: &str) -> u64 {
+    text.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+}
+
+/// Versions de paroles trouvées pour chaque morceau + version choisie par l'utilisateur (mémorisée dans `lyrics_choice.json`).
+pub struct Store {
+    hub: Arc<Hub>,
+    path: std::path::PathBuf,
+    versions: Mutex<HashMap<String, Arc<Vec<Arc<Lines>>>>>,
+    /// Texte brut de chaque version (même ordre) : sert à calculer l'empreinte.
+    raw: Mutex<HashMap<String, Vec<u64>>>,
+    choice: Mutex<HashMap<String, u64>>,
+}
+
+const CHOICE_MAX: usize = 2000;
+
+impl Store {
+    pub fn new(hub: &Arc<Hub>, dir: &std::path::Path) -> Arc<Self> {
+        let path = dir.join("lyrics_choice.json");
+        let choice = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        Arc::new(Self { hub: hub.clone(), path, versions: Mutex::default(), raw: Mutex::default(), choice: Mutex::new(choice) })
+    }
+
+    fn save(&self) {
+        let mut c = self.choice.relock();
+        if c.len() > CHOICE_MAX {
+            c.clear(); // jamais de fichier sans limite
+        }
+        if let Ok(t) = serde_json::to_string(&*c) {
+            let _ = std::fs::write(&self.path, t);
+        }
+    }
+
+    /// Index de la version à afficher pour ce morceau (choix mémorisé, sinon la meilleure).
+    fn selected(&self, key: &str) -> usize {
+        let want = self.choice.relock().get(key).copied();
+        let raw = self.raw.relock();
+        want.and_then(|w| raw.get(key).and_then(|r| r.iter().position(|f| *f == w))).unwrap_or(0)
+    }
+
+    /// Enregistre les versions trouvées pour ce morceau et publie la bonne.
+    pub fn offer(&self, key: &str, cands: Vec<String>) {
+        let parsed: Vec<(u64, Arc<Lines>)> = cands.iter().map(|c| (fingerprint(c), parse_lrc(c))).filter(|(_, l)| !l.is_empty()).map(|(f, l)| (f, Arc::new(l))).collect();
+        if parsed.is_empty() {
+            return;
+        }
+        {
+            let mut v = self.versions.relock();
+            if v.len() >= CACHE_MAX {
+                v.clear();
+                self.raw.relock().clear();
+            }
+            v.insert(key.to_string(), Arc::new(parsed.iter().map(|(_, l)| l.clone()).collect()));
+            self.raw.relock().insert(key.to_string(), parsed.iter().map(|(f, _)| *f).collect());
+        }
+        self.publish(key);
+    }
+
+    fn publish(&self, key: &str) {
+        let v = self.versions.relock().get(key).cloned();
+        if let Some(v) = v {
+            let i = self.selected(key).min(v.len() - 1);
+            self.hub.set_lyrics(Some((key.to_string(), v[i].clone())));
+        }
+    }
+
+    /// Republie les paroles déjà en mémoire (retour sur un morceau déjà vu).
+    pub fn offer_cached(&self, key: &str) {
+        self.publish(key);
+    }
+
+    /// Versions déjà trouvées pour ce morceau (déjà en mémoire).
+    pub fn cached(&self, key: &str) -> bool {
+        self.versions.relock().contains_key(key)
+    }
+
+    /// (nombre de versions, numéro de la version affichée) du morceau, s'il y a des paroles.
+    pub fn info(&self, key: &str) -> Option<(usize, usize)> {
+        let n = self.versions.relock().get(key)?.len();
+        Some((n, self.selected(key)))
+    }
+
+    /// Passe à la version suivante (en boucle), la mémorise pour ce morceau et la publie.
+    pub fn cycle(&self, key: &str) {
+        let Some((n, cur)) = self.info(key) else { return };
+        if n < 2 {
+            return;
+        }
+        let next = (cur + 1) % n;
+        let f = self.raw.relock().get(key).and_then(|r| r.get(next).copied());
+        if let Some(f) = f {
+            self.choice.relock().insert(key.to_string(), f);
+            self.save();
+            self.publish(key);
+        }
+    }
 }
 
 const CACHE_MAX: usize = 64;
@@ -286,11 +401,10 @@ impl Drop for Guard {
 
 /// Tâche : à chaque changement de morceau, cherche les paroles et les publie dans le `Hub`.
 #[allow(unused_assignments, unused_variables)] // `pending` ne sert qu'à son Drop
-pub fn spawn(hub: &Arc<Hub>, fetcher: Fetcher) -> AbortHandle {
+pub fn spawn(hub: &Arc<Hub>, fetcher: Fetcher, store: Arc<Store>) -> AbortHandle {
     let hub = hub.clone();
     let mut rx = hub.subscribe();
     tokio::spawn(async move {
-        let cache: Arc<Mutex<HashMap<String, Arc<Lines>>>> = Arc::default();
         let mut current_key: Option<String> = None;
         let mut pending: Option<Guard> = None;
         // état déjà présent au démarrage de la tâche
@@ -313,24 +427,15 @@ pub fn spawn(hub: &Arc<Hub>, fetcher: Fetcher) -> AbortHandle {
             current_key = key.as_ref().map(|k| k.0.clone());
             hub.set_lyrics(None);
             let Some((k, q)) = key else { continue };
-            let hit = cache.relock().get(&k).cloned();
-            if let Some(l) = hit {
-                hub.set_lyrics(Some((k, l)));
+            if store.cached(&k) {
+                store.offer_cached(&k);
                 continue;
             }
-            let (hub2, fetcher2, cache2) = (hub.clone(), fetcher.clone(), cache.clone());
+            let (fetcher2, store2) = (fetcher.clone(), store.clone());
             // Interrompue au changement de morceau (voir plus haut) : un résultat tardif n'écrase jamais le suivant.
             pending = Some(Guard(tokio::spawn(async move {
-                let lines = fetcher2(q).await.map(|s| parse_lrc(&s)).filter(|l| !l.is_empty()).map(Arc::new);
-                if let Some(l) = lines {
-                    let mut c = cache2.relock();
-                    if c.len() >= CACHE_MAX {
-                        c.clear();
-                    }
-                    c.insert(k.clone(), l.clone());
-                    drop(c);
-                    hub2.set_lyrics(Some((k, l)));
-                }
+                let cands = fetcher2(q).await;
+                store2.offer(&k, cands);
             })));
         }
     })
@@ -381,6 +486,30 @@ mod tests {
         assert_eq!(pick_lyrics(vec![english.clone(), ja], "Vivarium Ado"), Some(english), "sans romaji : ordre de LRCLIB");
         assert!(!wants_more(std::slice::from_ref(&romaji), "x"));
         assert!(wants_more(&["[00:01.00]暗い部屋".to_string()], "x"), "japonais seul : on cherche un romaji");
+    }
+
+    #[test]
+    fn chosen_version_is_remembered_per_track() {
+        let dir = std::env::temp_dir().join(format!("mc-lyr-{}", crate::config::random_token(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let hub = Arc::new(Hub::new());
+        let a = "[00:01.00]Kurai heya\n[00:05.00]Mata yume".to_string();
+        let b = "[00:01.00]Dark room\n[00:05.00]Dream again".to_string();
+        let store = Store::new(&hub, &dir);
+        store.offer("t1", vec![a.clone(), b.clone()]);
+        assert_eq!(store.info("t1"), Some((2, 0)));
+        assert_eq!(hub.lyrics().unwrap().1[0].1, "Kurai heya");
+        store.cycle("t1");
+        assert_eq!(store.info("t1"), Some((2, 1)));
+        assert_eq!(hub.lyrics().unwrap().1[0].1, "Dark room");
+        store.offer("t2", vec![a.clone()]);
+        store.cycle("t2");
+        assert_eq!(store.info("t2"), Some((1, 0)), "une seule version : rien à changer");
+        // nouvelle session : le choix est relu depuis le fichier
+        let again = Store::new(&Arc::new(Hub::new()), &dir);
+        again.offer("t1", vec![a, b]);
+        assert_eq!(again.info("t1"), Some((2, 1)), "choix mémorisé");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

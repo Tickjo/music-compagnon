@@ -119,6 +119,31 @@ impl GuiApp {
         }
     }
 
+    /// Ligne « Paroles » sous les boutons du lecteur : version affichée, autre version, paroles en grand.
+    pub(super) fn lyrics_row(&mut self, ui: &mut egui::Ui, st: &serde_json::Value) {
+        if !self.mgr.settings().lyrics_enabled {
+            return;
+        }
+        let Some((key, _)) = crate::lyrics::track_key(st) else { return };
+        let info = self.mgr.lyrics_store.info(&key);
+        ui.horizontal(|ui| {
+            match info {
+                Some((n, cur)) => {
+                    ui.label(RichText::new(if n > 1 { format!("Paroles : version {}/{n}", cur + 1) } else { "Paroles trouvées".to_string() }).color(TEXT_DIM));
+                    if n > 1 && ui.button("Autre version").on_hover_text("Passe à une autre version des paroles (originale, romaji…) ; ton choix est mémorisé pour ce morceau.").clicked() {
+                        self.mgr.lyrics_store.cycle(&key);
+                    }
+                }
+                None => {
+                    ui.label(RichText::new("Paroles : aucune trouvée").color(TEXT_DIM));
+                }
+            }
+            if ui.button("Paroles en grand").clicked() {
+                self.big_lyrics.open(ui.ctx());
+            }
+        });
+    }
+
     /// Carte « Diagnostic » (bas des Paramètres) : état de chaque composant + contrôles réseau.
     pub(super) fn diagnostic_card(&mut self, ui: &mut egui::Ui, view: &View) {
         card(ui, |ui| {

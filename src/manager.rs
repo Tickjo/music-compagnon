@@ -85,6 +85,8 @@ pub struct Manager {
     /// Remplace la vraie session système dans les tests.
     media_override: Mutex<Option<SinkFactory>>,
     lyrics_fetcher: Mutex<Option<crate::lyrics::Fetcher>>,
+    /// Versions de paroles par morceau et choix mémorisé de l'utilisateur.
+    pub lyrics_store: Arc<crate::lyrics::Store>,
     media_status: Arc<Mutex<MediaStatus>>,
     show_paused: Arc<std::sync::atomic::AtomicBool>,
     pub hotkeys: Arc<crate::hotkeys::HotkeyService>,
@@ -118,6 +120,7 @@ impl Manager {
     ) -> Arc<Self> {
         let hub = Arc::new(Hub::new());
         let spotify = crate::spotify_api::Link::new(hub.clone(), dir.clone(), crate::spotify_api::Endpoints::default());
+        let lyrics_store = crate::lyrics::Store::new(&hub, &dir);
         let me = Arc::new(Self {
             rt,
             updater: crate::update::Updater::new(),
@@ -132,6 +135,7 @@ impl Manager {
             hwnd: Mutex::new(None),
             media_override: Mutex::new(None),
             lyrics_fetcher: Mutex::new(None),
+            lyrics_store,
             media_status: Arc::new(Mutex::new(MediaStatus::Off)),
             show_paused: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             hotkeys: Arc::new(crate::hotkeys::HotkeyService::default()),
@@ -782,7 +786,7 @@ impl Manager {
             }
         } else if svc.lyrics.is_none() {
             let f = self.lyrics_fetcher.relock().clone().unwrap_or_else(crate::lyrics::lrclib_fetcher);
-            svc.lyrics = Some(crate::lyrics::spawn(&self.hub, f));
+            svc.lyrics = Some(crate::lyrics::spawn(&self.hub, f, self.lyrics_store.clone()));
             tracing::info!("paroles activées");
         }
 

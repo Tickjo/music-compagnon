@@ -54,7 +54,7 @@ async fn env_with(settings: Settings, fail_discord: bool) -> Env {
         fake_connector(discord.clone(), connects.clone(), fail_discord),
     );
     // jamais de vrai réseau dans les tests : par défaut, aucune parole trouvée
-    mgr.set_lyrics_fetcher(Arc::new(|_| Box::pin(async { None })));
+    mgr.set_lyrics_fetcher(Arc::new(|_| Box::pin(async { Vec::new() })));
     mgr.start();
     Env { mgr, discord, connects, dir }
 }
@@ -357,7 +357,7 @@ fn lrc_fetcher(calls: Arc<AtomicUsize>) -> music_compagnon::lyrics::Fetcher {
         Box::pin(async move {
             // le fournisseur reçoit uniquement titre / artiste / album / durée
             assert_eq!(q.artist, "Art");
-            (q.title != "Sans paroles").then(|| format!("[00:01.00]Ligne 1 de {}\n[00:05.00]Ligne 2", q.title))
+            (q.title != "Sans paroles").then(|| format!("[00:01.00]Ligne 1 de {}\n[00:05.00]Ligne 2", q.title)).into_iter().collect()
         })
     })
 }

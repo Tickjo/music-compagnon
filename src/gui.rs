@@ -17,6 +17,7 @@ pub(crate) mod overlay;
 mod playlists;
 mod taskbar;
 mod theme;
+mod bigtext;
 mod extras;
 mod tray;
 mod update_ui;
@@ -96,6 +97,7 @@ pub struct GuiApp {
     fb: Option<FeedbackForm>,
     /// Rapport de plantage, « Quoi de neuf » et diagnostic (voir `extras`).
     extras: extras::Extras,
+    big_lyrics: Arc<bigtext::BigLyrics>,
     /// Saisies des identifiants Discord propres aux plateformes (Spotify, YouTube, Twitch).
     client_id_edits: Vec<(Platform, String)>,
     show_token: bool,
@@ -150,6 +152,7 @@ impl GuiApp {
         let tray = window_icon().and_then(|i| tray::Tray::new(&cc.egui_ctx, &i, hwnd));
         let start_hidden = start_minimized && tray.is_some() && st.run_in_background;
         crate::startlog::note(mgr.dir(), &format!("interface créée (démarrage réduit : {start_minimized}, icône de notification : {}, masquée au départ : {start_hidden})", tray.is_some()));
+        let big_lyrics = bigtext::BigLyrics::new(mgr.clone());
         let extras = extras::Extras::new(mgr.dir(), &st.last_seen_version, st.setup_step >= crate::config::SETUP_DONE);
         let rt_handle = rt.clone();
         let covers = covers::Covers::new(rt);
@@ -184,6 +187,7 @@ impl GuiApp {
             frames: 0,
             notice: None,
             extras,
+            big_lyrics,
             hk_capture: None,
             hk_seen: false,
             wiz_sub: None,
@@ -455,6 +459,7 @@ impl eframe::App for GuiApp {
         }
         self.hk_seen = false;
         self.overlay.update(&ctx);
+        self.big_lyrics.update(&ctx);
         self.taskbar.update(&ctx, self.overlay.font_family(), &view);
 
         if st.setup_step < crate::config::SETUP_DONE {
@@ -732,6 +737,7 @@ impl GuiApp {
                         self.overlay.playlists().open(ui.ctx());
                     }
                 });
+                self.lyrics_row(ui, st);
                 if let Some(Err(e)) = result {
                     self.notice = Some((format!("Commande impossible : {e}"), true));
                 }
