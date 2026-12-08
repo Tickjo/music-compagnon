@@ -173,6 +173,10 @@ pub struct Settings {
     /// Type de couleur de l'application : unie (`theme_color`), dégradé (`theme_color` → `theme_color2`) ou pochette en cours.
     /// Dernière version dont les nouveautés ont été montrées (vide = jamais ; sert à afficher « Quoi de neuf » après une mise à jour).
     pub last_seen_version: String,
+    /// Fond de la fenêtre : pochette en cours agrandie et floutée, assombrie.
+    pub theme_blur: bool,
+    /// Historique d'écoute local (voir `history`).
+    pub history_enabled: bool,
     pub theme_mode: ColorMode,
     pub theme_color2: ColorPreset,
     pub theme_hue2: f32,
@@ -639,6 +643,8 @@ impl Default for Settings {
             theme_color: ColorPreset::Violet,
             theme_hue: 0.75,
             last_seen_version: String::new(),
+            theme_blur: false,
+            history_enabled: true,
             theme_mode: ColorMode::Solid,
             theme_color2: ColorPreset::Pink,
             theme_hue2: 0.9,

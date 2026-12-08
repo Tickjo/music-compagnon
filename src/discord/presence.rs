@@ -308,6 +308,11 @@ pub fn build_activity(d: &PresenceData, elapsed_since_queued: f64, wall_ms: i64,
     if let Some(u) = d.url.as_deref().filter(|u| crate::cover::link_allowed(u)) {
         a["details_url"] = json!(u); // le titre devient un lien
         a["assets"]["large_url"] = json!(u); // la pochette aussi
+        if d.lines.button {
+            // Bouton sous le statut (32 caractères au plus, comme l'impose Discord).
+            let label: String = format!("Écouter sur {service}").chars().take(32).collect();
+            a["buttons"] = json!([{ "label": label, "url": u }]);
+        }
     }
     if d.is_playing && d.total_duration > 0.0 {
         a["timestamps"] = json!({
@@ -458,6 +463,20 @@ mod tests {
     }
 
     #[test]
+    fn listen_button_follows_the_option_and_needs_a_safe_link() {
+        let mut d = data("T", true, 10.0, 200.0);
+        d.url = Some("https://www.deezer.com/track/1".into());
+        let a = build_activity(&d, 0.0, 1_000, 2);
+        assert_eq!(a["buttons"][0]["label"], "Écouter sur Deezer");
+        assert_eq!(a["buttons"][0]["url"], "https://www.deezer.com/track/1");
+        d.lines.button = false;
+        assert!(build_activity(&d, 0.0, 1_000, 2).get("buttons").is_none(), "option décochée");
+        d.lines.button = true;
+        d.url = Some("javascript:alert(1)".into());
+        assert!(build_activity(&d, 0.0, 1_000, 2).get("buttons").is_none(), "pas de lien sûr : pas de bouton");
+    }
+
+    #[test]
     fn activity_shape_matches_old_server() {
         let a = build_activity(&data("Titre", true, 30.0, 200.0), 2.0, 1_000_000, 2);
         assert_eq!(a["type"], 2);
@@ -475,7 +494,7 @@ mod tests {
     fn custom_lines_use_lyric_and_keep_pause_text() {
         let mut d = data("Titre", true, 30.0, 200.0);
         d.lyrics = Some(LyricsAt { lines: Arc::new(vec![(0.0, "Une ligne de paroles".into())]), pos: 30.0 });
-        d.lines = LineTemplates { details: "{artist} — {title}".into(), state: "♪ {lyric}".into(), tooltip: "{album} · {service}".into() };
+        d.lines = LineTemplates { details: "{artist} — {title}".into(), state: "♪ {lyric}".into(), tooltip: "{album} · {service}".into(), button: true };
         let a = build_activity(&d, 0.0, 0, 2);
         assert_eq!(a["details"], "Artiste — Titre");
         assert_eq!(a["state"], "♪ Une ligne de paroles");

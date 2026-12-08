@@ -30,11 +30,11 @@ fn accent() -> Color32 {
 }
 /// Avec un fond en dégradé, les panneaux n'ont pas de fond plein : le dégradé (peint derrière) se voit au travers.
 fn bg() -> Color32 {
-    if theme::gradient().is_some() { Color32::TRANSPARENT } else { theme::c32(theme::get().bg) }
+    if theme::gradient().is_some() || theme::blur() { Color32::TRANSPARENT } else { theme::c32(theme::get().bg) }
 }
 fn sidebar() -> Color32 {
     let p = theme::c32(theme::get().panel);
-    if theme::gradient().is_some() { Color32::from_rgba_unmultiplied(p.r(), p.g(), p.b(), 150) } else { p }
+    if theme::gradient().is_some() || theme::blur() { Color32::from_rgba_unmultiplied(p.r(), p.g(), p.b(), 150) } else { p }
 }
 
 /// Peint le dégradé de fond sur toute la fenêtre (derrière les panneaux).
@@ -60,6 +60,7 @@ const GREY: Color32 = Color32::from_rgb(110, 110, 130);
 pub enum Tab {
     Dashboard,
     Features,
+    History,
     Settings,
     Tuto,
     Log,
@@ -104,7 +105,7 @@ pub struct GuiApp {
     logo: egui::TextureHandle,
     taskbar: taskbar::Taskbar,
     /// Thème actuellement appliqué à egui (pour ne le recalculer que s'il change).
-    theme_key: Option<(theme::Palette, Option<theme::Gradient>)>,
+    theme_key: Option<(theme::Palette, Option<theme::Gradient>, bool)>,
     tray: Option<tray::Tray>,
     quitting: bool,
     /// Lancement discret (démarrage de Windows) : la fenêtre se masque dès qu'elle a dessiné ses premières images.
@@ -143,6 +144,7 @@ impl GuiApp {
         let (pal, grad) = theme::resolve(&st, None);
         theme::set(pal);
         theme::set_gradient(grad);
+        theme::set_blur(st.theme_blur);
         apply_style(&cc.egui_ctx);
         let logo = load_logo(&cc.egui_ctx);
         let hwnd = native_window_handle(cc);
@@ -180,7 +182,7 @@ impl GuiApp {
             show_token: false,
             logo,
             taskbar,
-            theme_key: Some((pal, grad)),
+            theme_key: Some((pal, grad, st.theme_blur)),
             tray,
             quitting: false,
             start_hidden,
@@ -441,14 +443,25 @@ impl eframe::App for GuiApp {
         self.frames += 1;
         self.background(&ctx, st.run_in_background);
         let resolved = theme::resolve(&st, self.covers.accent());
-        if self.theme_key != Some(resolved) {
+        let key = (resolved.0, resolved.1, st.theme_blur);
+        if self.theme_key != Some(key) {
             theme::set(resolved.0);
             theme::set_gradient(resolved.1);
+            theme::set_blur(st.theme_blur);
             apply_style(&ctx);
-            self.theme_key = Some(resolved);
+            self.theme_key = Some(key);
         }
         if let Some(g) = resolved.1 {
             paint_gradient(ui.painter(), ctx.content_rect(), g);
+        } else if st.theme_blur {
+            ui.painter().rect_filled(ctx.content_rect(), 0.0, theme::c32(theme::get().bg));
+        }
+        if st.theme_blur
+            && let Some(t) = self.covers.blur_texture()
+        {
+            let r = ctx.content_rect();
+            ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+            ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(150)); // assombrit : le texte reste lisible
         }
         let view = self.mgr.hub.view();
         let cover_url = view.state.as_ref().and_then(|s| s.get("cover")).and_then(|c| c.as_str()).filter(|c| !c.is_empty());
@@ -503,6 +516,8 @@ impl eframe::App for GuiApp {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.tab {
                 Tab::Dashboard => self.dashboard(ui, &view),
                 Tab::Features => self.features(ui, &view),
+                Tab::History => self.history_tab(ui),
+                _ if self.extras.hist.is_some() => self.extras.hist = None, // rechargé à la prochaine ouverture
                 Tab::Settings => self.settings(ui, &view),
                 Tab::Tuto => self.tuto(ui, &view),
                 Tab::Log => self.log(ui),
@@ -549,6 +564,7 @@ impl GuiApp {
         for (tab, label) in [
             (Tab::Dashboard, "Tableau de bord"),
             (Tab::Features, "Fonctionnalités"),
+            (Tab::History, "Historique"),
             (Tab::Settings, "Paramètres"),
             (Tab::Tuto, "Tuto d'installation"),
             (Tab::Log, "Journal"),
@@ -1378,6 +1394,8 @@ impl GuiApp {
                 lines = Default::default();
             }
         });
+        ui.checkbox(&mut lines.button, "Bouton « Écouter sur … » sous le statut")
+            .on_hover_text("Les autres voient un bouton qui ouvre le morceau (Deezer, Spotify…). Discord ne l'affiche pas sur ton propre profil.");
         if lines != cur {
             self.mgr.set_discord_lines(lines.clone());
         }
@@ -1566,6 +1584,11 @@ impl GuiApp {
                     ui.label("Couleur :");
                     (n.1, n.2) = color_picker(ui, "theme", n.1, n.2);
                 }
+            }
+            let mut blur = s.theme_blur;
+            ui.checkbox(&mut blur, "Fond flou de la pochette").on_hover_text("La pochette en cours, agrandie, floue et assombrie, derrière la fenêtre.");
+            if blur != s.theme_blur {
+                self.mgr.update_overlay(|s| s.theme_blur = blur);
             }
             if n != (s.theme_mode, s.theme_color, s.theme_hue, s.theme_color2, s.theme_hue2, s.theme_gradient_dir) {
                 self.mgr.update_overlay(|s| {

@@ -102,6 +102,17 @@ pub fn resolve(st: &crate::config::Settings, cover: Option<[u8; 3]>) -> (Palette
     }
 }
 
+static BLUR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Fond de pochette floue actif ? (les panneaux sont alors transparents.)
+pub fn blur() -> bool {
+    BLUR.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_blur(on: bool) {
+    BLUR.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 static GRADIENT: RwLock<Option<Gradient>> = RwLock::new(None);
 
 /// Dégradé de fond actuel (None = fond uni de la palette).

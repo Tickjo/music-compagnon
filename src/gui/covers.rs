@@ -15,6 +15,8 @@ struct Inner {
     url: Option<String>,
     tex: Option<egui::TextureHandle>,
     accent: Option<[u8; 3]>,
+    /// Version minuscule de la pochette : étirée sur la fenêtre, elle donne un fond flou.
+    blur: Option<egui::TextureHandle>,
     pending: Option<(String, Result<Cover, String>)>,
 }
 
@@ -35,6 +37,11 @@ impl Covers {
         self.inner.relock().accent
     }
 
+    /// Pochette floutée (fond de la fenêtre), None tant qu'elle n'est pas arrivée.
+    pub fn blur_texture(&self) -> Option<egui::TextureHandle> {
+        self.inner.relock().blur.clone()
+    }
+
     /// Cache de pochettes multiples partageant le même environnement d'exécution.
     pub fn set(&self) -> CoverSet {
         CoverSet::new(self.rt.clone())
@@ -51,6 +58,7 @@ impl Covers {
             g.url = url.map(str::to_string);
             g.tex = None;
             g.accent = None;
+            g.blur = None;
             g.pending = None;
             if let Some(u) = url {
                 let (inner, ctx, fetch, u) = (self.inner.clone(), ctx.clone(), self.fetcher.clone(), u.to_string());
@@ -68,12 +76,41 @@ impl Covers {
                         g.accent = Some(cover::accent(&c.rgba, c.width, c.height));
                         let img = egui::ColorImage::from_rgba_unmultiplied([c.width, c.height], &c.rgba);
                         g.tex = Some(ctx.load_texture("cover", img, egui::TextureOptions::LINEAR));
+                        let (bw, bh, small) = shrink(&c.rgba, c.width, c.height, 24);
+                        g.blur = Some(ctx.load_texture("cover-blur", egui::ColorImage::from_rgba_unmultiplied([bw, bh], &small), egui::TextureOptions::LINEAR));
                     }
                     Err(e) => tracing::debug!("pochette indisponible : {e}"),
                 }
             }
         g.tex.clone()
     }
+}
+
+/// Réduit une image RGBA à `n` × `n` pixels par moyenne de zones (le flou vient ensuite de l'agrandissement lissé).
+pub fn shrink(rgba: &[u8], w: usize, h: usize, n: usize) -> (usize, usize, Vec<u8>) {
+    let mut out = vec![0u8; n * n * 4];
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return (n, n, out);
+    }
+    for oy in 0..n {
+        for ox in 0..n {
+            let (x0, x1) = (ox * w / n, ((ox + 1) * w / n).max(ox * w / n + 1).min(w));
+            let (y0, y1) = (oy * h / n, ((oy + 1) * h / n).max(oy * h / n + 1).min(h));
+            let mut acc = [0u64; 4];
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    for (k, a) in acc.iter_mut().enumerate() {
+                        *a += rgba[(y * w + x) * 4 + k] as u64;
+                    }
+                }
+            }
+            let cnt = ((x1 - x0) * (y1 - y0)) as u64;
+            for (k, a) in acc.iter().enumerate() {
+                out[(oy * n + ox) * 4 + k] = (a / cnt) as u8;
+            }
+        }
+    }
+    (n, n, out)
 }
 
 /// Plusieurs pochettes à la fois (fenêtre des playlists : une par ligne). Un téléchargement par adresse, 6 en parallèle au plus.
@@ -136,6 +173,22 @@ impl CoverSet {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shrink_averages_areas() {
+        // 4x2 : moitié gauche noire, moitié droite blanche → 2x2 (n=2)
+        let mut img = vec![0u8; 4 * 2 * 4];
+        for y in 0..2 {
+            for x in 2..4 {
+                img[(y * 4 + x) * 4..(y * 4 + x) * 4 + 4].copy_from_slice(&[255, 255, 255, 255]);
+            }
+        }
+        let (w, h, out) = super::shrink(&img, 4, 2, 2);
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(&out[0..4], &[0, 0, 0, 0]);
+        assert_eq!(&out[4..8], &[255, 255, 255, 255]);
+        assert_eq!(super::shrink(&[], 0, 0, 2).2.len(), 16, "image vide : pas de panique");
+    }
+
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

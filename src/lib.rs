@@ -8,6 +8,7 @@ pub mod bridge;
 pub mod config;
 pub mod cover;
 pub mod crash;
+pub mod history;
 pub mod discord;
 pub mod extension_pack;
 pub mod feedback;

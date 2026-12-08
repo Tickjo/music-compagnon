@@ -19,6 +19,8 @@ pub struct Extras {
     /// « Quoi de neuf » affiché (après une mise à jour) ou demandé depuis Paramètres.
     pub whats_new: bool,
     /// Contrôles réseau du diagnostic (None = jamais lancé, Some(None) = en cours).
+    /// Historique chargé (rechargé à l'ouverture de l'onglet).
+    pub(super) hist: Option<(Vec<crate::history::Entry>, crate::history::Stats)>,
     diag: Option<Arc<Mutex<Option<Vec<DiagRow>>>>>,
 }
 
@@ -30,6 +32,67 @@ impl Extras {
 }
 
 impl GuiApp {
+    /// Onglet « Historique » : statistiques d'écoute locales, export CSV, effacement.
+    pub(super) fn history_tab(&mut self, ui: &mut egui::Ui) {
+        title(ui, "Historique d'écoute");
+        let dir = self.mgr.dir().to_path_buf();
+        if self.extras.hist.is_none() {
+            let e = crate::history::load(&dir);
+            let s = crate::history::stats(&e, 10);
+            self.extras.hist = Some((e, s));
+        }
+        card(ui, |ui| {
+            let mut on = self.mgr.settings().history_enabled;
+            if ui.checkbox(&mut on, "Enregistrer ce que j'écoute").on_hover_text("Un morceau est compté après 30 s d'écoute. Tout reste sur ton ordinateur (fichier history.jsonl).").changed() {
+                self.mgr.update_overlay(|s| s.history_enabled = on);
+            }
+        });
+        ui.add_space(8.0);
+        let Some((entries, stats)) = self.extras.hist.as_ref() else { return };
+        if entries.is_empty() {
+            ui.label(RichText::new("Rien pour l'instant : écoute un morceau plus de 30 secondes.").color(TEXT_DIM));
+            return;
+        }
+        let (plays, secs) = (stats.plays, stats.seconds);
+        card(ui, |ui| {
+            ui.label(RichText::new(format!("{plays} morceaux écoutés · environ {} h {:02} min", secs / 3600, secs % 3600 / 60)).size(16.0).strong());
+            ui.add_space(4.0);
+            ui.label(RichText::new("Morceaux les plus écoutés").strong());
+            for (i, (t, a, n)) in stats.top_tracks.iter().enumerate() {
+                ui.label(format!("{}. {t} — {a}  ({n}×)", i + 1));
+            }
+            ui.add_space(6.0);
+            ui.label(RichText::new("Artistes les plus écoutés").strong());
+            for (i, (a, n)) in stats.top_artists.iter().enumerate() {
+                ui.label(format!("{}. {a}  ({n}×)", i + 1));
+            }
+        });
+        ui.add_space(8.0);
+        card(ui, |ui| {
+            ui.label(RichText::new("Derniers morceaux").strong());
+            for e in entries.iter().rev().take(15) {
+                ui.label(RichText::new(format!("{} — {}", e.title, e.artist)).color(TEXT_DIM));
+            }
+        });
+        ui.add_space(8.0);
+        let (mut export, mut wipe) = (false, false);
+        ui.horizontal(|ui| {
+            export = ui.button("Exporter en CSV").clicked();
+            wipe = ui.button("Effacer l'historique").clicked();
+        });
+        if export {
+            let out = dir.join("historique.csv");
+            self.notice = Some(match std::fs::write(&out, crate::history::to_csv(entries)) {
+                Ok(()) => (format!("Exporté : {}", out.display()), false),
+                Err(e) => (format!("Export impossible : {e}"), true),
+            });
+        }
+        if wipe {
+            crate::history::clear(&dir);
+            self.extras.hist = None;
+        }
+    }
+
     pub(super) fn extra_banners(&mut self, ui: &mut egui::Ui) {
         self.crash_banner(ui);
         self.whats_new_banner(ui);

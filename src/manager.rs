@@ -143,6 +143,30 @@ impl Manager {
             stream_status: Mutex::new(StreamStatus::Off),
             spotify,
         });
+        // Historique d'écoute : suit la lecture toutes les secondes (même fenêtre cachée) tant que l'option est active.
+        let weak = Arc::downgrade(&me);
+        me.rt.spawn(async move {
+            let mut tracker = crate::history::Tracker::default();
+            let start = std::time::Instant::now();
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                let Some(m) = weak.upgrade() else { return };
+                if !m.settings().history_enabled {
+                    tracker = Default::default();
+                    continue;
+                }
+                let v = m.hub.view();
+                let get = |k: &str| v.state.as_ref().and_then(|s| s.get(k)).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                let (t, a, al) = (get("title"), get("artist"), get("album"));
+                let dur = v.state.as_ref().and_then(|s| s.get("duration")).and_then(|x| x.as_f64()).unwrap_or(0.0);
+                let playing = v.state.as_ref().and_then(|s| s.get("playing")).and_then(|x| x.as_bool()).unwrap_or(false);
+                let cur = v.state.as_ref().map(|_| (t.as_str(), a.as_str(), al.as_str(), dur, playing));
+                let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                if let Some(e) = tracker.observe(start.elapsed().as_secs_f64(), unix, cur) {
+                    crate::history::append(&m.dir, &e);
+                }
+            }
+        });
         let weak = Arc::downgrade(&me);
         me.spotify.set_on_change(Arc::new(move || {
             if let Some(m) = weak.upgrade() {

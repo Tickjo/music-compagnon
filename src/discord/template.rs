@@ -20,11 +20,13 @@ pub struct LineTemplates {
     pub details: String,
     pub state: String,
     pub tooltip: String,
+    /// Bouton « Écouter sur … » sous le statut (ouvre le morceau ; visible par les autres, pas par toi).
+    pub button: bool,
 }
 
 impl Default for LineTemplates {
     fn default() -> Self {
-        Self { details: DEFAULT_DETAILS.into(), state: DEFAULT_STATE.into(), tooltip: DEFAULT_TOOLTIP.into() }
+        Self { details: DEFAULT_DETAILS.into(), state: DEFAULT_STATE.into(), tooltip: DEFAULT_TOOLTIP.into(), button: true }
     }
 }
 
@@ -151,14 +153,14 @@ mod tests {
 
     #[test]
     fn lines_never_stay_empty() {
-        let t = LineTemplates { details: "{album}".into(), state: "{lyric}".into(), tooltip: "{lyric}".into() };
+        let t = LineTemplates { details: "{album}".into(), state: "{lyric}".into(), tooltip: "{lyric}".into(), button: true };
         let (d, s, tip) = t.render(&vals(""));
         assert_eq!((d.as_str(), s.as_str(), tip.as_str()), ("Song", "Art", "Deezer"));
         let none = Values { service: "", ..vals("") };
         assert_eq!(t.render(&none).2, "Musique");
         let (d, s, _) = LineTemplates::default().render(&vals(""));
         assert_eq!((d.as_str(), s.as_str()), ("Song", "Art"), "valeurs par défaut = comportement d'origine");
-        let t2 = LineTemplates { details: "{title}".into(), state: "{lyric}".into(), tooltip: "{album}".into() };
+        let t2 = LineTemplates { details: "{title}".into(), state: "{lyric}".into(), tooltip: "{album}".into(), button: true };
         assert_eq!(t2.render(&vals("hello there")).1, "hello there");
     }
 
@@ -167,7 +169,7 @@ mod tests {
         assert!(LineTemplates { state: "♪ {Lyric}".into(), ..Default::default() }.uses_lyric());
         assert!(!LineTemplates::default().uses_lyric());
         let long = "x".repeat(500);
-        let s = LineTemplates { details: long, state: "a\nb".into(), tooltip: "t".into() }.sanitized();
+        let s = LineTemplates { details: long, state: "a\nb".into(), tooltip: "t".into(), button: true }.sanitized();
         assert_eq!(s.details.chars().count(), MAX_LEN);
         assert_eq!(s.state, "ab");
         let old: LineTemplates = serde_json::from_str(r#"{"state":"{lyric}"}"#).unwrap();
