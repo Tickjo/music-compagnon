@@ -439,14 +439,6 @@ impl Manager {
         });
     }
 
-    /// Couleur du thème de l'application : sauvegardée tout de suite, sans toucher aux services.
-    pub fn update_theme(&self, preset: crate::config::ColorPreset, hue: f32) {
-        self.update_overlay(|s| {
-            s.theme_color = preset;
-            s.theme_hue = hue;
-        });
-    }
-
     /// Réglages d'apparence de l'overlay : sauvegardés tout de suite, sans toucher aux autres services.
     pub fn update_overlay<F: FnOnce(&mut Settings)>(&self, f: F) {
         let before = self.settings();

@@ -170,6 +170,11 @@ pub struct Settings {
     pub theme_color: ColorPreset,
     /// Teinte 0..1 utilisée par le préréglage « Personnalisée » du thème.
     pub theme_hue: f32,
+    /// Type de couleur de l'application : unie (`theme_color`), dégradé (`theme_color` → `theme_color2`) ou pochette en cours.
+    pub theme_mode: ColorMode,
+    pub theme_color2: ColorPreset,
+    pub theme_hue2: f32,
+    pub theme_gradient_dir: GradientDir,
     /// Fermer la fenêtre garde l'application active en arrière-plan (icône dans la zone de notification de Windows).
     pub run_in_background: bool,
     /// Intégration multimédia native de Windows (SMTC) + titre de la fenêtre dans la barre des tâches.
@@ -196,6 +201,10 @@ impl Settings {
         self.overlay = self.overlay.sanitized();
         self.taskbar = self.taskbar.sanitized();
         self.theme_hue = clamp_unit(self.theme_hue, 0.75);
+        self.theme_hue2 = clamp_unit(self.theme_hue2, 0.9);
+        if self.theme_mode == ColorMode::Rainbow {
+            self.theme_mode = ColorMode::Solid; // pas d'arc-en-ciel pour la fenêtre de l'application
+        }
         self.spotify_client_id = self.spotify_client_id.trim().chars().take(64).collect();
         if self.stream_port < 1024 {
             self.stream_port = crate::stream::DEFAULT_PORT;
@@ -627,6 +636,10 @@ impl Default for Settings {
             overlay: OverlayConfig::default(),
             theme_color: ColorPreset::Violet,
             theme_hue: 0.75,
+            theme_mode: ColorMode::Solid,
+            theme_color2: ColorPreset::Pink,
+            theme_hue2: 0.9,
+            theme_gradient_dir: GradientDir::Vertical,
             run_in_background: true,
             taskbar_enabled: false,
             taskbar: TaskbarConfig::default(),

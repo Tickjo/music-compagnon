@@ -26,11 +26,24 @@ mod wizard;
 fn accent() -> Color32 {
     theme::c32(theme::get().accent)
 }
+/// Avec un fond en dégradé, les panneaux n'ont pas de fond plein : le dégradé (peint derrière) se voit au travers.
 fn bg() -> Color32 {
-    theme::c32(theme::get().bg)
+    if theme::gradient().is_some() { Color32::TRANSPARENT } else { theme::c32(theme::get().bg) }
 }
 fn sidebar() -> Color32 {
-    theme::c32(theme::get().panel)
+    let p = theme::c32(theme::get().panel);
+    if theme::gradient().is_some() { Color32::from_rgba_unmultiplied(p.r(), p.g(), p.b(), 150) } else { p }
+}
+
+/// Peint le dégradé de fond sur toute la fenêtre (derrière les panneaux).
+fn paint_gradient(painter: &egui::Painter, rect: egui::Rect, g: theme::Gradient) {
+    let (a, b) = (theme::c32(g.a), theme::c32(g.b));
+    let (tl, tr, bl, br) = if g.vertical { (a, a, b, b) } else { (a, b, a, b) };
+    let mut m = egui::Mesh::default();
+    let v = |pos: egui::Pos2, color: Color32| egui::epaint::Vertex { pos, uv: egui::epaint::WHITE_UV, color };
+    m.vertices.extend([v(rect.left_top(), tl), v(rect.right_top(), tr), v(rect.right_bottom(), br), v(rect.left_bottom(), bl)]);
+    m.indices.extend([0, 1, 2, 0, 2, 3]);
+    painter.add(egui::Shape::mesh(m));
 }
 fn card_bg() -> Color32 {
     theme::c32(theme::get().panel_hi)
@@ -86,7 +99,7 @@ pub struct GuiApp {
     logo: egui::TextureHandle,
     taskbar: taskbar::Taskbar,
     /// Thème actuellement appliqué à egui (pour ne le recalculer que s'il change).
-    theme_key: Option<(crate::config::ColorPreset, f32)>,
+    theme_key: Option<(theme::Palette, Option<theme::Gradient>)>,
     tray: Option<tray::Tray>,
     quitting: bool,
     /// Lancement discret (démarrage de Windows) : la fenêtre se masque dès qu'elle a dessiné ses premières images.
@@ -122,7 +135,9 @@ impl GuiApp {
                 overlay::repaint_if_live(&ctx);
             })
         });
-        theme::set(theme::Palette::for_preset(st.theme_color, st.theme_hue));
+        let (pal, grad) = theme::resolve(&st, None);
+        theme::set(pal);
+        theme::set_gradient(grad);
         apply_style(&cc.egui_ctx);
         let logo = load_logo(&cc.egui_ctx);
         let hwnd = native_window_handle(cc);
@@ -158,7 +173,7 @@ impl GuiApp {
             show_token: false,
             logo,
             taskbar,
-            theme_key: Some((st.theme_color, st.theme_hue)),
+            theme_key: Some((pal, grad)),
             tray,
             quitting: false,
             start_hidden,
@@ -416,10 +431,15 @@ impl eframe::App for GuiApp {
         let st = self.mgr.settings();
         self.frames += 1;
         self.background(&ctx, st.run_in_background);
-        if self.theme_key != Some((st.theme_color, st.theme_hue)) {
-            theme::set(theme::Palette::for_preset(st.theme_color, st.theme_hue));
+        let resolved = theme::resolve(&st, self.covers.accent());
+        if self.theme_key != Some(resolved) {
+            theme::set(resolved.0);
+            theme::set_gradient(resolved.1);
             apply_style(&ctx);
-            self.theme_key = Some((st.theme_color, st.theme_hue));
+            self.theme_key = Some(resolved);
+        }
+        if let Some(g) = resolved.1 {
+            paint_gradient(ui.painter(), ctx.content_rect(), g);
         }
         let view = self.mgr.hub.view();
         let cover_url = view.state.as_ref().and_then(|s| s.get("cover")).and_then(|c| c.as_str()).filter(|c| !c.is_empty());
@@ -1497,10 +1517,46 @@ impl GuiApp {
         let s = self.mgr.settings();
         card(ui, |ui| {
             ui.label(RichText::new("Apparence de l'application").size(16.0).strong());
-            ui.label(RichText::new("Couleur du thème : mêmes préréglages que l'overlay Minecraft.").size(12.5).color(TEXT_DIM));
-            let (preset, hue) = color_picker(ui, "theme", s.theme_color, s.theme_hue);
-            if preset != s.theme_color || hue != s.theme_hue {
-                self.mgr.update_theme(preset, hue);
+            ui.label(RichText::new("Mêmes préréglages que l'overlay Minecraft.").size(12.5).color(TEXT_DIM));
+            use crate::config::ColorMode;
+            let mut n = (s.theme_mode, s.theme_color, s.theme_hue, s.theme_color2, s.theme_hue2, s.theme_gradient_dir);
+            ui.horizontal(|ui| {
+                ui.label("Type de couleur :");
+                egui::ComboBox::from_id_salt("theme-color-mode").selected_text(n.0.label()).show_ui(ui, |ui| {
+                    for m in [ColorMode::Solid, ColorMode::Gradient, ColorMode::Cover] {
+                        ui.selectable_value(&mut n.0, m, m.label());
+                    }
+                });
+            });
+            match n.0 {
+                ColorMode::Gradient => {
+                    ui.label("Couleur 1 :");
+                    (n.1, n.2) = color_picker(ui, "theme", n.1, n.2);
+                    ui.label("Couleur 2 :");
+                    (n.3, n.4) = color_picker(ui, "theme2", n.3, n.4);
+                    ui.horizontal(|ui| {
+                        ui.label("Sens du dégradé :");
+                        egui::ComboBox::from_id_salt("theme-grad-dir").selected_text(n.5.label()).show_ui(ui, |ui| {
+                            for d in crate::config::GradientDir::ALL {
+                                ui.selectable_value(&mut n.5, d, d.label());
+                            }
+                        });
+                    });
+                }
+                ColorMode::Cover => {
+                    ui.label(RichText::new("L'accent est la couleur dominante de la pochette ; il change à chaque morceau. Sans pochette, la couleur choisie ci-dessous est utilisée.").size(12.5).color(TEXT_DIM));
+                    ui.label("Couleur de secours :");
+                    (n.1, n.2) = color_picker(ui, "theme", n.1, n.2);
+                }
+                _ => {
+                    ui.label("Couleur :");
+                    (n.1, n.2) = color_picker(ui, "theme", n.1, n.2);
+                }
+            }
+            if n != (s.theme_mode, s.theme_color, s.theme_hue, s.theme_color2, s.theme_hue2, s.theme_gradient_dir) {
+                self.mgr.update_overlay(|s| {
+                    (s.theme_mode, s.theme_color, s.theme_hue, s.theme_color2, s.theme_hue2, s.theme_gradient_dir) = n;
+                });
             }
         });
     }

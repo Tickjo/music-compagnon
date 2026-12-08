@@ -78,6 +78,43 @@ impl Default for Palette {
     }
 }
 
+/// Fond en dégradé de la fenêtre (couleur du haut/gauche, couleur du bas/droite).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Gradient {
+    pub a: [u8; 3],
+    pub b: [u8; 3],
+    pub vertical: bool,
+}
+
+/// Palette et fond de la fenêtre pour les réglages donnés. `cover` : accent de la pochette en cours (mode « pochette »).
+pub fn resolve(st: &crate::config::Settings, cover: Option<[u8; 3]>) -> (Palette, Option<Gradient>) {
+    use crate::config::{ColorMode, GradientDir};
+    let c1 = st.theme_color.accent(st.theme_hue);
+    match st.theme_mode {
+        ColorMode::Cover => (Palette::derive(cover.unwrap_or(c1)), None),
+        ColorMode::Gradient => {
+            let c2 = st.theme_color2.accent(st.theme_hue2);
+            let base = [0x12, 0x12, 0x18];
+            let g = Gradient { a: lerp(base, c1, 0.30), b: lerp(base, c2, 0.30), vertical: st.theme_gradient_dir == GradientDir::Vertical };
+            (Palette::derive(lerp(c1, c2, 0.5)), Some(g))
+        }
+        _ => (Palette::derive(c1), None),
+    }
+}
+
+static GRADIENT: RwLock<Option<Gradient>> = RwLock::new(None);
+
+/// Dégradé de fond actuel (None = fond uni de la palette).
+pub fn gradient() -> Option<Gradient> {
+    GRADIENT.read().ok().and_then(|g| *g)
+}
+
+pub fn set_gradient(g: Option<Gradient>) {
+    if let Ok(mut w) = GRADIENT.write() {
+        *w = g;
+    }
+}
+
 static CURRENT: RwLock<Option<Palette>> = RwLock::new(None);
 
 /// Palette actuelle de l'application (violet tant qu'aucun thème n'a été appliqué).
@@ -104,6 +141,21 @@ mod tests {
         // BG = lerp(0x121218, accent, 0,07) : 18 + (162-18)*0,07 = 28,08 → 28
         assert_eq!(p.bg, [28, 21, 40]);
         assert_eq!(p.on_accent, [255, 255, 255], "accent sombre : icône blanche");
+    }
+
+    #[test]
+    fn app_theme_modes_resolve_to_palette_and_background() {
+        use crate::config::{ColorMode, ColorPreset, Settings};
+        let mut st = Settings::default();
+        assert_eq!(resolve(&st, Some([1, 2, 3])).1, None, "unie : pas de dégradé");
+        st.theme_mode = ColorMode::Cover;
+        assert_eq!(resolve(&st, Some([200, 40, 40])).0.accent, [200, 40, 40]);
+        assert_eq!(resolve(&st, None).0.accent, ColorPreset::Violet.accent(0.75), "sans pochette : couleur de secours");
+        st.theme_mode = ColorMode::Gradient;
+        let (p, g) = resolve(&st, None);
+        let g = g.expect("dégradé");
+        assert!(g.vertical && g.a != g.b && luminance(g.a) < 0.3 && luminance(g.b) < 0.3, "fond toujours sombre");
+        assert_eq!(p.accent, lerp(ColorPreset::Violet.accent(0.75), ColorPreset::Pink.accent(0.9), 0.5));
     }
 
     #[test]

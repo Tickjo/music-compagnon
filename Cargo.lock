@@ -2375,7 +2375,7 @@ dependencies = [
 
 [[package]]
 name = "music-compagnon"
-version = "1.7.2"
+version = "1.7.3"
 dependencies = [
  "ed25519-dalek",
  "eframe",

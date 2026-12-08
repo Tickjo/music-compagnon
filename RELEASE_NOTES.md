@@ -1,3 +1,1 @@
-Paroles : les traductions dans une autre écriture (ex. un morceau japonais « en russe ») sont ignorées, et quand un morceau existe en japonais et en romaji, le romaji est affiché en priorité (PC et téléphone).
-Installateur : « Lancer avec Windows » coché à l'installation est maintenant bien reflété dans l'application ; relancer l'installateur sur une installation existante propose Réparer / Mettre à jour ou Désinstaller.
-Les releases ne contiennent plus que l'installateur : les mises à jour automatiques continuent de fonctionner.
+Apparence de l'application : comme pour l'overlay, choisis une couleur unie, un dégradé (2 couleurs, haut/bas ou gauche/droite) ou la couleur de la pochette (Paramètres → Apparence de l'application).
