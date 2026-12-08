@@ -1,4 +1,1 @@
-Paroles : bouton « Autre version » (original, romaji…) — ton choix est mémorisé pour chaque morceau — et nouvelle fenêtre « Paroles en grand » (plein écran avec F11 ou double-clic).
-Nouveau : onglet Historique — morceaux et artistes les plus écoutés, temps d'écoute, export CSV (tout reste sur ton ordinateur ; désactivable).
-Nouveau : option « Fond flou de la pochette » dans l'apparence de l'application.
-Discord : bouton « Écouter sur Deezer/Spotify… » sous ton statut (désactivable).
+Nouveau : visualiseur audio — barres animées au bas de l'overlay et derrière le panneau de la barre des tâches, d'après le son que joue l'ordinateur. Activable dans les réglages de l'overlay / du panneau, et d'un clic droit sur l'icône de notification (« Visualiseur audio »). Aucun son n'est enregistré ni envoyé.

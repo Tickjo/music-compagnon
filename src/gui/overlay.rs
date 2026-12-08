@@ -592,7 +592,7 @@ fn overlay_frame(ui: &mut egui::Ui, sh: &Shared) {
         }
         last.was_moving = moving;
     }
-    ctx.request_repaint_after(if busy || moving { Duration::from_millis(40) } else if has_track && lyric_live { Duration::from_millis(100) } else if has_track { Duration::from_millis(250) } else { Duration::from_secs(1) });
+    ctx.request_repaint_after(if busy || moving || (cfg.show_visualizer && has_track) { Duration::from_millis(40) } else if has_track && lyric_live { Duration::from_millis(100) } else if has_track { Duration::from_millis(250) } else { Duration::from_secs(1) });
 }
 
 /// Déplacement libre : clic gauche maintenu puis glissé sur le panneau (hors boutons et barres, qui gardent leur clic).

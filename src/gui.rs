@@ -151,7 +151,7 @@ impl GuiApp {
         if let Some(h) = hwnd {
             mgr.set_window_handle(h); // nécessaire à l'intégration multimédia de Windows (SMTC)
         }
-        let tray = window_icon().and_then(|i| tray::Tray::new(&cc.egui_ctx, &i, hwnd));
+        let tray = window_icon().and_then(|i| tray::Tray::new(&cc.egui_ctx, &i, hwnd, st.visualizer_wanted()));
         let start_hidden = start_minimized && tray.is_some() && st.run_in_background;
         crate::startlog::note(mgr.dir(), &format!("interface créée (démarrage réduit : {start_minimized}, icône de notification : {}, masquée au départ : {start_hidden})", tray.is_some()));
         let big_lyrics = bigtext::BigLyrics::new(mgr.clone());
@@ -405,6 +405,14 @@ impl GuiApp {
             for cmd in t.drain() {
                 match cmd {
                     tray::TrayCmd::Open => tray::show_main_window(ctx, self.mgr.window_handle()),
+                    tray::TrayCmd::ToggleVisualizer => {
+                        // la case de l'icône s'est déjà inversée : on aligne les deux affichages dessus
+                        let on = !self.mgr.settings().visualizer_wanted();
+                        self.mgr.update_overlay(|s| {
+                            s.overlay.show_visualizer = on;
+                            s.taskbar.show_visualizer = on;
+                        });
+                    }
                     tray::TrayCmd::Quit => {
                         self.quitting = true;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1621,6 +1629,7 @@ impl GuiApp {
                 ui.label(RichText::new("à augmenter si le panneau chevauche le bouton Widgets ou les icônes").color(TEXT_DIM).size(12.0));
             });
             ui.checkbox(&mut n.show_progress, "Ligne de progression sous le panneau");
+            ui.checkbox(&mut n.show_visualizer, "Visualiseur audio").on_hover_text("Barres animées derrière le panneau, d'après le son que joue l'ordinateur.");
         }
         if n != s.taskbar {
             self.mgr.update_overlay(|st| st.taskbar = n.clone());
@@ -1741,6 +1750,8 @@ impl GuiApp {
                 ui.end_row();
                 ui.checkbox(&mut n.show_lyrics, "Paroles");
                 ui.checkbox(&mut n.drag_anywhere, "Déplacer en maintenant le clic gauche");
+                ui.end_row();
+                ui.checkbox(&mut n.show_visualizer, "Visualiseur audio").on_hover_text("Barres animées au bas du panneau, d'après le son que joue l'ordinateur. Aussi dans le menu de l'icône de notification.");
                 ui.end_row();
             });
             if n != o {

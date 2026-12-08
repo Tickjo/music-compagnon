@@ -392,6 +392,18 @@ fn frame(ui: &mut egui::Ui, sh: &Shared) {
     let area = Rect::from_min_size(top + Vec2::new(0.0, panel_off), Vec2::new(wpt, H * k));
     let mut acts = Vec::new();
     draw(ui, area, k, &np, tex.as_ref(), env.light, s.taskbar.show_progress, &family, &mut acts);
+    let viz = s.taskbar.show_visualizer && np.playing;
+    if viz {
+        let lv = crate::visualizer::levels();
+        let pal = super::theme::get();
+        let acc = super::theme::c32(pal.accent_hi);
+        let bw = area.width() / crate::visualizer::BANDS as f32;
+        for (i, v) in lv.iter().enumerate() {
+            let bh = (area.height() * 0.45 * v).max(1.0);
+            let r = Rect::from_min_size(Pos2::new(area.left() + i as f32 * bw + 0.5, area.bottom() - bh), Vec2::new((bw - 1.0).max(1.0), bh));
+            ui.painter().rect_filled(r, 1.0, Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 120));
+        }
+    }
     if let Some(p) = anim {
         let (alpha, _) = announce_curve(p);
         let card = Rect::from_min_size(top, Vec2::new(wpt, ANNOUNCE_H * k));
@@ -401,7 +413,7 @@ fn frame(ui: &mut egui::Ui, sh: &Shared) {
         });
         ctx.request_repaint_after(Duration::from_millis(16));
     } else {
-        ctx.request_repaint_after(Duration::from_millis(if np.playing { 250 } else { 500 }));
+        ctx.request_repaint_after(Duration::from_millis(if viz { 33 } else if np.playing { 250 } else { 500 }));
     }
     apply(sh, &ctx, acts);
 }

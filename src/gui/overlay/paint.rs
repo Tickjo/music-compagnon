@@ -510,6 +510,16 @@ pub fn draw(ui: &mut egui::Ui, origin: Pos2, sc: f32, size: (f32, f32), al: f32,
     if inp.cfg.show_lyrics && matches!(inp.cfg.style, OverlayStyle::Classic | OverlayStyle::Extended | OverlayStyle::Modern) {
         lyrics_strip(&mut cv, &ctx);
     }
+    if inp.cfg.show_visualizer && np.playing && !matches!(inp.cfg.style, OverlayStyle::Minimal) {
+        let lv = crate::visualizer::levels();
+        let (bw, gap) = (w as f32 / crate::visualizer::BANDS as f32, 1.0);
+        for (i, v) in lv.iter().enumerate() {
+            let x = i as f32 * bw;
+            let bh = (h as f32 * 0.30 * v).max(1.0);
+            let col = a3(cv.acc(x + bw / 2.0, h as f32), 0.40 * al);
+            cv.painter.rect_filled(cv.r(x + gap, h as f32 - bh, (bw - 2.0 * gap).max(1.0), bh), 1.0, col);
+        }
+    }
     let popup = (matches!(inp.cfg.style, OverlayStyle::Classic | OverlayStyle::Modern) && inp.cfg.show_buttons) || fx.vol_flashed || fx.vol.v > 0.01;
     if popup {
         volume_popup(&mut cv, fx, &ctx, out);

@@ -29,6 +29,8 @@ pub fn close_action(run_in_background: bool, tray_available: bool, quitting: boo
 pub enum TrayCmd {
     Open,
     Quit,
+    /// « Visualiseur audio » coché/décoché dans le menu de l'icône.
+    ToggleVisualizer,
 }
 
 /// Affiche et met au premier plan la fenêtre principale (même masquée).
@@ -51,7 +53,7 @@ pub struct Tray;
 
 #[cfg(not(windows))]
 impl Tray {
-    pub fn new(_ctx: &egui::Context, _icon: &egui::IconData, _hwnd: Option<usize>) -> Option<Self> {
+    pub fn new(_ctx: &egui::Context, _icon: &egui::IconData, _hwnd: Option<usize>, _visualizer: bool) -> Option<Self> {
         None // pas d'icône de notification en dehors de Windows : fermer la fenêtre quitte l'application
     }
 
@@ -65,7 +67,7 @@ mod imp {
     use super::TrayCmd;
     use eframe::egui;
     use std::sync::{Arc, Mutex};
-    use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+    use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem};
     use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
     unsafe extern "system" {
@@ -92,12 +94,14 @@ mod imp {
     }
 
     impl Tray {
-        pub fn new(ctx: &egui::Context, icon: &egui::IconData, hwnd: Option<usize>) -> Option<Self> {
+        pub fn new(ctx: &egui::Context, icon: &egui::IconData, hwnd: Option<usize>, visualizer: bool) -> Option<Self> {
             let queue: Arc<Mutex<Vec<TrayCmd>>> = Arc::default();
             let menu = Menu::new();
             let open = MenuItem::with_id("open", "Ouvrir Music Compagnon", true, None);
             let quit = MenuItem::with_id("quit", "Quitter", true, None);
+            let viz = CheckMenuItem::with_id("visualizer", "Visualiseur audio", true, visualizer, None);
             menu.append(&open).ok()?;
+            menu.append(&viz).ok()?;
             menu.append(&quit).ok()?;
             let img = Icon::from_rgba(icon.rgba.clone(), icon.width, icon.height).ok()?;
             let tray = TrayIconBuilder::new()
@@ -127,6 +131,10 @@ mod imp {
                 "open" => {
                     native_show(hwnd);
                     q.lock().unwrap().push(TrayCmd::Open);
+                    c.request_repaint();
+                }
+                "visualizer" => {
+                    q.lock().unwrap().push(TrayCmd::ToggleVisualizer);
                     c.request_repaint();
                 }
                 "quit" => {

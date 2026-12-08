@@ -1,6 +1,6 @@
 [package]
 name = "music-compagnon"
-version = "1.8.0"
+version = "1.9.0"
 edition = "2024"
 
 [dependencies]
@@ -29,6 +29,8 @@ tokio = { version = "1.54.1", features = ["full", "test-util"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["native-tls"] }
 tray-icon = { version = "0.26.1", default-features = false }
 tauri-winrt-notification = "0.8"
+# Capture du son joué par l'ordinateur (boucle WASAPI) pour le visualiseur audio
+cpal = { version = "0.15", default-features = false }
 # API Windows directes (registre, UI Automation) : plus aucun processus reg.exe / PowerShell lancé en cachette
 windows = { version = "0.62", default-features = false, features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Registry", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
 

@@ -87,6 +87,8 @@ pub struct Manager {
     lyrics_fetcher: Mutex<Option<crate::lyrics::Fetcher>>,
     /// Versions de paroles par morceau et choix mémorisé de l'utilisateur.
     pub lyrics_store: Arc<crate::lyrics::Store>,
+    /// Capture audio du visualiseur (active seulement si l'overlay ou la barre des tâches l'affiche).
+    pub visualizer: crate::visualizer::Capture,
     media_status: Arc<Mutex<MediaStatus>>,
     show_paused: Arc<std::sync::atomic::AtomicBool>,
     pub hotkeys: Arc<crate::hotkeys::HotkeyService>,
@@ -136,6 +138,7 @@ impl Manager {
             media_override: Mutex::new(None),
             lyrics_fetcher: Mutex::new(None),
             lyrics_store,
+            visualizer: crate::visualizer::Capture::new(),
             media_status: Arc::new(Mutex::new(MediaStatus::Off)),
             show_paused: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             hotkeys: Arc::new(crate::hotkeys::HotkeyService::default()),
@@ -661,6 +664,7 @@ impl Manager {
             discord: s.discord_enabled,
             sync: true,
         };
+        self.visualizer.set_active(s.visualizer_wanted());
         self.hub.set_flags(flags);
         self.hub.set_active(&s.active_platforms(), s.platform);
 

@@ -485,6 +485,8 @@ pub struct OverlayConfig {
     pub show_service: bool,
     /// Ligne de paroles en cours sous le lecteur (si des paroles synchronisées existent).
     pub show_lyrics: bool,
+    /// Visualiseur audio : barres animées au bas du panneau (analyse du son joué par l'ordinateur).
+    pub show_visualizer: bool,
     /// Les boutons de l'overlay réagissent à la souris. Par défaut les clics le traversent (il ne gêne ni jeu ni application).
     pub clickable: bool,
     /// Glisser l'overlay à tout moment en maintenant le clic gauche dessus (il capte alors les clics sur son panneau).
@@ -519,6 +521,7 @@ impl Default for OverlayConfig {
             show_buttons: true,
             show_service: true,
             show_lyrics: true,
+            show_visualizer: false,
             clickable: true,
             drag_anywhere: true,
             font: String::new(),
@@ -559,11 +562,13 @@ pub struct TaskbarConfig {
     pub offset: u32,
     /// Fine ligne de progression sous le panneau.
     pub show_progress: bool,
+    /// Visualiseur audio derrière le panneau.
+    pub show_visualizer: bool,
 }
 
 impl Default for TaskbarConfig {
     fn default() -> Self {
-        Self { side: TaskbarSide::Left, offset: 12, show_progress: true }
+        Self { side: TaskbarSide::Left, offset: 12, show_progress: true, show_visualizer: false }
     }
 }
 
@@ -575,6 +580,11 @@ impl TaskbarConfig {
 }
 
 impl Settings {
+    /// Le visualiseur audio est-il demandé quelque part (overlay ou barre des tâches) ?
+    pub fn visualizer_wanted(&self) -> bool {
+        (self.overlay_enabled && self.overlay.show_visualizer) || (self.taskbar_enabled && self.taskbar.show_visualizer)
+    }
+
     /// Type d'activité Discord de la plateforme (valeurs valides : 0, 2, 3).
     pub fn activity_type_for(&self, p: Platform) -> u8 {
         let t = self.discord_activity_types.get(p.id()).copied().unwrap_or(self.discord_activity_type);
