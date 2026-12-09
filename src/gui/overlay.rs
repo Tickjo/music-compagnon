@@ -108,28 +108,28 @@ pub fn now_playing(v: &View) -> Option<NowPlaying> {
 /// Message affiché quand aucune musique n'est détectée (équivalent du `ConnectionStatus` du mod).
 pub fn status_of(v: &View) -> Status {
     if !v.flags.running {
-        Status { text: "Services arrêtés".into(), ok: false }
+        Status { text: crate::i18n::ts("Services arrêtés").into(), ok: false }
     } else if v.status.extensions == 0 {
-        Status { text: "Extension Brave non connectée".into(), ok: false }
+        Status { text: crate::i18n::ts("Extension Brave non connectée").into(), ok: false }
     } else if v.state.is_none() {
         let names: Vec<&str> = v.active.iter().map(|p| p.label()).collect();
         let text = match names.as_slice() {
-            [] => "Aucune plateforme activée".to_string(),
-            [one] => format!("Ouvre {one} dans Brave"),
-            many => format!("Ouvre {} dans Brave", many.join(" ou ")),
+            [] => crate::i18n::ts("Aucune plateforme activée").to_string(),
+            [one] => crate::i18n::tr(&format!("Ouvre {one} dans Brave")),
+            many => crate::i18n::tr(&format!("Ouvre {} dans Brave", many.join(" ou "))),
         };
         Status { text, ok: false }
     } else {
-        Status { text: "Connecté".into(), ok: true }
+        Status { text: crate::i18n::ts("Connecté").into(), ok: true }
     }
 }
 
 /// Exemple affiché dans l'aperçu des réglages quand rien ne joue.
 pub fn sample() -> NowPlaying {
     NowPlaying {
-        title: "Titre d'exemple".into(),
-        artist: "Artiste".into(),
-        album: "Album".into(),
+        title: crate::i18n::ts("Titre d'exemple").into(),
+        artist: crate::i18n::ts("Artiste").into(),
+        album: crate::i18n::ts("Album").into(),
         cover: None,
         playing: true,
         position: 83.0,
@@ -137,7 +137,7 @@ pub fn sample() -> NowPlaying {
         volume: 0.6,
         can_volume: true,
         can_seek: true,
-        lyric: Some("Des paroles s'affichent ici".into()),
+        lyric: Some(crate::i18n::ts("Des paroles s'affichent ici").into()),
         service: "Deezer",
         rate: 1.0,
     }
@@ -630,7 +630,7 @@ fn move_ui(ui: &mut egui::Ui, sh: &Shared, s: &Settings, g: &Geometry, origin: P
     let p = ui.painter();
     p.rect_filled(tb, CornerRadius::same(6), super::theme::c32(pal.bg));
     p.rect_stroke(tb, CornerRadius::same(6), Stroke::new(1.0, super::theme::c32(pal.border)), StrokeKind::Inside);
-    p.text(Pos2::new(tb.left() + 8.0, tb.center().y), Align2::LEFT_CENTER, "Glisse l'overlay", FontId::proportional(12.0), Color32::from_gray(190));
+    p.text(Pos2::new(tb.left() + 8.0, tb.center().y), Align2::LEFT_CENTER, crate::i18n::ts("Glisse l'overlay"), FontId::proportional(12.0), Color32::from_gray(190));
     let btn = |ui: &mut egui::Ui, x: f32, w: f32, label: &str, id: &str, primary: bool| -> bool {
         let r = Rect::from_min_size(Pos2::new(x, tb.top() + 3.0), Vec2::new(w, tb.height() - 6.0));
         let resp = ui.interact(r, ui.scope_id().with(id), Sense::click());
@@ -646,10 +646,10 @@ fn move_ui(ui: &mut egui::Ui, sh: &Shared, s: &Settings, g: &Geometry, origin: P
         ui.painter().text(r.center(), Align2::CENTER_CENTER, label, FontId::proportional(12.0), fg);
         resp.clicked()
     };
-    if btn(ui, tb.right() - 70.0 - 6.0, 70.0, "Terminé", "ov-done", true) {
+    if btn(ui, tb.right() - 70.0 - 6.0, 70.0, crate::i18n::ts("Terminé"), "ov-done", true) {
         sh.moving.store(false, Ordering::SeqCst);
     }
-    if btn(ui, tb.right() - 70.0 - 6.0 - 92.0 - 4.0, 92.0, "Réinitialiser", "ov-reset", false) {
+    if btn(ui, tb.right() - 70.0 - 6.0 - 92.0 - 4.0, 92.0, crate::i18n::ts("Réinitialiser"), "ov-reset", false) {
         sh.mgr.update_overlay(|s| {
             s.overlay.position = OverlayPosition::TopRight;
             s.overlay.pos_x = 1.0;

@@ -841,8 +841,8 @@ impl Hub {
         }
         match Self::route(&g, &mut msg) {
             Ok(()) => {}
-            Err("extension_offline") => return Err("Brave non connecté"),
-            Err("unsupported_platform") => return Err("Deezer n'est pas activé"),
+            Err("extension_offline") => return Err(crate::i18n::ts("Brave non connecté")),
+            Err("unsupported_platform") => return Err(crate::i18n::ts("Deezer n'est pas activé")),
             Err(e) => return Err(e),
         }
         Self::deliver(&g, &msg);

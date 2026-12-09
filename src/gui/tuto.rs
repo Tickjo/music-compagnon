@@ -11,10 +11,10 @@ fn step_head(ui: &mut egui::Ui, n: &str, text: &str, done: Option<bool>) {
         ui.label(RichText::new(text).size(17.0).strong().color(Color32::WHITE));
         match done {
             Some(true) => {
-                ui.label(RichText::new("✔ fait").color(GREEN).strong());
+                ui.label(RichText::new(crate::i18n::tr("✔ fait")).color(GREEN).strong());
             }
             Some(false) => {
-                ui.label(RichText::new("à faire").color(TEXT_DIM));
+                ui.label(RichText::new(crate::i18n::tr("à faire")).color(TEXT_DIM));
             }
             None => {}
         }
@@ -31,10 +31,10 @@ fn dim(ui: &mut egui::Ui, text: &str) {
 
 impl GuiApp {
     pub(super) fn tuto(&mut self, ui: &mut egui::Ui, view: &View) {
-        title(ui, "Tuto d'installation");
-        dim(ui, "Les mêmes écrans que l'assistant de première installation. Les options (mod Minecraft, Stream Deck) sont facultatives.");
+        title(ui, crate::i18n::ts("Tuto d'installation"));
+        dim(ui, crate::i18n::ts("Les mêmes écrans que l'assistant de première installation. Les options (mod Minecraft, Stream Deck) sont facultatives."));
         ui.add_space(4.0);
-        if ui.button("Relancer l'assistant de première installation").clicked() {
+        if ui.button(crate::i18n::tr("Relancer l'assistant de première installation")).clicked() {
             self.wiz_sub = None;
             self.mgr.update_overlay(|s| s.setup_step = 0);
         }
@@ -53,16 +53,16 @@ impl GuiApp {
 
         card(ui, |ui| {
             step_head(ui, "i", "Discord", Some(view.status.discord));
-            line(ui, "Lance l'application Discord sur ton PC (pas la version web), puis dans Paramètres → Confidentialité de l'activité, active « Partager mon activité détectée ». Lance une musique : ton statut se met à jour en quelques secondes.");
+            line(ui, crate::i18n::ts("Lance l'application Discord sur ton PC (pas la version web), puis dans Paramètres → Confidentialité de l'activité, active « Partager mon activité détectée ». Lance une musique : ton statut se met à jour en quelques secondes."));
         });
         ui.add_space(10.0);
 
         card(ui, |ui| {
-            step_head(ui, "?", "Ça ne marche pas ?", None);
-            line(ui, "• « Port déjà utilisé » : une autre instance de Music Compagnon est ouverte. Ferme-la puis clique sur « Réessayer ».");
-            line(ui, "• Extension non connectée : vérifie que le jeton collé est le bon (étape 2).");
-            line(ui, "• Pas de statut Discord : Discord de bureau ouvert ? « Discord Rich Presence » sur ON ?");
-            line(ui, "• L'onglet « Journal » explique ce qui se passe ; tu peux en copier le contenu pour demander de l'aide.");
+            step_head(ui, "?", crate::i18n::ts("Ça ne marche pas ?"), None);
+            line(ui, crate::i18n::ts("• « Port déjà utilisé » : une autre instance de Music Compagnon est ouverte. Ferme-la puis clique sur « Réessayer »."));
+            line(ui, crate::i18n::ts("• Extension non connectée : vérifie que le jeton collé est le bon (étape 2)."));
+            line(ui, crate::i18n::ts("• Pas de statut Discord : Discord de bureau ouvert ? « Discord Rich Presence » sur ON ?"));
+            line(ui, crate::i18n::ts("• L'onglet « Journal » explique ce qui se passe ; tu peux en copier le contenu pour demander de l'aide."));
         });
     }
 }

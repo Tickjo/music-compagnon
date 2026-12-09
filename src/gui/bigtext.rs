@@ -107,7 +107,7 @@ impl BigLyrics {
             })
             .unwrap_or(0.0);
         let Some(lines) = lines else {
-            painter.text(rect.center(), Align2::CENTER_CENTER, "Pas de paroles synchronisées pour ce morceau.", FontId::proportional((h * 0.05).clamp(14.0, 36.0)), Color32::from_white_alpha(130));
+            painter.text(rect.center(), Align2::CENTER_CENTER, crate::i18n::ts("Pas de paroles synchronisées pour ce morceau."), FontId::proportional((h * 0.05).clamp(14.0, 36.0)), Color32::from_white_alpha(130));
             self.controls(ui, rect, full);
             return;
         };
@@ -158,7 +158,7 @@ impl BigLyrics {
         ui.painter().text(
             Pos2::new(rect.center().x, rect.bottom() - 14.0),
             Align2::CENTER_CENTER,
-            if full { "Échap : quitter le plein écran" } else { "F11 ou double-clic : plein écran  ·  Échap : fermer" },
+            if full { crate::i18n::ts("Échap : quitter le plein écran") } else { crate::i18n::ts("F11 ou double-clic : plein écran  ·  Échap : fermer") },
             FontId::proportional(12.0),
             Color32::from_white_alpha(70),
         );

@@ -6,7 +6,7 @@ pub const APP_ID: &str = "MusicCompagnon.App";
 
 /// Texte de la notification annonçant une mise à jour.
 pub fn update_text(version: &str) -> (String, String) {
-    ("Mise à jour disponible".to_string(), format!("Music Compagnon {version} est prêt à être installé. Ouvre l'application pour l'installer."))
+    ("Mise à jour disponible".to_string(), crate::i18n::tr(&format!("Music Compagnon {version} est prêt à être installé. Ouvre l'application pour l'installer.")))
 }
 
 /// Affiche une notification (sans bloquer : elle est envoyée depuis un fil dédié). Les échecs sont seulement journalisés.
@@ -44,7 +44,7 @@ mod win {
         let err = unsafe {
             RegSetKeyValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), REG_SZ.0, Some(data.as_ptr().cast()), (data.len() * 2) as u32)
         };
-        if err.0 == 0 { Ok(()) } else { Err(format!("enregistrement de l'application refusé (code {})", err.0)) }
+        if err.0 == 0 { Ok(()) } else { Err(crate::i18n::tr(&format!("enregistrement de l'application refusé (code {})", err.0))) }
     }
 
     pub fn toast(title: &str, body: &str) -> Result<(), String> {

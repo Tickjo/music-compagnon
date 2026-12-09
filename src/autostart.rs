@@ -81,6 +81,28 @@ pub fn set(_enabled: bool) -> Result<(), String> {
     Err("disponible uniquement sous Windows".into())
 }
 
+/// Langue écrite par l'installateur (valeur `Language` de `HKCU\\Software\\MusicCompagnon` : « french » ou « english »).
+#[cfg(windows)]
+pub fn installer_language() -> Option<String> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::PCWSTR;
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let (key, name) = (wide(r"Software\MusicCompagnon"), wide("Language"));
+    let mut buf = [0u16; 32];
+    let mut len = std::mem::size_of_val(&buf) as u32;
+    let err = unsafe { RegGetValueW(HKEY_CURRENT_USER, PCWSTR(key.as_ptr()), PCWSTR(name.as_ptr()), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len as *mut u32)) };
+    if err.0 != 0 {
+        return None;
+    }
+    let n = (len as usize / 2).min(buf.len());
+    Some(String::from_utf16_lossy(&buf[..n]).trim_end_matches('\0').to_string())
+}
+
+#[cfg(not(windows))]
+pub fn installer_language() -> Option<String> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

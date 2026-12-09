@@ -74,6 +74,11 @@ fn main() {
         let _ = config::save_settings(&dir, &settings);
     }
     music_compagnon::autostart::refresh(settings.launch_with_windows);
+    music_compagnon::i18n::set(music_compagnon::i18n::initial(
+        settings.language,
+        music_compagnon::autostart::installer_language().as_deref(),
+        music_compagnon::i18n::system_locale().as_deref(),
+    ));
 
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("runtime tokio");
     let mgr = Manager::new(rt.handle().clone(), dir.clone(), bridge, settings);

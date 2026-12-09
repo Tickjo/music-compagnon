@@ -97,9 +97,9 @@ mod imp {
         pub fn new(ctx: &egui::Context, icon: &egui::IconData, hwnd: Option<usize>, visualizer: bool) -> Option<Self> {
             let queue: Arc<Mutex<Vec<TrayCmd>>> = Arc::default();
             let menu = Menu::new();
-            let open = MenuItem::with_id("open", "Ouvrir Music Compagnon", true, None);
-            let quit = MenuItem::with_id("quit", "Quitter", true, None);
-            let viz = CheckMenuItem::with_id("visualizer", "Visualiseur audio", true, visualizer, None);
+            let open = MenuItem::with_id("open", crate::i18n::ts("Ouvrir Music Compagnon"), true, None);
+            let quit = MenuItem::with_id("quit", crate::i18n::ts("Quitter"), true, None);
+            let viz = CheckMenuItem::with_id("visualizer", crate::i18n::ts("Visualiseur audio"), true, visualizer, None);
             menu.append(&open).ok()?;
             menu.append(&viz).ok()?;
             menu.append(&quit).ok()?;

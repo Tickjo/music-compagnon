@@ -445,7 +445,7 @@ pub enum Icon {
 }
 
 fn artist_of(np: &NowPlaying) -> String {
-    if np.artist.trim().is_empty() { "Artiste inconnu".to_string() } else { np.artist.clone() }
+    if np.artist.trim().is_empty() { crate::i18n::ts("Artiste inconnu").to_string() } else { np.artist.clone() }
 }
 
 fn vol_icon(np: &NowPlaying) -> Icon {
@@ -801,7 +801,7 @@ fn extended(cv: &mut Canvas, fx: &mut Fx, c: &Ctx, out: &mut Vec<Act>) {
         let t = cv.fit(&np.album, max_w as f32);
         cv.text(text_x as f32, ty as f32, &t, a3(ALBUM, tal));
     }
-    let state = if np.playing { "En lecture" } else { "En pause" };
+    let state = if np.playing { crate::i18n::ts("En lecture") } else { crate::i18n::ts("En pause") };
     let t = cv.fit(state, max_w as f32);
     cv.text(text_x as f32, 46.0, &t, a3(if np.playing { cv.hi(text_x as f32, 46.0) } else { MUTED }, c.al));
     if cfg.show_buttons {

@@ -177,6 +177,8 @@ pub struct Settings {
     pub theme_blur: bool,
     /// Historique d'écoute local (voir `history`).
     pub history_enabled: bool,
+    /// Langue de l'interface choisie (None = pas encore choisie : langue de l'installateur, sinon celle du système, sinon français).
+    pub language: Option<crate::i18n::Lang>,
     pub theme_mode: ColorMode,
     pub theme_color2: ColorPreset,
     pub theme_hue2: f32,
@@ -279,16 +281,16 @@ impl ColorPreset {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Violet => "Violet",
-            Self::Blue => "Bleu",
-            Self::Cyan => "Cyan",
-            Self::Green => "Vert",
-            Self::Yellow => "Jaune",
-            Self::Orange => "Orange",
-            Self::Red => "Rouge",
-            Self::Pink => "Rose",
-            Self::White => "Blanc",
-            Self::Custom => "Personnalisée",
+            Self::Violet => crate::i18n::ts("Violet"),
+            Self::Blue => crate::i18n::ts("Bleu"),
+            Self::Cyan => crate::i18n::ts("Cyan"),
+            Self::Green => crate::i18n::ts("Vert"),
+            Self::Yellow => crate::i18n::ts("Jaune"),
+            Self::Orange => crate::i18n::ts("Orange"),
+            Self::Red => crate::i18n::ts("Rouge"),
+            Self::Pink => crate::i18n::ts("Rose"),
+            Self::White => crate::i18n::ts("Blanc"),
+            Self::Custom => crate::i18n::ts("Personnalisée"),
         }
     }
 
@@ -352,13 +354,13 @@ impl OverlayPosition {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::TopLeft => "Haut gauche",
-            Self::TopCenter => "Haut centre",
-            Self::TopRight => "Haut droite",
-            Self::BottomLeft => "Bas gauche",
-            Self::BottomCenter => "Bas centre",
-            Self::BottomRight => "Bas droite",
-            Self::Custom => "Libre",
+            Self::TopLeft => crate::i18n::ts("Haut gauche"),
+            Self::TopCenter => crate::i18n::ts("Haut centre"),
+            Self::TopRight => crate::i18n::ts("Haut droite"),
+            Self::BottomLeft => crate::i18n::ts("Bas gauche"),
+            Self::BottomCenter => crate::i18n::ts("Bas centre"),
+            Self::BottomRight => crate::i18n::ts("Bas droite"),
+            Self::Custom => crate::i18n::ts("Libre"),
         }
     }
 }
@@ -394,10 +396,10 @@ impl ColorMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Solid => "Couleur unie",
-            Self::Gradient => "Dégradé de couleur",
-            Self::Rainbow => "Arc en ciel",
-            Self::Cover => "Couleur de la pochette",
+            Self::Solid => crate::i18n::ts("Couleur unie"),
+            Self::Gradient => crate::i18n::ts("Dégradé de couleur"),
+            Self::Rainbow => crate::i18n::ts("Arc en ciel"),
+            Self::Cover => crate::i18n::ts("Couleur de la pochette"),
         }
     }
 }
@@ -418,8 +420,8 @@ impl GradientDir {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Vertical => "Haut / bas",
-            Self::Horizontal => "Gauche / droite",
+            Self::Vertical => crate::i18n::ts("Haut / bas"),
+            Self::Horizontal => crate::i18n::ts("Gauche / droite"),
         }
     }
 }
@@ -440,11 +442,11 @@ impl OverlayStyle {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Compact => "Compact",
-            Self::Minimal => "Minimaliste",
-            Self::Classic => "Classique",
-            Self::Extended => "Étendu",
-            Self::Modern => "Moderne",
+            Self::Compact => crate::i18n::ts("Compact"),
+            Self::Minimal => crate::i18n::ts("Minimaliste"),
+            Self::Classic => crate::i18n::ts("Classique"),
+            Self::Extended => crate::i18n::ts("Étendu"),
+            Self::Modern => crate::i18n::ts("Moderne"),
         }
     }
 }
@@ -655,6 +657,7 @@ impl Default for Settings {
             last_seen_version: String::new(),
             theme_blur: false,
             history_enabled: true,
+            language: None,
             theme_mode: ColorMode::Solid,
             theme_color2: ColorPreset::Pink,
             theme_hue2: 0.9,

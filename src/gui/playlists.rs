@@ -54,20 +54,20 @@ pub struct Playlists {
 /// Messages d'erreur : mêmes textes que le mod (`musicoverlay.error.*`).
 fn explain(code: &str) -> String {
     match code {
-        "gw_unavailable" => "Accès aux playlists indisponible",
-        "queue_unavailable" => "Liste de lecture indisponible (le lecteur Deezer ne l'expose pas)",
-        "no_player" => "Lecteur Deezer introuvable",
-        "no_deezer_tab" => "Aucun onglet Deezer ouvert dans Brave",
-        "tab_unreachable" => "Onglet Deezer injoignable (recharge-le)",
-        "timeout" => "Pas de réponse (délai dépassé)",
-        "invalid_command" => "Commande refusée par Music Compagnon",
-        "track_not_found_on_page" => "Titre introuvable sur la page Deezer",
-        "track_not_found_in_playlist" => "Titre introuvable dans cette playlist",
-        "track_not_started" => "Le titre ne s'est pas lancé",
-        "player_api_failed" => "Deezer a ignoré la demande de lecture",
-        "no_page_api" => "Lecteur Deezer non exposé par la page (rien n'a été modifié)",
-        "busy" => "Un autre titre est déjà en cours de lancement",
-        other => return format!("Erreur : {other}"),
+        "gw_unavailable" => crate::i18n::ts("Accès aux playlists indisponible"),
+        "queue_unavailable" => crate::i18n::ts("Liste de lecture indisponible (le lecteur Deezer ne l'expose pas)"),
+        "no_player" => crate::i18n::ts("Lecteur Deezer introuvable"),
+        "no_deezer_tab" => crate::i18n::ts("Aucun onglet Deezer ouvert dans Brave"),
+        "tab_unreachable" => crate::i18n::ts("Onglet Deezer injoignable (recharge-le)"),
+        "timeout" => crate::i18n::ts("Pas de réponse (délai dépassé)"),
+        "invalid_command" => crate::i18n::ts("Commande refusée par Music Compagnon"),
+        "track_not_found_on_page" => crate::i18n::ts("Titre introuvable sur la page Deezer"),
+        "track_not_found_in_playlist" => crate::i18n::ts("Titre introuvable dans cette playlist"),
+        "track_not_started" => crate::i18n::ts("Le titre ne s'est pas lancé"),
+        "player_api_failed" => crate::i18n::ts("Deezer a ignoré la demande de lecture"),
+        "no_page_api" => crate::i18n::ts("Lecteur Deezer non exposé par la page (rien n'a été modifié)"),
+        "busy" => crate::i18n::ts("Un autre titre est déjà en cours de lancement"),
+        other => return crate::i18n::tr(&format!("Erreur : {other}")),
     }
     .into()
 }
@@ -266,7 +266,7 @@ impl Playlists {
         // réessayer
         let r = hit(ui, "retry", PW - 100.0, 8.0, 66.0, 18.0);
         g.rrect(PW - 100.0, 8.0, 66.0, 18.0, 9.0, if !supported { a(pal.panel_hi, 0.5) } else if r.hovered() { a(pal.border, 1.0) } else { a(pal.panel_hi, 1.0) });
-        g.text_c(PW - 67.0, 13.0, "Réessayer", a(MUTED, if supported { 1.0 } else { 0.5 }));
+        g.text_c(PW - 67.0, 13.0, crate::i18n::ts("Réessayer"), a(MUTED, if supported { 1.0 } else { 0.5 }));
         retry |= supported && r.clicked();
         // aléatoire (bouton principal)
         let sel_id = st.selected.clone();
@@ -274,12 +274,12 @@ impl Playlists {
         let r = hit(ui, "shuffle", PW - 186.0, 8.0, 80.0, 18.0);
         let fill = if can_shuffle { if r.hovered() { a(pal.accent_hi, 1.0) } else { a(pal.accent, 1.0) } } else { a(pal.panel_hi, 0.5) };
         g.rrect(PW - 186.0, 8.0, 80.0, 18.0, 9.0, fill);
-        g.text_c(PW - 146.0, 13.0, "Aléatoire", if can_shuffle { a(pal.on_accent, 1.0) } else { a(MUTED, 0.5) });
+        g.text_c(PW - 146.0, 13.0, crate::i18n::ts("Aléatoire"), if can_shuffle { a(pal.on_accent, 1.0) } else { a(MUTED, 0.5) });
         shuffle |= can_shuffle && r.clicked();
 
         // ── message unique quand Deezer n'est pas utilisable ─────────────────────────────────────────────────────────────
         if !supported {
-            let msg = if !deezer { "Uniquement disponible pour Deezer" } else { "Extension Brave non connectée" };
+            let msg = if !deezer { crate::i18n::ts("Uniquement disponible pour Deezer") } else { crate::i18n::ts("Extension Brave non connectée") };
             g.text_c(PW / 2.0, PH / 2.0 - 4.0, msg, a(MUTED, 1.0));
             return closed;
         }
@@ -319,7 +319,7 @@ impl Playlists {
         let playlists = if retry { None } else { playlists };
         let mut entries: Option<Vec<(String, String, Option<String>, u64)>> = None;
         if let Some(list) = playlists.as_ref().and_then(Value::as_array) {
-            let mut v = vec![(QUEUE_ID.to_string(), "Liste de lecture actuelle".to_string(), None, 0u64)];
+            let mut v = vec![(QUEUE_ID.to_string(), crate::i18n::ts("Liste de lecture actuelle").to_string(), None, 0u64)];
             v.extend(list.iter().map(|p| {
                 let c = s(p, "cover");
                 (s(p, "id"), s(p, "title"), (!c.is_empty()).then_some(c), p.get("count").and_then(Value::as_u64).unwrap_or(0))
@@ -361,13 +361,13 @@ impl Playlists {
                     draw_cover(&g, &ctx, &self.covers, cover.as_deref(), lx + 5.0, ry + 1.0, 22.0);
                     if cover.is_none() {
                         g.rrect(lx + 5.0, ry + 1.0, 22.0, 22.0, 3.0, a(pal.panel_hi, 1.0));
-                        let special = id == QUEUE_ID || title == "Titres favoris";
+                        let special = id == QUEUE_ID || title == crate::i18n::ts("Titres favoris");
                         g.note(lx + 16.0, ry + 12.0, 9.0, a(if special { accent } else { MUTED }, 1.0));
                     }
                     let t = g.fit(title, LEFT_W - 40.0);
                     g.text(lx + 32.0, ry + 3.0, &t, a(TEXT, 1.0));
                     if *count > 0 {
-                        g.text(lx + 32.0, ry + 13.0, &format!("{count} titres"), a(MUTED, 1.0));
+                        g.text(lx + 32.0, ry + 13.0, &crate::i18n::tr(&format!("{count} titres")), a(MUTED, 1.0));
                     }
                     if r.clicked() {
                         st.selected = Some(id.clone());
@@ -384,7 +384,7 @@ impl Playlists {
         g.rrect(rx, list_top, rw, list_h, 6.0, panel);
         let sel_id = st.selected.clone();
         match &sel_id {
-            None => g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, "Choisis une playlist", a(MUTED, 1.0)),
+            None => g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, crate::i18n::ts("Choisis une playlist"), a(MUTED, 1.0)),
             Some(sel) => {
                 let tracks = self.mgr.hub.gui_tracks(sel);
                 let t_stale = st.tracks_req.get(sel).is_none_or(|r| r.1.elapsed() > RETRY);
@@ -398,7 +398,7 @@ impl Playlists {
                 }
                 match tracks.as_ref().and_then(Value::as_array) {
                     None => draw_loading(&g, ui, rx, list_top, rw, list_top, list_bot, tr_err.as_deref(), pal.accent),
-                    Some(items) if items.is_empty() => g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, "Cette playlist est vide", a(MUTED, 1.0)),
+                    Some(items) if items.is_empty() => g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, crate::i18n::ts("Cette playlist est vide"), a(MUTED, 1.0)),
                     Some(items) => {
                         let now = view.state.clone();
                         let rows = (list_h / ROW_TR).floor().max(1.0) as usize;
@@ -496,7 +496,7 @@ fn draw_loading(g: &G, ui: &egui::Ui, x: f32, _y: f32, w: f32, top: f32, bot: f3
                 let p = c + Vec2::new(ang.cos(), ang.sin()) * 6.0 * g.k;
                 g.p.circle_filled(p, 1.3 * g.k, a(accent, 0.15 + 0.85 * (n as f32 / 8.0)));
             }
-            g.text_c(x + w / 2.0, cy + 6.0 + 8.0, "Chargement…", a(MUTED, 1.0));
+            g.text_c(x + w / 2.0, cy + 6.0 + 8.0, crate::i18n::ts("Chargement…"), a(MUTED, 1.0));
         }
     }
 }

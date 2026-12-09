@@ -155,14 +155,18 @@ impl GuiApp {
             ui.add(egui::Image::new(&self.logo).fit_to_exact_size(Vec2::splat(54.0)));
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new("Bienvenue dans Music Compagnon").size(26.0).strong().color(Color32::WHITE));
-                ui.label(RichText::new("Configuration de départ.").color(TEXT_DIM));
+                ui.label(RichText::new(crate::i18n::tr("Bienvenue dans Music Compagnon")).size(26.0).strong().color(Color32::WHITE));
+                ui.label(RichText::new(crate::i18n::tr("Configuration de départ.")).color(TEXT_DIM));
             });
         });
+        if step == SCREEN_EXTENSION {
+            ui.add_space(8.0);
+            self.language_picker(ui);
+        }
         ui.add_space(12.0);
         card(ui, |ui| {
             ui.horizontal(|ui| {
-                for (i, label) in ["Installer l'extension", "Connecter l'extension", "Options facultatives", "Terminé"].iter().enumerate() {
+                for (i, label) in [crate::i18n::ts("Installer l'extension"), crate::i18n::ts("Connecter l'extension"), crate::i18n::ts("Options facultatives"), crate::i18n::ts("Terminé")].iter().enumerate() {
                     pill(ui, i, label, pill_state(i as u8, step));
                     ui.add_space(18.0);
                 }
@@ -180,15 +184,15 @@ impl GuiApp {
     pub(super) fn flow_banners(&mut self, ui: &mut egui::Ui, view: &View) {
         if let Some(err) = &view.bridge_error {
             ui.label(RichText::new(format!("⚠ {err}")).color(RED));
-            if ui.button("Réessayer").clicked() {
+            if ui.button(crate::i18n::tr("Réessayer")).clicked() {
                 self.mgr.reapply();
             }
             ui.add_space(6.0);
         }
         if !view.flags.running {
             card(ui, |ui| {
-                ui.label(RichText::new("Les services sont arrêtés : l'extension ne pourra pas se connecter.").color(RED));
-                if ui.button("Démarrer les services").clicked() {
+                ui.label(RichText::new(crate::i18n::tr("Les services sont arrêtés : l'extension ne pourra pas se connecter.")).color(RED));
+                if ui.button(crate::i18n::tr("Démarrer les services")).clicked() {
                     self.mgr.set_running(true);
                 }
             });
@@ -212,34 +216,34 @@ impl GuiApp {
         let any = self.mod_done(view) || self.deck_done(view);
         ui.horizontal(|ui| match (step, sub) {
             (SCREEN_OPTIONS, Some(_)) => {
-                if ui.button("← Retour").clicked() {
+                if ui.button(crate::i18n::tr("← Retour")).clicked() {
                     act = Some(Act::Sub(None));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add(primary("Terminé")).clicked() {
+                    if ui.add(primary(crate::i18n::ts("Terminé"))).clicked() {
                         act = Some(Act::Sub(None));
                     }
                 });
             }
             _ => {
-                if step > SCREEN_EXTENSION && ui.button("← Précédent").clicked() {
+                if step > SCREEN_EXTENSION && ui.button(crate::i18n::tr("← Précédent")).clicked() {
                     act = Some(Act::Goto(step - 1));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| match step {
                     SCREEN_EXTENSION | SCREEN_LINK => {
-                        if ui.add(primary("Suivant →")).clicked() {
+                        if ui.add(primary(crate::i18n::ts("Suivant →"))).clicked() {
                             act = Some(Act::Goto(step + 1));
                         }
                     }
                     SCREEN_OPTIONS => {
                         // « Ignorer » : le setup est terminé, les options restent activables plus tard
-                        if ui.add(primary(if any { "Suivant →" } else { "Ignorer" })).clicked() {
+                        if ui.add(primary(if any { "Suivant →" } else { crate::i18n::ts("Ignorer") })).clicked() {
                             act = Some(Act::Goto(SCREEN_END));
                         }
-                        ui.label(RichText::new("activable plus tard").color(TEXT_DIM).size(13.0));
+                        ui.label(RichText::new(crate::i18n::tr("activable plus tard")).color(TEXT_DIM).size(13.0));
                     }
                     _ => {
-                        if ui.add(primary("Terminer")).clicked() {
+                        if ui.add(primary(crate::i18n::ts("Terminer"))).clicked() {
                             act = Some(Act::Finish);
                         }
                     }
@@ -271,9 +275,9 @@ impl GuiApp {
             (SCREEN_OPTIONS, None) => self.screen_options(ui, view),
             _ => {
                 card(ui, |ui| {
-                    heading(ui, "Terminé");
+                    heading(ui, crate::i18n::ts("Terminé"));
                     ui.add_space(6.0);
-                    ui.label(RichText::new("Setup terminé, vous pouvez maintenant profiter de Music Compagnon :)").size(17.0).color(GREEN));
+                    ui.label(RichText::new(crate::i18n::tr("Setup terminé, vous pouvez maintenant profiter de Music Compagnon :)")).size(17.0).color(GREEN));
                 });
                 None
             }
@@ -284,69 +288,69 @@ impl GuiApp {
         let planned = extension_pack::planned_extension_dir(self.mgr.dir());
         let shown = self.wiz_ext_path.clone().unwrap_or(planned);
         card(ui, |ui| {
-            heading(ui, "Installer l'extension dans le navigateur");
+            heading(ui, crate::i18n::ts("Installer l'extension dans le navigateur"));
             ui.add_space(6.0);
-            line(ui, "a) Clique sur « Télécharger l'extension »");
-            if ui.button("Télécharger l'extension").clicked() {
+            line(ui, crate::i18n::ts("a) Clique sur « Télécharger l'extension »"));
+            if ui.button(crate::i18n::tr("Télécharger l'extension")).clicked() {
                 self.notice = Some(match extension_pack::export_for_user(self.mgr.dir()) {
                     Ok(p) => {
                         let _ = extension_pack::open_folder(&p);
                         self.wiz_ext_path = Some(p.clone());
                         self.mgr.set_extension_dir(Some(p.display().to_string()));
-                        (format!("Extension téléchargée dans : {}", p.display()), false)
+                        (crate::i18n::tr(&format!("Extension téléchargée dans : {}", p.display())), false)
                     }
-                    Err(e) => (format!("Impossible de télécharger l'extension : {e}"), true),
+                    Err(e) => (crate::i18n::tr(&format!("Impossible de télécharger l'extension : {e}")), true),
                 });
             }
             if self.wiz_ext_path.is_some() {
-                status_row(ui, true, "Extension téléchargée", "");
+                status_row(ui, true, crate::i18n::ts("Extension téléchargée"), "");
             }
             ui.add_space(8.0);
-            line(ui, "b) Ouvre ton navigateur et entre l'url [navigateur]://extensions pour ajouter l'extension");
+            line(ui, crate::i18n::ts("b) Ouvre ton navigateur et entre l'url [navigateur]://extensions pour ajouter l'extension"));
             ui.horizontal_wrapped(|ui| {
                 for url in ["brave://extensions", "chrome://extensions", "edge://extensions", "opera://extensions"] {
                     ui.label(RichText::new(url).monospace().color(accent()));
-                    if ui.small_button("Copier").clicked() {
+                    if ui.small_button(crate::i18n::tr("Copier")).clicked() {
                         ui.ctx().copy_text(url.to_string());
                     }
                     ui.add_space(10.0);
                 }
             });
             ui.add_space(8.0);
-            line(ui, "c) Active le « mode développeur » en haut à droite");
+            line(ui, crate::i18n::ts("c) Active le « mode développeur » en haut à droite"));
             screenshot(ui, &self.tuto_imgs.mode_dev, 260.0);
             ui.add_space(8.0);
-            line(ui, "d) Clique sur « Charger l'extension non empaquetée » puis sélectionne le dossier de l'extension");
+            line(ui, crate::i18n::ts("d) Clique sur « Charger l'extension non empaquetée » puis sélectionne le dossier de l'extension"));
             screenshot(ui, &self.tuto_imgs.charger, 520.0);
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Il est par défaut dans :").color(Color32::from_gray(215)));
+                ui.label(RichText::new(crate::i18n::tr("Il est par défaut dans :")).color(Color32::from_gray(215)));
                 ui.label(RichText::new(shown.display().to_string()).monospace().color(accent()));
-                if ui.small_button("Copier").clicked() {
+                if ui.small_button(crate::i18n::tr("Copier")).clicked() {
                     ui.ctx().copy_text(shown.display().to_string());
                 }
             });
             ui.add_space(10.0);
-            dim(ui, "Clique sur « Suivant » lorsque toutes ces étapes sont faites et que l'extension est bien présente dans le navigateur.");
+            dim(ui, crate::i18n::ts("Clique sur « Suivant » lorsque toutes ces étapes sont faites et que l'extension est bien présente dans le navigateur."));
         });
     }
 
     fn screen_link(&mut self, ui: &mut egui::Ui, view: &View) {
         card(ui, |ui| {
-            heading(ui, "Connecter l'extension à Music Compagnon");
+            heading(ui, crate::i18n::ts("Connecter l'extension à Music Compagnon"));
             ui.add_space(6.0);
-            line(ui, "a) Copie ton jeton (ne le partage à personne)");
-            if ui.button("Copier mon jeton").clicked() {
+            line(ui, crate::i18n::ts("a) Copie ton jeton (ne le partage à personne)"));
+            if ui.button(crate::i18n::tr("Copier mon jeton")).clicked() {
                 ui.ctx().copy_text(self.mgr.bridge_cfg().token);
-                self.notice = Some(("Jeton copié. Colle-le dans l'extension (étape b).".to_string(), false));
+                self.notice = Some((crate::i18n::ts("Jeton copié. Colle-le dans l'extension (étape b).").to_string(), false));
             }
             ui.add_space(8.0);
-            line(ui, "b) Dans ton navigateur, clique sur l'icône de l'extension puis colle le jeton dans le champ « Jeton Music Compagnon », puis « Enregistrer ». Le port par défaut convient.");
+            line(ui, crate::i18n::ts("b) Dans ton navigateur, clique sur l'icône de l'extension puis colle le jeton dans le champ « Jeton Music Compagnon », puis « Enregistrer ». Le port par défaut convient."));
             screenshot(ui, &self.tuto_imgs.popup, 356.0);
             ui.add_space(8.0);
-            status_row(ui, view.status.extensions > 0, "Bridge : connecté", "Bridge : en attente de l'extension…");
+            status_row(ui, view.status.extensions > 0, crate::i18n::ts("Bridge : connecté"), crate::i18n::ts("Bridge : en attente de l'extension…"));
             ui.add_space(6.0);
-            dim(ui, "Si le bridge est bien marqué comme connecté, clique sur « Suivant ».");
+            dim(ui, crate::i18n::ts("Si le bridge est bien marqué comme connecté, clique sur « Suivant »."));
         });
     }
 
@@ -354,16 +358,16 @@ impl GuiApp {
     fn screen_options(&mut self, ui: &mut egui::Ui, view: &View) -> Option<Act> {
         let mut act = None;
         let opts = [
-            (Sub::Mod, "Mod Minecraft", "Le mod affiche la musique en jeu et permet de la contrôler. Minecraft Java 1.21.11 avec Fabric.", self.mod_done(view)),
+            (Sub::Mod, crate::i18n::ts("Mod Minecraft"), crate::i18n::ts("Le mod affiche la musique en jeu et permet de la contrôler. Minecraft Java 1.21.11 avec Fabric."), self.mod_done(view)),
             (
                 Sub::Deck,
                 "Stream Deck",
-                "Un plugin Stream Deck qui ajoute des touches lecture/pause, suivant, précédent, volume, options… Il demande un Stream Deck et le logiciel Elgato Stream Deck 6.4 ou plus sur Windows.",
+                crate::i18n::ts("Un plugin Stream Deck qui ajoute des touches lecture/pause, suivant, précédent, volume, options… Il demande un Stream Deck et le logiciel Elgato Stream Deck 6.4 ou plus sur Windows."),
                 self.deck_done(view),
             ),
         ];
         ui.add_space(4.0);
-        heading(ui, "Options facultatives");
+        heading(ui, crate::i18n::ts("Options facultatives"));
         ui.add_space(8.0);
         ui.columns(2, |cols| {
             for (i, (sub, name, text, done)) in opts.iter().enumerate() {
@@ -389,58 +393,58 @@ impl GuiApp {
             }
         });
         ui.add_space(10.0);
-        dim(ui, "Clique sur une option pour l'installer, ou sur « Ignorer » : tu pourras les activer plus tard.");
+        dim(ui, crate::i18n::ts("Clique sur une option pour l'installer, ou sur « Ignorer » : tu pourras les activer plus tard."));
         act
     }
 
     fn screen_mod(&mut self, ui: &mut egui::Ui, view: &View) {
         card(ui, |ui| {
-            heading(ui, "Mod Minecraft (facultatif)");
+            heading(ui, crate::i18n::ts("Mod Minecraft (facultatif)"));
             ui.add_space(4.0);
-            line(ui, "Le mod affiche la musique en jeu et permet de la contrôler. Minecraft Java 1.21.11 avec Fabric.");
+            line(ui, crate::i18n::ts("Le mod affiche la musique en jeu et permet de la contrôler. Minecraft Java 1.21.11 avec Fabric."));
             ui.add_space(8.0);
-            line(ui, "a) Télécharger le mod");
-            if ui.button("Télécharger le mod").clicked() {
+            line(ui, crate::i18n::ts("a) Télécharger le mod"));
+            if ui.button(crate::i18n::tr("Télécharger le mod")).clicked() {
                 self.notice = Some(match extension_pack::export_mod_for_user(self.mgr.dir()) {
                     Ok(p) => {
                         if let Some(d) = p.parent() {
                             let _ = extension_pack::open_folder(d);
                         }
                         self.wiz_mod_dl = true;
-                        (format!("Mod téléchargé : {}", p.display()), false)
+                        (crate::i18n::tr(&format!("Mod téléchargé : {}", p.display())), false)
                     }
-                    Err(e) => (format!("Impossible de télécharger le mod : {e}"), true),
+                    Err(e) => (crate::i18n::tr(&format!("Impossible de télécharger le mod : {e}")), true),
                 });
             }
             ui.add_space(8.0);
-            line(ui, "b) Installer le mod sur Minecraft 1.21.11 Fabric. Le mod trouve tout seul le jeton, rien à configurer.");
+            line(ui, crate::i18n::ts("b) Installer le mod sur Minecraft 1.21.11 Fabric. Le mod trouve tout seul le jeton, rien à configurer."));
             ui.add_space(6.0);
             if view.status.mods > 0 {
-                status_row(ui, true, "Mod connecté", "");
+                status_row(ui, true, crate::i18n::ts("Mod connecté"), "");
             } else if self.wiz_mod_dl {
-                status_row(ui, true, "Mod téléchargé", "");
+                status_row(ui, true, crate::i18n::ts("Mod téléchargé"), "");
             }
         });
     }
 
     fn screen_deck(&mut self, ui: &mut egui::Ui, view: &View) {
         card(ui, |ui| {
-            heading(ui, "Stream Deck (facultatif)");
+            heading(ui, crate::i18n::ts("Stream Deck (facultatif)"));
             ui.add_space(4.0);
-            line(ui, "Un plugin Stream Deck qui ajoute des touches lecture/pause, suivant, précédent, volume, options… Il demande un Stream Deck et le logiciel Elgato Stream Deck 6.4 ou plus sur Windows.");
+            line(ui, crate::i18n::ts("Un plugin Stream Deck qui ajoute des touches lecture/pause, suivant, précédent, volume, options… Il demande un Stream Deck et le logiciel Elgato Stream Deck 6.4 ou plus sur Windows."));
             ui.add_space(8.0);
-            line(ui, "a) Installer le plugin dans Stream Deck automatiquement");
-            if ui.button("Installer le plugin dans Stream Deck automatiquement").clicked() {
+            line(ui, crate::i18n::ts("a) Installer le plugin dans Stream Deck automatiquement"));
+            if ui.button(crate::i18n::tr("Installer le plugin dans Stream Deck automatiquement")).clicked() {
                 self.notice = Some(self.install_deck_plugin());
             }
             ui.add_space(8.0);
-            line(ui, "b) Redémarrer le logiciel Elgato Stream Deck. Le plugin devrait être installé et il trouve tout seul le port et le jeton, rien à configurer.");
+            line(ui, crate::i18n::ts("b) Redémarrer le logiciel Elgato Stream Deck. Le plugin devrait être installé et il trouve tout seul le port et le jeton, rien à configurer."));
             ui.add_space(6.0);
             let copied = crate::streamdeck_pack::plugins_dir().is_some_and(|p| crate::streamdeck_pack::is_installed(&p));
             if view.status.decks > 0 {
-                status_row(ui, true, "Plugin Stream Deck connecté", "");
+                status_row(ui, true, crate::i18n::ts("Plugin Stream Deck connecté"), "");
             } else if copied {
-                status_row(ui, true, "Plugin installé : redémarre le logiciel Stream Deck", "");
+                status_row(ui, true, crate::i18n::ts("Plugin installé : redémarre le logiciel Stream Deck"), "");
             }
         });
     }
@@ -449,14 +453,14 @@ impl GuiApp {
     pub(super) fn install_deck_plugin(&self) -> (String, bool) {
         use crate::streamdeck_pack as pack;
         let Some(plugins) = pack::plugins_dir() else {
-            return ("Le plugin Stream Deck s'installe uniquement sous Windows.".into(), true);
+            return (crate::i18n::ts("Le plugin Stream Deck s'installe uniquement sous Windows.").into(), true);
         };
         if !pack::software_found(&plugins) {
-            return ("Logiciel Stream Deck introuvable (dossier %APPDATA%\\Elgato\\StreamDeck absent). Installe-le puis lance-le une fois, et réessaie.".into(), true);
+            return (crate::i18n::ts("Logiciel Stream Deck introuvable (dossier %APPDATA%\\Elgato\\StreamDeck absent). Installe-le puis lance-le une fois, et réessaie.").into(), true);
         }
         match pack::install(&plugins) {
-            Ok(dir) => (format!("Plugin installé dans {}. Quitte puis relance le logiciel Stream Deck pour le voir.", dir.display()), false),
-            Err(e) => (format!("Installation impossible : {e} (le logiciel Stream Deck est-il fermé ?)"), true),
+            Ok(dir) => (crate::i18n::tr(&format!("Plugin installé dans {}. Quitte puis relance le logiciel Stream Deck pour le voir.", dir.display())), false),
+            Err(e) => (crate::i18n::tr(&format!("Installation impossible : {e} (le logiciel Stream Deck est-il fermé ?)")), true),
         }
     }
 }

@@ -49,10 +49,37 @@ RestartApplications=no
 
 [Languages]
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[CustomMessages]
+french.TaskDesktop=Créer un raccourci sur le Bureau
+english.TaskDesktop=Create a desktop shortcut
+french.TaskStartup=Lancer Music Compagnon à l'ouverture de Windows (dans la zone de notification)
+english.TaskStartup=Start Music Compagnon when Windows starts (in the notification area)
+french.RunApp=Lancer {#MyAppName}
+english.RunApp=Launch {#MyAppName}
+french.AlreadyInstalledV={#MyAppName} %1 est déjà installé.
+english.AlreadyInstalledV={#MyAppName} %1 is already installed.
+french.AlreadyInstalled={#MyAppName} est déjà installé.
+english.AlreadyInstalled={#MyAppName} is already installed.
+french.Update=Mettre à jour
+english.Update=Update
+french.UpdateText=Mettre à jour vers la version {#MyVersion}, ou désinstaller ?
+english.UpdateText=Update to version {#MyVersion}, or uninstall?
+french.Repair=Réparer
+english.Repair=Repair
+french.RepairText=Réparer l'installation (réinstalle les fichiers, tes réglages sont conservés), ou désinstaller ?
+english.RepairText=Repair the installation (reinstalls the files, your settings are kept), or uninstall?
+french.Uninstall=Désinstaller
+english.Uninstall=Uninstall
+french.Cancel=Annuler
+english.Cancel=Cancel
+french.DeleteData=Supprimer aussi tes réglages et ton jeton (dossier .music-overlay) ?%nGarde-les si tu comptes réinstaller Music Compagnon.
+english.DeleteData=Also delete your settings and token (.music-overlay folder)?%nKeep them if you plan to reinstall Music Compagnon.
 
 [Tasks]
-Name: "desktopicon"; Description: "Créer un raccourci sur le Bureau"
-Name: "startup"; Description: "Lancer Music Compagnon à l'ouverture de Windows (dans la zone de notification)"
+Name: "desktopicon"; Description: "{cm:TaskDesktop}"
+Name: "startup"; Description: "{cm:TaskStartup}"
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "{#MyExe}"; Flags: ignoreversion
@@ -66,8 +93,11 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyExe}"; Tasks: desktopic
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MusicCompagnon"; \
     ValueData: """{app}\{#MyExe}"" --minimized"; Tasks: startup; Flags: uninsdeletevalue
 
+; Langue choisie à l'installation : l'application la présélectionne à son premier lancement.
+Root: HKCU; Subkey: "Software\MusicCompagnon"; ValueType: string; ValueName: "Language"; ValueData: "{language}"; Flags: uninsdeletevalue uninsdeletekeyifempty
+
 [Run]
-Filename: "{app}\{#MyExe}"; Description: "Lancer {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyExe}"; Description: "{cm:RunApp}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 const
@@ -90,16 +120,16 @@ begin
 
   if (Installed <> '') and (Installed <> '{#MyVersion}') then
   begin
-    Title := '{#MyAppName} ' + Installed + ' est déjà installé.';
-    Label1 := 'Mettre à jour';
-    Text := 'Mettre à jour vers la version {#MyVersion}, ou désinstaller ?';
+    Title := FmtMessage(CustomMessage('AlreadyInstalledV'), [Installed]);
+    Label1 := CustomMessage('Update');
+    Text := CustomMessage('UpdateText');
   end else
   begin
-    Title := '{#MyAppName} est déjà installé.';
-    Label1 := 'Réparer';
-    Text := 'Réparer l''installation (réinstalle les fichiers, tes réglages sont conservés), ou désinstaller ?';
+    Title := CustomMessage('AlreadyInstalled');
+    Label1 := CustomMessage('Repair');
+    Text := CustomMessage('RepairText');
   end;
-  Choice := TaskDialogMsgBox(Title, Text, mbInformation, MB_YESNOCANCEL, [Label1, 'Désinstaller', 'Annuler'], 0);
+  Choice := TaskDialogMsgBox(Title, Text, mbInformation, MB_YESNOCANCEL, [Label1, CustomMessage('Uninstall'), CustomMessage('Cancel')], 0);
   case Choice of
     IDYES: Result := True;                 { réparer / mettre à jour : l'installation continue }
     IDNO:                                  { désinstaller : on lance le désinstalleur d'Inno Setup, puis on quitte }
@@ -141,8 +171,7 @@ begin
     RegDeleteValue(HKCU, RunKey, 'MusicCompagnon');
     RegDeleteValue(HKCU, RunKey, 'DeezerCompagnon');
     if not UninstallSilent then
-      if MsgBox('Supprimer aussi tes réglages et ton jeton (dossier .music-overlay) ?' + #13#10 +
-                'Garde-les si tu comptes réinstaller Music Compagnon.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      if MsgBox(CustomMessage('DeleteData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
         DelTree(ExpandConstant('{%USERPROFILE}\.music-overlay'), True, True, True);
   end;
 end;
