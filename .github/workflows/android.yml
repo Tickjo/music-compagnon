@@ -4,6 +4,7 @@ name: android
 # quand un tag « vX.Y.Z » est poussé. Pour l'ajouter à une release déjà publiée : Actions → android → Run workflow, avec le tag.
 on:
   push:
+    branches: ['**']
     paths: ['android/**', '.github/workflows/android.yml']
     tags: ['v*']
   pull_request:
