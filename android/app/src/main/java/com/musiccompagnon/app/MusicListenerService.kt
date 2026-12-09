@@ -26,6 +26,9 @@ class MusicListenerService : NotificationListenerService() {
     private var connected = false
     private val callbacks = HashMap<MediaController, MediaController.Callback>()
 
+    /** État précédent « un lecteur a une session » : le lien Discord n'est réajusté (notification, service) que quand il change. */
+    private var playerActive: Boolean? = null
+
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { list -> bind(list ?: emptyList()) }
 
     override fun onListenerConnected() {
@@ -55,6 +58,7 @@ class MusicListenerService : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         connected = false
+        playerActive = null
         if (instance === this) instance = null
         NowPlaying.listening = false
         manager?.removeOnActiveSessionsChangedListener(sessionsListener)
@@ -82,6 +86,12 @@ class MusicListenerService : NotificationListenerService() {
             runCatching { requestRebind(ComponentName(context, MusicListenerService::class.java)) }
         }
 
+        /** Vrai si un lecteur de musique a une session média (ou si on ne sait pas encore : le service n'est pas relié). */
+        fun hasPlayer(): Boolean {
+            val i = instance ?: return true
+            return i.callbacks.isNotEmpty()
+        }
+
         /** Délie la lecture des sessions média : plus aucun réveil tant que le statut Discord est désactivé. */
         fun release() {
             instance?.requestUnbind()
@@ -107,6 +117,12 @@ class MusicListenerService : NotificationListenerService() {
             callbacks[c] = cb
         }
         publish()
+        // Économie de batterie : la notification et le service au premier plan suivent la présence d'un lecteur.
+        val active = callbacks.isNotEmpty()
+        if (active != playerActive) {
+            playerActive = active
+            if (Prefs(this).batterySaver) Link.refresh(this)
+        }
     }
 
     private var lastKey: String? = null

@@ -25,6 +25,58 @@ jobs:
           if (-not $iscc) { Write-Error "Inno Setup introuvable"; exit 1 }
           & $iscc "/DMyVersion=0.0.0" "/DSourceExe=$((Resolve-Path target\release\music-compagnon.exe).Path)" installer\music-compagnon.iss
           if ($LASTEXITCODE -ne 0) { Write-Error "Compilation de l'installateur échouée"; exit 1 }
+      # Test réel de l'installateur : installation silencieuse, vérification de ce qu'elle crée, réinstallation par-dessus (réparation),
+      # puis désinstallation silencieuse et vérification que tout est retiré.
+      - name: Test de l'installateur (installer, réparer, désinstaller)
+        shell: pwsh
+        run: |
+          $setup = (Resolve-Path dist\Music-Compagnon-Setup.exe).Path
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\Music Compagnon'
+          $exe = Join-Path $app 'music-compagnon.exe'
+          $start = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Music Compagnon.lnk'
+          $desk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Music Compagnon.lnk'
+          $uninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6D2F1A0E-7B7C-4C8A-9E55-3A1C0F6B2D41}_is1'
+          $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          $failures = @()
+          function Check($ok, $what) { if ($ok) { Write-Host "ok   $what" } else { Write-Host "FAIL $what"; $script:failures += $what } }
+
+          function Install($extra) {
+            $p = Start-Process -FilePath $setup -ArgumentList (@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS="desktopicon,startup"','/LOG="install.log"') + $extra) -Wait -PassThru
+            return $p.ExitCode
+          }
+
+          Check ((Install @('/LANG=english')) -eq 0) "installation silencieuse (code 0)"
+          Check (Test-Path $exe) "l'exécutable est installé"
+          Check ((Get-Item $exe).Length -gt 1MB) "l'exécutable n'est pas vide"
+          Check (Test-Path $start) "raccourci du menu Démarrer"
+          Check (Test-Path $desk) "raccourci du Bureau (tâche cochée)"
+          $run = (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).MusicCompagnon
+          Check ($run -and $run.Contains('music-compagnon.exe') -and $run.Contains('--minimized')) "démarrage avec Windows inscrit"
+          Check ((Get-ItemProperty 'HKCU:\Software\MusicCompagnon' -ErrorAction SilentlyContinue).Language -eq 'english') "langue de l'installateur enregistrée (english)"
+          Check ((Get-ItemProperty $uninstKey -ErrorAction SilentlyContinue).DisplayVersion -eq '0.0.0') "entrée de désinstallation avec la bonne version"
+          Check (Test-Path (Join-Path $app 'unins000.exe')) "désinstalleur présent"
+
+          # Réparation : réinstaller par-dessus ne doit rien casser.
+          Check ((Install @('/LANG=french')) -eq 0) "réinstallation par-dessus (réparation) sans erreur"
+          Check (Test-Path $exe) "l'exécutable est toujours là après réparation"
+
+          # Désinstallation silencieuse.
+          $u = Start-Process -FilePath (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          Check ($u.ExitCode -eq 0) "désinstallation silencieuse (code 0)"
+          # Le désinstalleur d'Inno Setup se relance depuis un dossier temporaire : on attend la fin du nettoyage.
+          for ($i = 0; $i -lt 40 -and (Test-Path $exe); $i++) { Start-Sleep -Milliseconds 500 }
+          Check (-not (Test-Path $exe)) "l'exécutable est retiré"
+          Check (-not (Test-Path $start)) "raccourci du menu Démarrer retiré"
+          Check (-not (Test-Path $desk)) "raccourci du Bureau retiré"
+          Check (-not (Get-ItemProperty $runKey -ErrorAction SilentlyContinue).MusicCompagnon) "démarrage avec Windows retiré"
+          Check (-not (Test-Path $uninstKey)) "entrée de désinstallation retirée"
+          Check (-not (Get-ItemProperty 'HKCU:\Software\MusicCompagnon' -ErrorAction SilentlyContinue).Language) "valeur de langue retirée"
+
+          if ($failures.Count -gt 0) {
+            Write-Host "---- install.log ----"; if (Test-Path install.log) { Get-Content install.log -Tail 60 }
+            Write-Error ("Installateur : " + $failures.Count + " vérification(s) échouée(s)")
+            exit 1
+          }
       - uses: actions/upload-artifact@v4
         with: { name: music-compagnon-installateur, path: dist/Music-Compagnon-Setup.exe }
   mod-jar:

@@ -30,7 +30,7 @@ object Enrich {
             if (!t.sameSong(latest)) return@execute
             coverAttempt(t, 0)
             if (!t.sameSong(latest)) return@execute
-            val (lines, status) = runCatching { lyrics(t) }.getOrElse { emptyList<com.musiccompagnon.core.LrcLine>() to "Paroles indisponibles (réseau ?)" }
+            val (lines, status) = runCatching { lyrics(t) }.getOrElse { emptyList<com.musiccompagnon.core.LrcLine>() to Tr.t("Paroles indisponibles (réseau ?)") }
             main.post { NowPlaying.setLyrics(t, lines, status) }
         }
     }
@@ -133,6 +133,6 @@ object Enrich {
         }
         val synced = Lrc.pick(cands, meta)
         val lines = Lrc.parse(synced)
-        return lines to if (lines.isEmpty()) "Pas de paroles synchronisées pour ce morceau" else ""
+        return lines to if (lines.isEmpty()) Tr.t("Pas de paroles synchronisées pour ce morceau") else ""
     }
 }

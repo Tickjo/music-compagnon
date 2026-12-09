@@ -67,7 +67,7 @@ object NowPlaying {
             cover = art
             accent = art?.let { accentOf(it) }
             lyrics = emptyList()
-            lyricsStatus = if (next == null) "" else "Recherche des paroles…"
+            lyricsStatus = if (next == null) "" else Tr.t("Recherche des paroles…")
             if (next != null) Enrich.load(app, next)
         } else if (cover == null && art != null) {
             cover = art

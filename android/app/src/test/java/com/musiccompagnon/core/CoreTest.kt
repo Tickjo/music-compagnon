@@ -170,4 +170,32 @@ class CoreTest {
         assertFalse(Titles.sameArtist("Daft Punk", "Justice"))
         assertFalse(Titles.sameArtist("", "Justice"))
     }
+
+    @Test fun updateMetaIsParsedStrictlyAndComparedByCode() {
+        val sha = "a".repeat(64)
+        val m = Update.parseMeta("""{"versionCode": 9, "versionName": "0.5.3", "sha256": "$sha"}""")!!
+        assertEquals(9, m.versionCode); assertEquals("0.5.3", m.versionName); assertEquals(sha, m.sha256)
+        assertNull(Update.parseMeta("""{"versionCode":9,"versionName":"0.5.3"}"""))           // empreinte absente
+        assertNull(Update.parseMeta("""{"versionCode":9,"versionName":"x","sha256":"zz"}"""))  // empreinte invalide
+        assertNull(Update.parseMeta("pas du json"))
+        assertTrue(Update.isNewer(8, 9)); assertFalse(Update.isNewer(9, 9)); assertFalse(Update.isNewer(9, 8))
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", Update.sha256Hex("abc".toByteArray()))
+        assertTrue(Update.usable(listOf(Update.APK_ASSET, Update.META_ASSET), prerelease = false, draft = false))
+        assertFalse(Update.usable(listOf(Update.APK_ASSET), prerelease = false, draft = false))
+        assertFalse(Update.usable(listOf(Update.APK_ASSET, Update.META_ASSET), prerelease = true, draft = false))
+    }
+
+    /** Chaque texte passé à Tr.t / Tr.f dans l'application doit avoir sa traduction anglaise. */
+    @Test fun everyTranslatedTextHasAnEnglishVersion() {
+        val dir = java.io.File("src/main/java/com/musiccompagnon/app")
+        val known = com.musiccompagnon.app.Tr.known()
+        val missing = ArrayList<String>()
+        for (f in dir.listFiles { x -> x.extension == "kt" && x.name != "Tr.kt" }!!) {
+            for (m in Regex("Tr\\.[tf]\\(\"((?:[^\"\\\\]|\\\\.)*)\"").findAll(f.readText())) {
+                val key = m.groupValues[1].replace("\\'", "'").replace("\\\"", "\"")
+                if (key !in known) missing += f.name + ": " + key
+            }
+        }
+        assertTrue("sans traduction : $missing", missing.isEmpty())
+    }
 }

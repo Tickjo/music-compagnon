@@ -20,6 +20,20 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("discord_enabled", true)
         set(v) = sp.edit().putBoolean("discord_enabled", v).apply()
 
+    /** Économie de batterie : la notification et le service au premier plan ne tournent que lorsqu'un lecteur (Deezer, Spotify) a une session média. */
+    var batterySaver: Boolean
+        get() = sp.getBoolean("battery_saver", true)
+        set(v) = sp.edit().putBoolean("battery_saver", v).apply()
+
+    /** Recherche automatique d'une nouvelle version (au plus toutes les 6 h). */
+    var autoUpdate: Boolean
+        get() = sp.getBoolean("auto_update", true)
+        set(v) = sp.edit().putBoolean("auto_update", v).apply()
+
+    var lastUpdateCheck: Long
+        get() = sp.getLong("last_update_check", 0L)
+        set(v) = sp.edit().putLong("last_update_check", v).apply()
+
     /** Lignes du statut Discord (variables {title} {artist} {album} {service} {lyric}). */
     var lines: LineTemplates
         get() = LineTemplates(

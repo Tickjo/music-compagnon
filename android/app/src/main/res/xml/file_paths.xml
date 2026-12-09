@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- APK téléchargé pour la mise à jour (dossier temporaire de l'application, jamais partagé autrement). -->
+    <cache-path name="updates" path="updates/" />
+</paths>

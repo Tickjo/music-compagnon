@@ -23,7 +23,11 @@ object DiscordNative {
 
 /** Statut Discord de l'utilisateur, publié depuis le téléphone (aucun PC impliqué). */
 object Discord {
-    var status by mutableStateOf("Désactivé"); private set
+    var status by mutableStateOf(Tr.t("Désactivé")); private set
+    /** Vrai quand le statut est « Prêt » ou « Envoyé » (sert à la couleur de la pastille, indépendamment de la langue). */
+    var statusGood by mutableStateOf(false); private set
+
+    private fun st(text: String, good: Boolean = false) { status = text; statusGood = good }
     private val main = Handler(Looper.getMainLooper())
     private var ready = false
     private var shown = false
@@ -35,7 +39,7 @@ object Discord {
             runCatching { DiscordNative.nativeTick() }
             refreshLyric()
             val err = runCatching { DiscordNative.nativeLastError() }.getOrDefault("")
-            if (err.isNotEmpty()) status = "Erreur Discord : $err"
+            if (err.isNotEmpty()) st(Tr.f("Erreur Discord : {}", err))
             // 4 fois par seconde seulement quand une ligne de paroles doit suivre la chanson ; sinon une fois par seconde (batterie).
             val fast = shown && app?.let { Prefs(it).lines.usesLyric() } == true
             main.postDelayed(this, if (fast) 250 else 1_000)
@@ -81,26 +85,26 @@ object Discord {
     fun sync(context: Context) {
         app = context.applicationContext
         val prefs = Prefs(context)
-        if (!prefs.discordEnabled) { stop(); status = "Désactivé"; return }
-        if (!DiscordNative.loaded) { status = "SDK Discord non inclus dans cette version de l'appli (voir le README)"; return }
-        if (!activityAttached) { status = "Ouvre l'appli Music Compagnon une fois après chaque redémarrage du téléphone pour activer Discord"; return }
+        if (!prefs.discordEnabled) { stop(); st(Tr.t("Désactivé")); return }
+        if (!DiscordNative.loaded) { st(Tr.t("SDK Discord non inclus dans cette version de l'appli (voir le README)")); return }
+        if (!activityAttached) { st(Tr.t("Ouvre l'appli Music Compagnon une fois après chaque redémarrage du téléphone pour activer Discord")); return }
         val provider = NowPlaying.track?.provider
         if (provider == null) {
             // Rien ne joue : on efface ce qui était affiché.
             if (shown) runCatching { DiscordNative.nativeClear() }
             shown = false
-            status = "Prêt — rien ne joue"
+            st(Tr.t("Prêt — rien ne joue"), true)
             return
         }
         val id = prefs.discordId(provider)
-        if (id == null) { status = "Pas d'identifiant Discord pour ${com.musiccompagnon.core.Providers.label(provider)} dans cette version de l'appli"; return }
+        if (id == null) { st(Tr.f("Pas d'identifiant Discord pour {} dans cette version de l'appli", com.musiccompagnon.core.Providers.label(provider))); return }
         if (!ready || initFor != id) {
             // Changement de lecteur : on retire la présence de l'ancienne application Discord avant d'utiliser la nouvelle.
             if (ready && shown) runCatching { DiscordNative.nativeClear() }
             shown = false
             ready = runCatching { DiscordNative.nativeInit(id) }.getOrDefault(false)
             initFor = id
-            if (!ready) { status = "Le SDK Discord n'a pas pu démarrer"; return }
+            if (!ready) { st(Tr.t("Le SDK Discord n'a pas pu démarrer")); return }
             main.removeCallbacks(tick)
             main.post(tick)
         }
@@ -110,7 +114,7 @@ object Discord {
         if (model == null) {
             if (shown) runCatching { DiscordNative.nativeClear() }
             shown = false
-            status = if (NowPlaying.track == null) "Prêt — rien ne joue" else "Prêt — en pause"
+            st(Tr.t(if (NowPlaying.track == null) "Prêt — rien ne joue" else "Prêt — en pause"), true)
             return
         }
         val name = com.musiccompagnon.core.Providers.label(NowPlaying.track?.provider ?: "")
@@ -126,7 +130,7 @@ object Discord {
         lastSentAt = SystemClock.elapsedRealtime()
         sendTimes.addLast(lastSentAt)
         while (sendTimes.size > 8) sendTimes.removeFirst()
-        status = "Envoyé à Discord : ${model.details}"
+        st(Tr.f("Envoyé à Discord : {}", model.details), true)
         Link.refreshNotification(context)
     }
 

@@ -76,10 +76,19 @@ jobs:
         run: gradle --no-daemon assembleDebug -PandroidKeystore="$PWD/app/keys/signing.keystore" -PandroidKeystorePass="$PASS" -PdiscordDeezerId="${{ vars.DISCORD_DEEZER_ID }}" -PdiscordSpotifyId="${{ vars.DISCORD_SPOTIFY_ID }}"
       - name: Nommer l'APK
         run: cp app/build/outputs/apk/debug/app-debug.apk music-compagnon-android.apk
+      # Petit fichier publié avec l'APK : l'application s'en sert pour savoir si une version plus récente existe, et vérifie l'empreinte.
+      - name: Fichier de version de l'APK
+        run: |
+          VC=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts | head -1)
+          VN=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts | head -1)
+          SHA=$(sha256sum music-compagnon-android.apk | cut -d' ' -f1)
+          printf '{"versionCode":%s,"versionName":"%s","sha256":"%s"}\n' "$VC" "$VN" "$SHA" | tee music-compagnon-android.json
       - uses: actions/upload-artifact@v4
         with:
           name: music-compagnon-android-debug
-          path: android/music-compagnon-android.apk
+          path: |
+            android/music-compagnon-android.apk
+            android/music-compagnon-android.json
       - name: Ajouter l'APK à la release
         if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
         env:
@@ -93,4 +102,4 @@ jobs:
             echo "Release $TAG pas encore publiée, nouvelle vérification dans 30 s ($i/60)"
             sleep 30
           done
-          gh release upload "$TAG" music-compagnon-android.apk --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" music-compagnon-android.apk music-compagnon-android.json --repo "$GITHUB_REPOSITORY" --clobber

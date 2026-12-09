@@ -195,10 +195,10 @@ private fun Screen() {
             // Accès à accorder : n'apparaît que s'il manque quelque chose, et disparaît en douceur une fois fait.
             AnimatedVisibility(visible = !listenerOn, enter = fadeIn() , exit = fadeOut(tween(300))) {
                 SectionCard(accent) {
-                    Text("Autoriser la lecture de la musique", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    Text(Tr.t("Autoriser la lecture de la musique"), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Android demande l'accès aux notifications pour voir ce que joue Deezer ou Spotify. Aucune notification n'est lue.",
+                        Tr.t("Android demande l'accès aux notifications pour voir ce que joue Deezer ou Spotify. Aucune notification n'est lue."),
                         color = Dim, fontSize = 13.sp,
                     )
                     Spacer(Modifier.height(12.dp))
@@ -206,7 +206,7 @@ private fun Screen() {
                         onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
                         colors = ButtonDefaults.buttonColors(containerColor = accent),
                         shape = RoundedCornerShape(14.dp),
-                    ) { Text("Autoriser l'accès") }
+                    ) { Text(Tr.t("Autoriser l'accès")) }
                 }
             }
 
@@ -216,8 +216,8 @@ private fun Screen() {
                 SectionCard(accent) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Statut Discord", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                            Text("Affiche ta musique sur ton profil, depuis ce téléphone.", color = Dim, fontSize = 13.sp)
+                            Text(Tr.t("Statut Discord"), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                            Text(Tr.t("Affiche ta musique sur ton profil, depuis ce téléphone."), color = Dim, fontSize = 13.sp)
                         }
                         Switch(
                             checked = discordOn,
@@ -226,8 +226,8 @@ private fun Screen() {
                         )
                     }
                     Spacer(Modifier.height(10.dp))
-                    StatusPill(Discord.status, if (!discordOn) Dim else if (Discord.status.startsWith("Envoy") || Discord.status.startsWith("Prêt")) Good else Warn)
-                    Text("L'application Discord doit être installée et connectée sur ce téléphone.", color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                    StatusPill(Discord.status, if (!discordOn) Dim else if (Discord.statusGood) Good else Warn)
+                    Text(Tr.t("L'application Discord doit être installée et connectée sur ce téléphone."), color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
                 }
             }
 
@@ -235,8 +235,12 @@ private fun Screen() {
 
             Appear(4) { TileCard(accent) }
 
+            Appear(5) { BatteryCard(accent) }
+
+            Appear(6) { UpdateCard(accent) }
+
             Text(
-                "Si le statut s'arrête écran éteint, retire Music Compagnon des optimisations de batterie dans les réglages d'Android.",
+                Tr.t("Si le statut s'arrête écran éteint, retire Music Compagnon des optimisations de batterie dans les réglages d'Android."),
                 color = Dim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
@@ -263,20 +267,20 @@ private fun LinesCard(accent: Color) {
         Discord.sync(context)
     }
 
-    val sample = com.musiccompagnon.core.Track("deezer", "Titre du morceau", "Artiste", "Album", null, true, 30_000, 200_000)
+    val sample = com.musiccompagnon.core.Track("deezer", Tr.t("Titre du morceau"), Tr.t("Artiste"), Tr.t("Album"), null, true, 30_000, 200_000)
     val shown = NowPlaying.track?.takeIf { it.playing } ?: sample
-    val lyric = if (current.usesLyric()) (NowPlaying.currentLyric().ifBlank { if (NowPlaying.track == null) "Les paroles défilent ici" else "" }) else ""
+    val lyric = if (current.usesLyric()) (NowPlaying.currentLyric().ifBlank { if (NowPlaying.track == null) Tr.t("Les paroles défilent ici") else "" }) else ""
     val preview = PresenceMapper.map(shown, null, System.currentTimeMillis(), current, lyric)
 
     SectionCard(accent) {
-        Text("Affichage du statut", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-        Text("Choisis ce qui s'affiche sur chaque ligne. Touche une variable pour l'ajouter.", color = Dim, fontSize = 13.sp)
+        Text(Tr.t("Affichage du statut"), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+        Text(Tr.t("Choisis ce qui s'affiche sur chaque ligne. Touche une variable pour l'ajouter."), color = Dim, fontSize = 13.sp)
         Spacer(Modifier.height(12.dp))
         LineField("Ligne 1", details, 0, accent, { details = it }) { focused = 0 }
         Spacer(Modifier.height(8.dp))
         LineField("Ligne 2", state, 1, accent, { state = it }) { focused = 1 }
         Spacer(Modifier.height(8.dp))
-        LineField("Info-bulle de la pochette", tooltip, 2, accent, { tooltip = it }) { focused = 2 }
+        LineField(Tr.t("Info-bulle de la pochette"), tooltip, 2, accent, { tooltip = it }) { focused = 2 }
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (t in Template.TOKENS) {
@@ -292,7 +296,7 @@ private fun LinesCard(accent: Color) {
         }
         Spacer(Modifier.height(12.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Night.copy(alpha = 0.6f)).padding(12.dp)) {
-            Text("Aperçu", color = Dim, fontSize = 11.sp)
+            Text(Tr.t("Aperçu"), color = Dim, fontSize = 11.sp)
             Text(preview?.details ?: "—", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(preview?.state ?: "—", color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("Pochette : " + (preview?.largeText ?: "—"), color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -300,11 +304,11 @@ private fun LinesCard(accent: Color) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = {
                 val d = LineTemplates(); details = d.details; state = d.state; tooltip = d.tooltip
-            }) { Text("Rétablir", color = accent) }
+            }) { Text(Tr.t("Rétablir"), color = accent) }
         }
         if (current.usesLyric()) {
             Text(
-                "Les paroles en direct changent le statut à chaque ligne, avec au moins 4 secondes entre deux envois (limite de Discord).",
+                Tr.t("Les paroles en direct changent le statut à chaque ligne, avec au moins 4 secondes entre deux envois (limite de Discord)."),
                 color = Dim, fontSize = 12.sp,
             )
         }
@@ -327,15 +331,78 @@ private fun LineField(label: String, value: String, index: Int, accent: Color, o
     )
 }
 
+/** Économie de batterie : la notification et le service au premier plan ne restent que tant qu'un lecteur de musique est actif. */
+@Composable
+private fun BatteryCard(accent: Color) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    var on by remember { mutableStateOf(prefs.batterySaver) }
+    SectionCard(accent) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(Tr.t("Économie de batterie"), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                Text(
+                    Tr.t("La notification et le service ne tournent que lorsque Deezer ou Spotify a une session ouverte ; ils s'éteignent seuls sinon et reviennent dès qu'un lecteur démarre."),
+                    color = Dim, fontSize = 13.sp,
+                )
+            }
+            Switch(
+                checked = on,
+                onCheckedChange = { on = it; prefs.batterySaver = it; Link.refresh(context) },
+                colors = SwitchDefaults.colors(checkedTrackColor = accent),
+            )
+        }
+    }
+}
+
+/** Mise à jour de l'application depuis GitHub : détection, téléchargement vérifié, installation. */
+@Composable
+private fun UpdateCard(accent: Color) {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    var auto by remember { mutableStateOf(prefs.autoUpdate) }
+    LaunchedEffect(Unit) { Updater.check(context) }
+    val offer = Updater.offer
+    SectionCard(accent) {
+        Text(Tr.t("Mises à jour"), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+        Text(Tr.t("Version installée : ") + Updater.installedName(context), color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
+        if (offer != null) {
+            Spacer(Modifier.height(10.dp))
+            Text(Tr.f("Version {} disponible", offer.meta.versionName), color = Good, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { Updater.install(context) },
+                enabled = !Updater.busy,
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                shape = RoundedCornerShape(14.dp),
+            ) { Text(Tr.t("Télécharger et installer")) }
+            if (Updater.progress >= 0f) {
+                LinearProgressIndicator(progress = { Updater.progress }, color = accent, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
+            }
+        } else {
+            TextButton(onClick = { Updater.check(context, force = true) }, enabled = !Updater.busy) { Text(Tr.t("Rechercher maintenant"), color = accent) }
+        }
+        if (Updater.message.isNotEmpty()) Text(Updater.message, color = Dim, fontSize = 12.5.sp, modifier = Modifier.padding(top = 4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+            Text(Tr.t("Rechercher automatiquement"), color = Dim, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Switch(
+                checked = auto,
+                onCheckedChange = { auto = it; prefs.autoUpdate = it },
+                colors = SwitchDefaults.colors(checkedTrackColor = accent),
+            )
+        }
+    }
+}
+
 /** Android ne permet pas une icône cliquable dans la barre d'état : la tuile des réglages rapides joue ce rôle. */
 @Composable
 private fun TileCard(accent: Color) {
     val context = LocalContext.current
     var asked by remember { mutableStateOf<String?>(null) }
     SectionCard(accent) {
-        Text("Activer / désactiver d'un geste", fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+        Text(Tr.t("Activer / désactiver d'un geste"), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
         Text(
-            "Ajoute la tuile « Statut Discord » à tes réglages rapides (balaye l'écran vers le bas). Tant que le statut est actif, une notification avec son icône reste affichée, avec un bouton « Désactiver ».",
+            Tr.t("Ajoute la tuile « Statut Discord » à tes réglages rapides (balaye l'écran vers le bas). Tant que le statut est actif, une notification avec son icône reste affichée, avec un bouton « Désactiver »."),
             color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp),
         )
         if (Build.VERSION.SDK_INT >= 33) {
@@ -344,16 +411,16 @@ private fun TileCard(accent: Color) {
                 onClick = {
                     val sbm = context.getSystemService(StatusBarManager::class.java)
                     sbm.requestAddTileService(
-                        ComponentName(context, MusicTileService::class.java), "Statut Discord",
+                        ComponentName(context, MusicTileService::class.java), Tr.t("Statut Discord"),
                         Icon.createWithResource(context, R.drawable.ic_stat), context.mainExecutor,
-                    ) { result -> asked = if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED || result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) "Tuile ajoutée" else null }
+                    ) { result -> asked = if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED || result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) Tr.t("Tuile ajoutée") else null }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = accent),
                 shape = RoundedCornerShape(14.dp),
-            ) { Text("Ajouter la tuile") }
+            ) { Text(Tr.t("Ajouter la tuile")) }
             asked?.let { Text(it, color = Good, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
         } else {
-            Text("Ouvre les réglages rapides, touche le crayon et glisse « Statut Discord » dans ta barre.", color = accent, fontSize = 12.5.sp, modifier = Modifier.padding(top = 8.dp))
+            Text(Tr.t("Ouvre les réglages rapides, touche le crayon et glisse « Statut Discord » dans ta barre."), color = accent, fontSize = 12.5.sp, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }
@@ -391,11 +458,11 @@ private fun PlayerCard(accent: Color) {
     ) {
         Column(Modifier.padding(20.dp)) {
             if (track == null) {
-                Text("Rien ne joue", fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                Text("Lance un morceau dans Deezer ou Spotify.", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                Text(Tr.t("Rien ne joue"), fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                Text(Tr.t("Lance un morceau dans Deezer ou Spotify."), color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                 Text(
-                    "Diagnostic : accès " + (if (NowPlaying.listening) "actif" else "inactif") +
-                        " · sessions vues : " + NowPlaying.seenSessions.ifBlank { "aucune" },
+                    Tr.t("Diagnostic : accès ") + (if (NowPlaying.listening) Tr.t("actif") else Tr.t("inactif")) +
+                        Tr.t(" · sessions vues : ") + NowPlaying.seenSessions.ifBlank { Tr.t("aucune") },
                     color = Dim, fontSize = 11.sp, modifier = Modifier.padding(top = 8.dp),
                 )
                 return@Column
@@ -443,7 +510,7 @@ private fun Cover(playing: Boolean) {
         val shape = RoundedCornerShape(20.dp)
         val mod = Modifier.size(104.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(shape)
         if (bmp != null) {
-            Image(bmp.asImageBitmap(), contentDescription = "Pochette", contentScale = ContentScale.Crop, modifier = mod)
+            Image(bmp.asImageBitmap(), contentDescription = Tr.t("Pochette"), contentScale = ContentScale.Crop, modifier = mod)
         } else {
             Box(mod.background(Color(0xFF2D2445)), contentAlignment = Alignment.Center) { Text("♪", fontSize = 40.sp, color = Dim) }
         }

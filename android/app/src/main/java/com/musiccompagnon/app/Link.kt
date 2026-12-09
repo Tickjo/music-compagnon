@@ -41,6 +41,14 @@ object Link {
         val app = context.applicationContext
         if (enabled(app)) {
             MusicListenerService.ensureBound(app)
+            if (Prefs(app).batterySaver && !MusicListenerService.hasPlayer()) {
+                // Aucun lecteur : on libère le service au premier plan et la notification. La lecture des sessions reste active
+                // (elle ne consomme rien tant qu'aucune session ne change) et les remet en route dès qu'un lecteur démarre.
+                app.stopService(Intent(app, PresenceService::class.java))
+                app.getSystemService(NotificationManager::class.java).cancel(NOTIF_ID)
+                MusicTileService.refresh(app)
+                return
+            }
             try {
                 app.startForegroundService(Intent(app, PresenceService::class.java))
             } catch (_: Exception) {
@@ -60,6 +68,7 @@ object Link {
     fun refreshNotification(context: Context) {
         val app = context.applicationContext
         if (!enabled(app)) return
+        if (Prefs(app).batterySaver && !MusicListenerService.hasPlayer()) return
         notify(app, build(app))
     }
 
@@ -70,8 +79,8 @@ object Link {
     fun build(app: Context): Notification {
         val nm = app.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Lien Discord", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "Reste affichée tant que ta musique est partagée sur Discord."
+            NotificationChannel(CHANNEL, Tr.t("Lien Discord"), NotificationManager.IMPORTANCE_LOW).apply {
+                description = Tr.t("Reste affichée tant que ta musique est partagée sur Discord.")
                 setShowBadge(false)
             },
         )
@@ -83,18 +92,18 @@ object Link {
         val t = NowPlaying.track
         val text = when {
             t != null && t.playing -> "${t.title}${t.artist?.let { " — $it" } ?: ""}"
-            else -> "Prêt : lance un morceau dans Deezer ou Spotify"
+            else -> Tr.t("Prêt : lance un morceau dans Deezer ou Spotify")
         }
         return NotificationCompat.Builder(app, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("Statut Discord activé")
+            .setContentTitle(Tr.t("Statut Discord activé"))
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(open)
-            .addAction(0, "Désactiver", off)
+            .addAction(0, Tr.t("Désactiver"), off)
             .build()
     }
 }
@@ -137,9 +146,9 @@ class MusicTileService : TileService() {
     private fun paint(context: Context) {
         val tile = qsTile ?: return
         val on = Link.enabled(context)
-        tile.label = "Statut Discord"
+        tile.label = Tr.t("Statut Discord")
         tile.state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        if (Build.VERSION.SDK_INT >= 29) tile.subtitle = if (on) "Activé" else "Désactivé"
+        if (Build.VERSION.SDK_INT >= 29) tile.subtitle = if (on) Tr.t("Activé") else Tr.t("Désactivé")
         tile.icon = Icon.createWithResource(context, R.drawable.ic_stat)
         tile.updateTile()
     }
