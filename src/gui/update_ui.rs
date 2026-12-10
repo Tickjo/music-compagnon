@@ -148,7 +148,7 @@ impl GuiApp {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(crate::i18n::tr(&format!("Version installée : {CURRENT_VERSION}"))).color(TEXT_DIM));
                 if ui.small_button(crate::i18n::tr("Notes de la version")).clicked() {
-                    self.extras.whats_new = true;
+                    self.tab = super::Tab::Versions;
                 }
             });
             let mut on = self.mgr.settings().check_updates;

@@ -50,12 +50,19 @@ pub fn track_key(st: &Value) -> Option<(String, Query)> {
 /// (`[ar:…]`) et les lignes illisibles sont ignorées.
 pub fn parse_lrc(src: &str) -> Lines {
     let mut out: Lines = Vec::new();
+    let mut offset = 0.0; // balise `[offset:+500]` (ms) : positif = les paroles s'affichent plus tôt
     for raw in src.lines() {
         let mut rest = raw.trim();
         let mut stamps = Vec::new();
         while let Some(r) = rest.strip_prefix('[') {
             let Some(end) = r.find(']') else { break };
-            match parse_stamp(&r[..end]) {
+            let tag = &r[..end];
+            if let Some(ms) = tag.trim().to_ascii_lowercase().strip_prefix("offset:").and_then(|v| v.trim().parse::<f64>().ok()) {
+                offset = ms / 1000.0;
+                rest = r[end + 1..].trim_start();
+                continue;
+            }
+            match parse_stamp(tag) {
                 Some(t) => stamps.push(t),
                 None => {
                     stamps.clear();
@@ -65,19 +72,53 @@ pub fn parse_lrc(src: &str) -> Lines {
             }
             rest = r[end + 1..].trim_start();
         }
-        let text = rest.trim();
+        let text = strip_word_tags(rest.trim());
         for t in stamps {
-            out.push((t, text.to_string()));
+            out.push((t, text.clone()));
+        }
+    }
+    if offset != 0.0 {
+        for l in &mut out {
+            l.0 = (l.0 - offset).max(0.0);
         }
     }
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
     out
 }
 
+/// Retire les horodatages « par mot » du LRC enrichi (`<00:12.30>mot`) : seuls les textes sont affichés.
+fn strip_word_tags(text: &str) -> String {
+    if !text.contains('<') {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find('<') {
+        let tail = &rest[i + 1..];
+        match tail.find('>') {
+            Some(j) if parse_stamp(&tail[..j]).is_some() => {
+                out.push_str(&rest[..i]);
+                rest = &tail[j + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..=i]);
+                rest = tail;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn parse_stamp(s: &str) -> Option<f64> {
     let (m, sec) = s.split_once(':')?;
     let m: u32 = m.trim().parse().ok()?;
-    let sec: f64 = sec.trim().replace(',', ".").parse().ok()?;
+    // `mm:ss.xx`, `mm:ss,xx` et la variante `mm:ss:xx` (centièmes séparés par « : »).
+    let sec = sec.trim().replace(',', ".");
+    let sec: f64 = match sec.split_once(':') {
+        Some((s, frac)) if frac.chars().all(|c| c.is_ascii_digit()) && !frac.is_empty() => format!("{s}.{frac}").parse().ok()?,
+        _ => sec.parse().ok()?,
+    };
     (sec.is_finite() && (0.0..60.0).contains(&sec) && m < 1000).then_some(m as f64 * 60.0 + sec)
 }
 
@@ -135,10 +176,11 @@ pub fn lrclib_fetcher() -> Fetcher {
             if wants_more(&cands, &meta)
                 && let Some(v) = get("https://lrclib.net/api/search", vec![("track_name", q.title.clone()), ("artist_name", q.artist.clone())]).await
                 && let Some(arr) = v.as_array() {
-                    cands.extend(arr.iter().filter(|c| {
-                        let d = c.get("duration").and_then(Value::as_f64).unwrap_or(0.0);
-                        q.duration == 0 || (d - q.duration as f64).abs() <= 3.0
-                    }).filter_map(synced));
+                    // les plus proches de la durée du morceau d'abord : ce sont les plus susceptibles d'être bien synchronisées
+                    let gap = |c: &Value| if q.duration == 0 { 0.0 } else { (c.get("duration").and_then(Value::as_f64).unwrap_or(0.0) - q.duration as f64).abs() };
+                    let mut close: Vec<&Value> = arr.iter().filter(|c| gap(c) <= 3.0).collect();
+                    close.sort_by(|a, b| gap(a).total_cmp(&gap(b)));
+                    cands.extend(close.into_iter().filter_map(synced));
                 }
             Some(ordered_lyrics(cands, &meta))
           }
@@ -302,6 +344,9 @@ pub struct Store {
     /// Texte brut de chaque version (même ordre) : sert à calculer l'empreinte.
     raw: Mutex<HashMap<String, Vec<u64>>>,
     choice: Mutex<HashMap<String, u64>>,
+    /// Décalage (s) réglé à la main pour un morceau : positif = paroles plus tard (fichier `lyrics_offset.json`).
+    offsets: Mutex<HashMap<String, f64>>,
+    offsets_path: std::path::PathBuf,
 }
 
 const CHOICE_MAX: usize = 2000;
@@ -310,7 +355,9 @@ impl Store {
     pub fn new(hub: &Arc<Hub>, dir: &std::path::Path) -> Arc<Self> {
         let path = dir.join("lyrics_choice.json");
         let choice = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-        Arc::new(Self { hub: hub.clone(), path, versions: Mutex::default(), raw: Mutex::default(), choice: Mutex::new(choice) })
+        let offsets_path = dir.join("lyrics_offset.json");
+        let offsets = std::fs::read_to_string(&offsets_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        Arc::new(Self { hub: hub.clone(), path, versions: Mutex::default(), raw: Mutex::default(), choice: Mutex::new(choice), offsets: Mutex::new(offsets), offsets_path })
     }
 
     fn save(&self) {
@@ -352,7 +399,9 @@ impl Store {
         let v = self.versions.relock().get(key).cloned();
         if let Some(v) = v {
             let i = self.selected(key).min(v.len() - 1);
-            self.hub.set_lyrics(Some((key.to_string(), v[i].clone())));
+            let off = self.offset(key);
+            let lines = if off == 0.0 { v[i].clone() } else { Arc::new(v[i].iter().map(|(t, l)| ((t + off).max(0.0), l.clone())).collect()) };
+            self.hub.set_lyrics(Some((key.to_string(), lines)));
         }
     }
 
@@ -372,6 +421,47 @@ impl Store {
         Some((n, self.selected(key)))
     }
 
+    /// Décalage réglé pour ce morceau, en secondes (positif = paroles plus tard).
+    pub fn offset(&self, key: &str) -> f64 {
+        self.offsets.relock().get(key).copied().unwrap_or(0.0)
+    }
+
+    /// Règle le décalage du morceau (borné à ±10 s, par pas de 0,05 s), le mémorise et republie les paroles.
+    pub fn set_offset(&self, key: &str, secs: f64) {
+        let v = ((secs.clamp(-10.0, 10.0)) * 20.0).round() / 20.0;
+        {
+            let mut o = self.offsets.relock();
+            if v == 0.0 {
+                o.remove(key);
+            } else {
+                if o.len() >= CHOICE_MAX {
+                    o.clear();
+                }
+                o.insert(key.to_string(), v);
+            }
+            if let Ok(t) = serde_json::to_string(&*o) {
+                let _ = std::fs::write(&self.offsets_path, t);
+            }
+        }
+        self.publish(key);
+    }
+
+    /// Description courte de chaque version, pour le menu de choix : écriture (romaji, japonais…), nombre de lignes, début du texte.
+    pub fn previews(&self, key: &str) -> Vec<String> {
+        let Some(v) = self.versions.relock().get(key).cloned() else { return Vec::new() };
+        v.iter().enumerate().map(|(i, lines)| describe(i + 1, lines)).collect()
+    }
+
+    /// Choisit la version `idx` pour ce morceau (mémorisée) et la publie.
+    pub fn select(&self, key: &str, idx: usize) {
+        let f = self.raw.relock().get(key).and_then(|r| r.get(idx).copied());
+        if let Some(f) = f {
+            self.choice.relock().insert(key.to_string(), f);
+            self.save();
+            self.publish(key);
+        }
+    }
+
     /// Passe à la version suivante (en boucle), la mémorise pour ce morceau et la publie.
     pub fn cycle(&self, key: &str) {
         let Some((n, cur)) = self.info(key) else { return };
@@ -386,6 +476,25 @@ impl Store {
             self.publish(key);
         }
     }
+}
+
+/// « 2 · Romaji · 41 lignes · « Kimi no na wa… » » : de quoi reconnaître une version dans le menu.
+fn describe(n: usize, lines: &Lines) -> String {
+    let text: String = lines.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n");
+    let kind = match dominant_script(&text) {
+        Some(Script::Latin) if looks_like_romaji(&text) => "Romaji",
+        Some(Script::Latin) | None => "Latin",
+        Some(Script::Cjk) => "日本語 / 中文",
+        Some(Script::Hangul) => "한국어",
+        Some(Script::Cyrillic) => "Кириллица",
+        Some(Script::Greek) => "Ελληνικά",
+        Some(Script::Arabic) => "العربية",
+        Some(Script::Hebrew) => "עברית",
+        Some(Script::Thai) => "ไทย",
+        Some(Script::Devanagari) => "हिन्दी",
+    };
+    let first: String = lines.iter().map(|(_, l)| l.trim()).find(|l| !l.is_empty()).unwrap_or("").chars().take(34).collect();
+    format!("{n} · {kind} · {} lignes · « {first} »", lines.len())
 }
 
 const CACHE_MAX: usize = 64;
@@ -502,6 +611,19 @@ mod tests {
         store.cycle("t1");
         assert_eq!(store.info("t1"), Some((2, 1)));
         assert_eq!(hub.lyrics().unwrap().1[0].1, "Dark room");
+        let p = store.previews("t1");
+        assert_eq!(p.len(), 2);
+        assert!(p[0].starts_with("1 · ") && p[0].contains("Kurai heya") && p[1].contains("Dark room"), "{p:?}");
+        store.select("t1", 0);
+        assert_eq!(store.info("t1"), Some((2, 0)), "choix direct dans le menu");
+        store.select("t1", 1);
+        store.set_offset("t1", 0.5);
+        assert_eq!(hub.lyrics().unwrap().1[0].0, 1.5, "décalage appliqué aux horodatages");
+        store.set_offset("t1", -9.0);
+        assert_eq!(hub.lyrics().unwrap().1[0].0, 0.0, "jamais d'horodatage négatif");
+        store.set_offset("t1", 0.0);
+        assert_eq!(hub.lyrics().unwrap().1[0].0, 1.0);
+        store.set_offset("t1", 0.25);
         store.offer("t2", vec![a.clone()]);
         store.cycle("t2");
         assert_eq!(store.info("t2"), Some((1, 0)), "une seule version : rien à changer");
@@ -509,7 +631,17 @@ mod tests {
         let again = Store::new(&Arc::new(Hub::new()), &dir);
         again.offer("t1", vec![a, b]);
         assert_eq!(again.info("t1"), Some((2, 1)), "choix mémorisé");
+        assert_eq!(again.offset("t1"), 0.25, "décalage mémorisé");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn lrc_offset_colon_variant_and_word_tags_are_handled() {
+        let l = parse_lrc("[offset:+500]\n[00:10.00]A\n[00:20:50]B\n[00:30.00]<00:30.00>Mot <00:30.40>deux");
+        assert_eq!(l[0], (9.5, "A".to_string()), "offset positif : plus tôt");
+        assert_eq!(l[1], (20.0, "B".to_string()), "mm:ss:cc (20,50 s) moins l'offset de 0,5 s");
+        assert_eq!(l[2].1, "Mot deux", "balises par mot retirées");
+        assert_eq!(parse_lrc("[offset:-250]\n[00:01.00]A")[0].0, 1.25);
     }
 
     #[test]

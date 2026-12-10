@@ -1,0 +1,22 @@
+# Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
+
+## 1.8.0
+- Visualiseur audio : cinq styles au choix (barres, miroir, courbe, points, segments), identiques dans l'overlay et la barre des tâches. Il s'active dans les réglages et dans le menu de l'icône de notification ; aucun son n'est enregistré ni envoyé.
+- Barre des tâches : le visualiseur occupe une bande à droite des boutons de lecture (le panneau s'élargit) au lieu de passer derrière le texte.
+- Overlay : le visualiseur s'arrête au-dessus de la bande de paroles et ne la recouvre plus.
+- Overlay : une ligne de paroles trop longue défile doucement vers la gauche puis vers la droite, avec une courte pause aux extrémités ; une ligne courte reste centrée.
+- Paroles : quand plusieurs versions existent (originale, romaji, traduite…), « Autre version » ouvre un menu qui liste toutes les versions trouvées avec leur aperçu, au lieu de les faire défiler une à une. Le choix est mémorisé par morceau.
+- Paroles : calage manuel par morceau (boutons − et +, par pas de 0,25 s, clic sur la valeur pour remettre à zéro), enregistré pour la prochaine écoute.
+- Paroles, synchronisation : prise en charge de la balise [offset:] des fichiers LRC, des horodatages mm:ss:cc et des balises mot à mot <mm:ss.xx> ; les résultats de recherche sont classés par durée la plus proche du morceau.
+- Paroles : fenêtre « Paroles en grand » et fond flou d'après la pochette.
+- Discord : le bouton « Écouter sur… » est supprimé, ainsi que son réglage.
+- Discord, paroles dans le statut : les mises à jour sont espacées de façon régulière (4,1 s) pour rester sous la limite de Discord au lieu d'enchaîner une rafale puis de se bloquer. Nouvelle option « Afficher aussi la ligne suivante des paroles » (ligne ⏵ suivante) qui montre plus de texte avec le même nombre d'envois.
+- Historique d'écoute : la liste se met à jour dès qu'on ouvre le menu, sans redémarrer l'application.
+- Historique d'écoute : nouveau filtre par plateforme (Toutes, Deezer, Spotify, YouTube…) avec le nombre de morceaux ; les statistiques suivent le filtre, chaque morceau récent indique sa plateforme, et l'export CSV a une colonne « plateforme ».
+- « Notes de la version » ouvre maintenant une page qui liste en détail les changements de chaque version, à partir de celle-ci, au lieu de réafficher le bandeau.
+- Application et installateur en anglais : choix de la langue sur le premier écran de l'assistant, dans Paramètres → Langue et dans l'installateur.
+- Rapport de plantage, carte Diagnostic, bandeau « Quoi de neuf » et logo dans le README.
+- Apparence de l'application : couleur unie, dégradé ou couleur de la pochette.
+- Romaji prioritaire pour les paroles japonaises ; les traductions dans une autre écriture sont ignorées.
+- Installateur : réparation, mise à jour et désinstallation, raccourci Bureau et démarrage Windows cochés par défaut ; vérifié à chaque build sur un vrai Windows. SignPath est retiré.
+- Android 0.6.0 : mise à jour automatique (détection sur GitHub, téléchargement vérifié par empreinte, installation en un geste), économie de batterie (notification et service seulement quand Deezer ou Spotify joue) et interface en anglais si le téléphone est en anglais.

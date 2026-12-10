@@ -70,6 +70,11 @@ pub struct Fx {
     pub track_key: String,
     pub track_changed_ms: u64,
     pub last_playing_ms: Option<u64>,
+    /// Ligne de paroles affichée et instant où elle est apparue (départ du défilement des lignes trop longues).
+    pub lyric_line: String,
+    pub lyric_changed_ms: u64,
+    /// Vrai quand une ligne de paroles défile : l'overlay se redessine alors plus souvent pour un mouvement fluide.
+    pub scrolling: bool,
 }
 
 impl Default for Fx {
@@ -84,6 +89,9 @@ impl Default for Fx {
             track_key: String::new(),
             track_changed_ms: 0,
             last_playing_ms: None,
+            lyric_line: String::new(),
+            lyric_changed_ms: 0,
+            scrolling: false,
         }
     }
 }
@@ -92,6 +100,11 @@ impl Fx {
     /// Suit la piste en cours (fondu à chaque changement) et le dernier instant de lecture.
     pub fn track(&mut self, np: Option<&NowPlaying>, now_ms: u64) {
         let key = np.map(|n| format!("{}\0{}", n.title, n.artist)).unwrap_or_default();
+        let line = np.and_then(|n| n.lyric.clone()).unwrap_or_default();
+        if line != self.lyric_line {
+            self.lyric_line = line;
+            self.lyric_changed_ms = now_ms;
+        }
         if key != self.track_key {
             self.track_key = key;
             self.track_changed_ms = now_ms;
@@ -287,6 +300,12 @@ impl<'a> Canvas<'a> {
 
     fn text(&self, x: f32, y: f32, s: &str, c: Color32) {
         self.painter.text(self.origin + Vec2::new(x, y + TEXT_DY) * self.sc, egui::Align2::LEFT_TOP, s, self.font(1.0), c);
+    }
+
+    /// Texte limité à un rectangle `(x, y, largeur, hauteur)` en unités : ce qui dépasse n'est pas dessiné (défilement des paroles).
+    fn text_clipped(&self, x: f32, y: f32, s: &str, c: Color32, clip: (f32, f32, f32, f32)) {
+        let p = self.painter.with_clip_rect(self.r(clip.0, clip.1, clip.2, clip.3).intersect(self.painter.clip_rect()));
+        p.text(self.origin + Vec2::new(x, y + TEXT_DY) * self.sc, egui::Align2::LEFT_TOP, s, self.font(1.0), c);
     }
 
     /// Tronque avec « … » (même recherche dichotomique que `Ui.fit`).
@@ -508,17 +527,17 @@ pub fn draw(ui: &mut egui::Ui, origin: Pos2, sc: f32, size: (f32, f32), al: f32,
         OverlayStyle::Classic => classic(&mut cv, fx, &ctx, out),
     }
     if inp.cfg.show_lyrics && matches!(inp.cfg.style, OverlayStyle::Classic | OverlayStyle::Extended | OverlayStyle::Modern) {
-        lyrics_strip(&mut cv, &ctx);
+        lyrics_strip(&mut cv, fx, &ctx);
     }
     if inp.cfg.show_visualizer && np.playing && !matches!(inp.cfg.style, OverlayStyle::Minimal) {
+        // la zone du visualiseur s'arrête au-dessus de la bande de paroles (elle ne la recouvre plus)
+        let lyrics_h = if inp.cfg.show_lyrics && np.lyric.is_some() && matches!(inp.cfg.style, OverlayStyle::Classic | OverlayStyle::Extended | OverlayStyle::Modern) { super::layout::LYRICS_H } else { 0.0 };
+        let bottom = h as f32 - lyrics_h - 1.0;
+        let zone_h = (h as f32 * 0.30).min(bottom - 4.0).max(4.0);
         let lv = crate::visualizer::levels();
-        let (bw, gap) = (w as f32 / crate::visualizer::BANDS as f32, 1.0);
-        for (i, v) in lv.iter().enumerate() {
-            let x = i as f32 * bw;
-            let bh = (h as f32 * 0.30 * v).max(1.0);
-            let col = a3(cv.acc(x + bw / 2.0, h as f32), 0.40 * al);
-            cv.painter.rect_filled(cv.r(x + gap, h as f32 - bh, (bw - 2.0 * gap).max(1.0), bh), 1.0, col);
-        }
+        let col = a3(cv.acc(w as f32 / 2.0, h as f32), 0.45 * al);
+        let r = cv.r(8.0, bottom - zone_h, w as f32 - 16.0, zone_h);
+        super::super::vizdraw::paint(&cv.painter, inp.cfg.visualizer_style, &lv, r, col);
     }
     let popup = (matches!(inp.cfg.style, OverlayStyle::Classic | OverlayStyle::Modern) && inp.cfg.show_buttons) || fx.vol_flashed || fx.vol.v > 0.01;
     if popup {
@@ -653,15 +672,44 @@ fn service_pill(cv: &Canvas, c: &Ctx, right_margin: i32, y: i32, eq_dx: i32, eq_
 }
 
 /// Bande de paroles : séparateur fin puis la ligne en cours, centrée, en couleur d'accent.
-fn lyrics_strip(cv: &mut Canvas, c: &Ctx) {
+fn lyrics_strip(cv: &mut Canvas, fx: &mut Fx, c: &Ctx) {
+    fx.scrolling = false;
     let Some(line) = &c.np.lyric else { return };
     let y = c.h - super::layout::LYRICS_H as i32;
     let pal = c.inp.pal;
     cv.fill(8, y, c.w - 8, y + 1, a3(pal.border, c.al));
-    let t = cv.fit(line, (c.w - 16) as f32);
-    let tw = cv.width(&t, 1.0);
+    let avail = (c.w - 16) as f32;
+    let tw = cv.width(line, 1.0);
     let col = if c.np.playing { cv.hi(c.w as f32 / 2.0, y as f32) } else { MUTED };
-    cv.text((c.w as f32 - tw) / 2.0, (y + 4) as f32, &t, a3(col, c.al * (0.4 + 0.6 * c.fade)));
+    let col = a3(col, c.al * (0.4 + 0.6 * c.fade));
+    if tw <= avail {
+        cv.text((c.w as f32 - tw) / 2.0, (y + 4) as f32, line, col);
+        return;
+    }
+    // Ligne trop longue pour le panneau : elle défile de gauche à droite puis revient (aller-retour), au lieu d'être coupée par « … ».
+    let elapsed = c.inp.now_ms.saturating_sub(fx.lyric_changed_ms) as f64 / 1000.0;
+    let off = if c.np.playing && c.anim { marquee_offset(elapsed, tw - avail) } else { 0.0 };
+    fx.scrolling = c.np.playing && c.anim;
+    cv.text_clipped(8.0 - off, (y + 4) as f32, line, col, (8.0, y as f32 + 1.0, avail, super::layout::LYRICS_H - 1.0));
+}
+
+/// Décalage horizontal (unités) d'une ligne qui dépasse de `overflow` : pause au début, défilement jusqu'au bout, pause, retour, en boucle.
+pub fn marquee_offset(elapsed_s: f64, overflow: f32) -> f32 {
+    const SPEED: f64 = 32.0; // unités par seconde
+    const PAUSE: f64 = 0.9;
+    let travel = (overflow as f64 / SPEED).max(0.8);
+    let cycle = 2.0 * (PAUSE + travel);
+    let t = elapsed_s.max(0.0) % cycle;
+    let frac = if t < PAUSE {
+        0.0
+    } else if t < PAUSE + travel {
+        (t - PAUSE) / travel
+    } else if t < 2.0 * PAUSE + travel {
+        1.0
+    } else {
+        1.0 - (t - 2.0 * PAUSE - travel) / travel
+    };
+    (frac.clamp(0.0, 1.0) * overflow as f64) as f32
 }
 
 // ── Classique ────────────────────────────────────────────────────────────────

@@ -9,6 +9,31 @@ pub const NOTES: &str = include_str!("../../RELEASE_NOTES.md");
 /// Même contenu en anglais (`RELEASE_NOTES.en.md`) ; vide = on montre le français.
 const NOTES_EN: &str = include_str!("../../RELEASE_NOTES.en.md");
 
+/// Historique complet des versions (`CHANGELOG.md` : un `## 1.8.0` par version, puis une ligne `- …` par changement).
+const CHANGELOG: &str = include_str!("../../CHANGELOG.md");
+const CHANGELOG_EN: &str = include_str!("../../CHANGELOG.en.md");
+
+/// Découpe un journal des versions en (numéro, changements), de la plus récente à la plus ancienne.
+pub fn parse_changelog(text: &str) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for line in text.lines().map(str::trim_end) {
+        if let Some(v) = line.strip_prefix("## ") {
+            out.push((v.trim().to_string(), Vec::new()));
+        } else if let Some(item) = line.trim_start().strip_prefix("- ")
+            && let Some(last) = out.last_mut()
+        {
+            last.1.push(item.trim().to_string());
+        }
+    }
+    out
+}
+
+/// Journal des versions dans la langue de l'interface (le français si la version anglaise est vide).
+pub fn changelog() -> Vec<(String, Vec<String>)> {
+    let en = parse_changelog(CHANGELOG_EN);
+    if crate::i18n::get() == crate::i18n::Lang::En && !en.is_empty() { en } else { parse_changelog(CHANGELOG) }
+}
+
 /// Notes à afficher selon la langue de l'interface.
 pub fn notes() -> &'static str {
     if crate::i18n::get() == crate::i18n::Lang::En && !NOTES_EN.trim().is_empty() { NOTES_EN } else { NOTES }
@@ -28,6 +53,9 @@ pub struct Extras {
     /// Contrôles réseau du diagnostic (None = jamais lancé, Some(None) = en cours).
     /// Historique chargé (rechargé à l'ouverture de l'onglet).
     pub(super) hist: Option<(Vec<crate::history::Entry>, crate::history::Stats)>,
+    /// Moment du dernier chargement et plateforme choisie pour trier (None = toutes ; Some("") = anciens sans plateforme).
+    pub(super) hist_loaded: Option<std::time::Instant>,
+    pub(super) hist_filter: Option<String>,
     diag: Option<Arc<Mutex<Option<Vec<DiagRow>>>>>,
 }
 
@@ -43,11 +71,15 @@ impl GuiApp {
     pub(super) fn history_tab(&mut self, ui: &mut egui::Ui) {
         title(ui, crate::i18n::ts("Historique d'écoute"));
         let dir = self.mgr.dir().to_path_buf();
-        if self.extras.hist.is_none() {
+        // Rechargé à chaque ouverture de l'onglet puis toutes les 2 s : un morceau compté apparaît sans redémarrer l'application.
+        let stale = self.extras.hist_loaded.is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(2));
+        if self.extras.hist.is_none() || stale {
             let e = crate::history::load(&dir);
-            let s = crate::history::stats(&e, 10);
+            let s = crate::history::stats(&Self::history_view(&e, &self.extras.hist_filter), 10);
             self.extras.hist = Some((e, s));
+            self.extras.hist_loaded = Some(std::time::Instant::now());
         }
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
         card(ui, |ui| {
             let mut on = self.mgr.settings().history_enabled;
             if ui.checkbox(&mut on, crate::i18n::tr("Enregistrer ce que j'écoute")).on_hover_text(crate::i18n::tr("Un morceau est compté après 30 s d'écoute. Tout reste sur ton ordinateur (fichier history.jsonl).")).changed() {
@@ -59,6 +91,29 @@ impl GuiApp {
         if entries.is_empty() {
             ui.label(RichText::new(crate::i18n::tr("Rien pour l'instant : écoute un morceau plus de 30 secondes.")).color(TEXT_DIM));
             return;
+        }
+        // Tri par plateforme : « Toutes » ou une plateforme précise (les anciens enregistrements sans plateforme sont regroupés sous « Autre »).
+        let services = crate::history::services(entries);
+        if services.len() > 1 || self.extras.hist_filter.is_some() {
+            let mut chosen = self.extras.hist_filter.clone();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(crate::i18n::tr("Plateforme :")).color(TEXT_DIM));
+                if ui.selectable_label(chosen.is_none(), crate::i18n::tr("Toutes")).clicked() {
+                    chosen = None;
+                }
+                for (name, n) in &services {
+                    let label = if name.is_empty() { crate::i18n::tr("Autre") } else { name.clone() };
+                    if ui.selectable_label(chosen.as_deref() == Some(name.as_str()), format!("{label} ({n})")).clicked() {
+                        chosen = Some(name.clone());
+                    }
+                }
+            });
+            if chosen != self.extras.hist_filter {
+                self.extras.hist_filter = chosen;
+                self.extras.hist_loaded = None; // recalcule les statistiques avec le nouveau tri
+                ui.ctx().request_repaint();
+            }
+            ui.add_space(6.0);
         }
         let (plays, secs) = (stats.plays, stats.seconds);
         card(ui, |ui| {
@@ -77,8 +132,10 @@ impl GuiApp {
         ui.add_space(8.0);
         card(ui, |ui| {
             ui.label(RichText::new(crate::i18n::tr("Derniers morceaux")).strong());
-            for e in entries.iter().rev().take(15) {
-                ui.label(RichText::new(format!("{} — {}", e.title, e.artist)).color(TEXT_DIM));
+            let shown = Self::history_view(entries, &self.extras.hist_filter);
+            for e in shown.iter().rev().take(15) {
+                let tail = if e.service.is_empty() { String::new() } else { format!("  ·  {}", e.service) };
+                ui.label(RichText::new(format!("{} — {}{tail}", e.title, e.artist)).color(TEXT_DIM));
             }
         });
         ui.add_space(8.0);
@@ -98,6 +155,35 @@ impl GuiApp {
             crate::history::clear(&dir);
             self.extras.hist = None;
         }
+    }
+
+    /// Page « Notes de version » : toutes les versions, de la plus récente à la plus ancienne, avec le détail des changements.
+    pub(super) fn versions_tab(&mut self, ui: &mut egui::Ui) {
+        if ui.button(crate::i18n::tr("← Retour")).clicked() {
+            self.tab = super::Tab::Settings;
+        }
+        ui.add_space(6.0);
+        title(ui, crate::i18n::ts("Notes de version"));
+        for (version, items) in changelog() {
+            card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(crate::i18n::tr(&format!("Version {version}"))).size(16.0).strong());
+                    if version == CURRENT_VERSION {
+                        ui.label(RichText::new(crate::i18n::tr("installée")).color(GREEN));
+                    }
+                });
+                ui.add_space(2.0);
+                for item in items {
+                    ui.label(RichText::new(format!("•  {item}")).size(13.5).color(TEXT_DIM));
+                }
+            });
+            ui.add_space(8.0);
+        }
+    }
+
+    /// Entrées à afficher selon la plateforme choisie.
+    fn history_view(entries: &[crate::history::Entry], filter: &Option<String>) -> Vec<crate::history::Entry> {
+        entries.iter().filter(|e| filter.as_ref().is_none_or(|f| &e.service == f)).cloned().collect()
     }
 
     pub(super) fn extra_banners(&mut self, ui: &mut egui::Ui) {
@@ -200,12 +286,37 @@ impl GuiApp {
             match info {
                 Some((n, cur)) => {
                     ui.label(RichText::new(if n > 1 { crate::i18n::tr(&format!("Paroles : version {}/{n}", cur + 1)) } else { "Paroles trouvées".to_string() }).color(TEXT_DIM));
-                    if n > 1 && ui.button(crate::i18n::tr("Autre version")).on_hover_text(crate::i18n::tr("Passe à une autre version des paroles (originale, romaji…) ; ton choix est mémorisé pour ce morceau.")).clicked() {
-                        self.mgr.lyrics_store.cycle(&key);
+                    if n > 1 {
+                        // Menu des versions trouvées (originale, romaji, etc.) ; le choix est mémorisé pour ce morceau.
+                        let previews = self.mgr.lyrics_store.previews(&key);
+                        ui.menu_button(crate::i18n::tr("Autre version"), |ui| {
+                            for (i, label) in previews.iter().enumerate() {
+                                if ui.selectable_label(i == cur, label.replace(" lignes", &format!(" {}", crate::i18n::tr("lignes")))).clicked() {
+                                    self.mgr.lyrics_store.select(&key, i);
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(crate::i18n::tr("Choisis la version des paroles (originale, romaji…) ; ton choix est mémorisé pour ce morceau."));
                     }
                 }
                 None => {
                     ui.label(RichText::new(crate::i18n::tr("Paroles : aucune trouvée")).color(TEXT_DIM));
+                }
+            }
+            if info.is_some() {
+                // Réglage fin quand la version trouvée n'est pas calée sur le morceau (live, remaster…) ; mémorisé pour ce morceau.
+                let off = self.mgr.lyrics_store.offset(&key);
+                if ui.small_button("−").on_hover_text(crate::i18n::tr("Paroles plus tôt (0,25 s par clic)")).clicked() {
+                    self.mgr.lyrics_store.set_offset(&key, off - 0.25);
+                }
+                let shown = if off == 0.0 { crate::i18n::tr("Calage") } else { format!("{off:+.2} s") };
+                if ui.add(egui::Label::new(RichText::new(shown).color(TEXT_DIM)).sense(egui::Sense::click())).on_hover_text(crate::i18n::tr("Calage des paroles sur la musique, mémorisé pour ce morceau. Clique pour remettre à zéro.")).clicked() {
+                    self.mgr.lyrics_store.set_offset(&key, 0.0);
+                }
+                if ui.small_button("+").on_hover_text(crate::i18n::tr("Paroles plus tard (0,25 s par clic)")).clicked() {
+                    self.mgr.lyrics_store.set_offset(&key, off + 0.25);
                 }
             }
             if ui.button(crate::i18n::tr("Paroles en grand")).clicked() {

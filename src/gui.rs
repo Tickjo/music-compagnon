@@ -16,6 +16,7 @@ mod fonts;
 pub(crate) mod overlay;
 mod playlists;
 mod taskbar;
+mod vizdraw;
 mod theme;
 mod bigtext;
 mod extras;
@@ -62,6 +63,8 @@ pub enum Tab {
     Features,
     History,
     Settings,
+    /// Journal de toutes les versions (ouvert depuis Paramètres → Mises à jour, absent de la barre latérale).
+    Versions,
     Tuto,
     Log,
 }
@@ -525,7 +528,7 @@ impl eframe::App for GuiApp {
                 Tab::Dashboard => self.dashboard(ui, &view),
                 Tab::Features => self.features(ui, &view),
                 Tab::History => self.history_tab(ui),
-                _ if self.extras.hist.is_some() => self.extras.hist = None, // rechargé à la prochaine ouverture
+                Tab::Versions => self.versions_tab(ui),
                 Tab::Settings => self.settings(ui, &view),
                 Tab::Tuto => self.tuto(ui, &view),
                 Tab::Log => self.log(ui),
@@ -1160,7 +1163,7 @@ impl GuiApp {
             ui.horizontal(|ui| {
                 for k in Kind::ALL {
                     let open = self.fb.as_ref().is_some_and(|f| f.kind == k);
-                    if ui.add_enabled(url.is_some(), egui::Button::new(k.label()).selected(open)).clicked() {
+                    if ui.add_enabled(url.is_some(), egui::Button::new(crate::i18n::tr(k.label())).selected(open)).clicked() {
                         self.fb = if open {
                             None
                         } else {
@@ -1420,8 +1423,8 @@ impl GuiApp {
                 lines = Default::default();
             }
         });
-        ui.checkbox(&mut lines.button, crate::i18n::tr("Bouton « Écouter sur … » sous le statut"))
-            .on_hover_text(crate::i18n::tr("Les autres voient un bouton qui ouvre le morceau (Deezer, Spotify…). Discord ne l'affiche pas sur ton propre profil."));
+        ui.checkbox(&mut lines.lyric_ahead, crate::i18n::tr("Afficher aussi la ligne suivante des paroles"))
+            .on_hover_text(crate::i18n::tr("Discord n'accepte qu'environ 5 mises à jour par 20 secondes : le statut ne peut donc pas suivre chaque ligne. En ajoutant la ligne suivante (« ligne ⏵ suivante »), chaque mise à jour couvre deux lignes et le statut reste juste entre deux envois."));
         if lines != cur {
             self.mgr.set_discord_lines(lines.clone());
         }
@@ -1647,7 +1650,12 @@ impl GuiApp {
                 ui.label(RichText::new(crate::i18n::tr("à augmenter si le panneau chevauche le bouton Widgets ou les icônes")).color(TEXT_DIM).size(12.0));
             });
             ui.checkbox(&mut n.show_progress, crate::i18n::tr("Ligne de progression sous le panneau"));
-            ui.checkbox(&mut n.show_visualizer, crate::i18n::tr("Visualiseur audio")).on_hover_text(crate::i18n::tr("Barres animées derrière le panneau, d'après le son que joue l'ordinateur."));
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut n.show_visualizer, crate::i18n::tr("Visualiseur audio")).on_hover_text(crate::i18n::tr("Animation à droite des boutons, d'après le son que joue l'ordinateur. Aussi dans le menu de l'icône de notification."));
+                if n.show_visualizer {
+                    viz_style_picker(ui, "viz-taskbar", &mut n.visualizer_style);
+                }
+            });
         }
         if n != s.taskbar {
             self.mgr.update_overlay(|st| st.taskbar = n.clone());
@@ -1769,7 +1777,12 @@ impl GuiApp {
                 ui.checkbox(&mut n.show_lyrics, crate::i18n::tr("Paroles"));
                 ui.checkbox(&mut n.drag_anywhere, crate::i18n::tr("Déplacer en maintenant le clic gauche"));
                 ui.end_row();
-                ui.checkbox(&mut n.show_visualizer, crate::i18n::tr("Visualiseur audio")).on_hover_text(crate::i18n::tr("Barres animées au bas du panneau, d'après le son que joue l'ordinateur. Aussi dans le menu de l'icône de notification."));
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut n.show_visualizer, crate::i18n::tr("Visualiseur audio")).on_hover_text(crate::i18n::tr("Animation au bas du panneau (au-dessus des paroles), d'après le son que joue l'ordinateur. Aussi dans le menu de l'icône de notification."));
+                    if n.show_visualizer {
+                        viz_style_picker(ui, "viz-overlay", &mut n.visualizer_style);
+                    }
+                });
                 ui.end_row();
             });
             if n != o {
@@ -1923,4 +1936,13 @@ pub fn run(mgr: Arc<Manager>, rt: tokio::runtime::Handle, logs: LogBuf, start_mi
         }
     }
     launch(eframe::NativeOptions { viewport, ..Default::default() })
+}
+
+/// Liste de choix du style du visualiseur.
+fn viz_style_picker(ui: &mut egui::Ui, id: &str, style: &mut crate::config::VizStyle) {
+    egui::ComboBox::from_id_salt(id).selected_text(style.label()).show_ui(ui, |ui| {
+        for s in crate::config::VizStyle::ALL {
+            ui.selectable_value(style, s, s.label());
+        }
+    });
 }

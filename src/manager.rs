@@ -164,8 +164,9 @@ impl Manager {
                 let dur = v.state.as_ref().and_then(|s| s.get("duration")).and_then(|x| x.as_f64()).unwrap_or(0.0);
                 let playing = v.state.as_ref().and_then(|s| s.get("playing")).and_then(|x| x.as_bool()).unwrap_or(false);
                 let cur = v.state.as_ref().map(|_| (t.as_str(), a.as_str(), al.as_str(), dur, playing));
+                let service = v.state.as_ref().map_or("", |s| crate::config::Platform::of_state(s).label());
                 let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                if let Some(e) = tracker.observe(start.elapsed().as_secs_f64(), unix, cur) {
+                if let Some(e) = tracker.observe(start.elapsed().as_secs_f64(), unix, service, cur) {
                     crate::history::append(&m.dir, &e);
                 }
             }

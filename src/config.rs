@@ -489,6 +489,7 @@ pub struct OverlayConfig {
     pub show_lyrics: bool,
     /// Visualiseur audio : barres animées au bas du panneau (analyse du son joué par l'ordinateur).
     pub show_visualizer: bool,
+    pub visualizer_style: VizStyle,
     /// Les boutons de l'overlay réagissent à la souris. Par défaut les clics le traversent (il ne gêne ni jeu ni application).
     pub clickable: bool,
     /// Glisser l'overlay à tout moment en maintenant le clic gauche dessus (il capte alors les clics sur son panneau).
@@ -524,6 +525,7 @@ impl Default for OverlayConfig {
             show_service: true,
             show_lyrics: true,
             show_visualizer: false,
+            visualizer_style: VizStyle::default(),
             clickable: true,
             drag_anywhere: true,
             font: String::new(),
@@ -541,6 +543,37 @@ impl OverlayConfig {
         self.opacity = if self.opacity.is_finite() { self.opacity.clamp(0.2, 1.0) } else { 0.92 };
         self.font = self.font.trim().chars().take(120).collect();
         self
+    }
+}
+
+/// Style du visualiseur audio (overlay et barre des tâches).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum VizStyle {
+    /// Barres qui montent du bas.
+    #[default]
+    Bars,
+    /// Barres symétriques autour du milieu.
+    Mirror,
+    /// Courbe avec une aire translucide dessous.
+    Wave,
+    /// Colonnes de points.
+    Dots,
+    /// Colonnes de segments (type égaliseur à LED).
+    Blocks,
+}
+
+impl VizStyle {
+    pub const ALL: [VizStyle; 5] = [VizStyle::Bars, VizStyle::Mirror, VizStyle::Wave, VizStyle::Dots, VizStyle::Blocks];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            VizStyle::Bars => crate::i18n::ts("Barres"),
+            VizStyle::Mirror => crate::i18n::ts("Miroir"),
+            VizStyle::Wave => crate::i18n::ts("Courbe"),
+            VizStyle::Dots => crate::i18n::ts("Points"),
+            VizStyle::Blocks => crate::i18n::ts("Segments"),
+        }
     }
 }
 
@@ -566,11 +599,12 @@ pub struct TaskbarConfig {
     pub show_progress: bool,
     /// Visualiseur audio derrière le panneau.
     pub show_visualizer: bool,
+    pub visualizer_style: VizStyle,
 }
 
 impl Default for TaskbarConfig {
     fn default() -> Self {
-        Self { side: TaskbarSide::Left, offset: 12, show_progress: true, show_visualizer: false }
+        Self { side: TaskbarSide::Left, offset: 12, show_progress: true, show_visualizer: false, visualizer_style: VizStyle::default() }
     }
 }
 

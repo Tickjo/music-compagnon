@@ -901,6 +901,24 @@ mod tests {
     }
 
     #[test]
+    fn long_lyric_scrolls_back_and_forth_and_short_ones_stay_put() {
+        use super::paint::marquee_offset;
+        let over = 64.0;
+        assert_eq!(marquee_offset(0.0, over), 0.0, "pause au début");
+        assert_eq!(marquee_offset(0.5, over), 0.0);
+        let mid = marquee_offset(0.9 + 1.0, over);
+        assert!(mid > 20.0 && mid < 44.0, "en route : {mid}");
+        assert_eq!(marquee_offset(0.9 + 2.0 + 0.4, over), over, "pause au bout");
+        let back = marquee_offset(0.9 + 2.0 + 0.9 + 1.0, over);
+        assert!(back > 20.0 && back < 44.0, "retour : {back}");
+        assert!(marquee_offset(0.9 + 2.0 + 0.9 + 2.0 + 0.1, over) < 1.0, "recommence à zéro");
+        for t in 0..400 {
+            let o = marquee_offset(t as f64 * 0.1, over);
+            assert!((0.0..=over).contains(&o));
+        }
+    }
+
+    #[test]
     fn lyrics_strip_appears_under_the_three_big_styles_only_and_follows_the_option() {
         for st in [OverlayStyle::Classic, OverlayStyle::Extended, OverlayStyle::Modern] {
             let mut h = Harness::new(st);

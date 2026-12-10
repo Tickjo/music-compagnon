@@ -1,0 +1,22 @@
+# Version history (newest first). One "##" line per version, one "-" bullet per change.
+
+## 1.8.0
+- Audio visualizer: five styles to choose from (bars, mirror, curve, dots, segments), identical in the overlay and the taskbar. Turn it on in settings or from the notification icon menu; no sound is recorded or sent anywhere.
+- Taskbar: the visualizer now sits in its own strip to the right of the playback buttons (the panel gets wider) instead of running behind the text.
+- Overlay: the visualizer stops above the lyrics strip and no longer covers it.
+- Overlay: a lyric line that is too long now scrolls gently left then right, pausing briefly at each end; a short line stays centered.
+- Lyrics: when several versions exist (original, romanized, translated…), "Other version" opens a menu listing every version found with a preview, instead of cycling through them one by one. Your choice is remembered per track.
+- Lyrics: manual per-track timing adjustment (− and + buttons, 0.25 s steps, click the value to reset), saved for next time.
+- Lyrics sync: support for the LRC [offset:] tag, mm:ss:cc timestamps and word-by-word <mm:ss.xx> tags; search results are ranked by how close their duration is to the track's.
+- Lyrics: "Big lyrics" window and a blurred cover background.
+- Discord: the "Listen on…" button and its setting are removed.
+- Discord lyrics in the status: updates are now evenly spaced (4.1 s) to stay under Discord's limit instead of sending a burst and then stalling. New option "Also show the next lyric line" (line ⏵ next) shows more text with the same number of updates.
+- Listening history: the list refreshes as soon as you open the menu, no restart needed.
+- Listening history: new platform filter (All, Deezer, Spotify, YouTube…) with track counts; statistics follow the filter, each recent track shows its platform, and the CSV export has a "platform" column.
+- "Release notes" now opens a page listing the detailed changes of every version, starting from this one, instead of showing the banner again.
+- App and installer in English: pick the language on the wizard's first screen, in Settings → Language and in the installer.
+- Crash report, Diagnostic card, "What's new" banner and a logo in the README.
+- App appearance: solid color, gradient or cover color.
+- Romanized lyrics take priority for Japanese; translations in another script are ignored.
+- Installer: repair, update and uninstall, Desktop shortcut and Windows startup ticked by default; tested on a real Windows on every build. SignPath is removed.
+- Android 0.6.0: automatic updates (detected on GitHub, download checked by hash, one-tap install), battery saver (notification and service only while Deezer or Spotify is playing) and English UI when the phone is in English.

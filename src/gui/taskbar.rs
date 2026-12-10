@@ -66,12 +66,21 @@ pub struct Env {
 }
 
 /// Rectangle de la fenêtre (pixels physiques) et facteur d'échelle du dessin. `None` si la barre est verticale ou trop basse.
+#[cfg(test)]
 pub fn place(bar: PxRect, anchor_right: i32, side: TaskbarSide, offset: u32, scale: f32, ppp: f32) -> Option<(PxRect, f32)> {
+    place_w(bar, anchor_right, side, offset, scale, ppp, W)
+}
+
+/// Largeur ajoutée au panneau (points, échelle 1) quand le visualiseur est affiché, à droite des boutons.
+pub const VIZ_W: f32 = 56.0;
+
+/// Comme `place`, pour un panneau de `w_units` points de large (échelle 1).
+pub fn place_w(bar: PxRect, anchor_right: i32, side: TaskbarSide, offset: u32, scale: f32, ppp: f32, w_units: f32) -> Option<(PxRect, f32)> {
     if bar.w() < bar.h() || bar.h() < 20 || ppp <= 0.0 {
         return None;
     }
     let k = ((bar.h() as f32 - 4.0 * scale) / (H * ppp)).clamp(0.5, 1.0);
-    let w = (W * k * ppp).round() as i32;
+    let w = (w_units * k * ppp).round() as i32;
     let h = (H * k * ppp).round() as i32;
     let off = (offset as f32 * scale).round() as i32;
     let right_limit = anchor_right.clamp(bar.left, bar.right);
@@ -136,7 +145,8 @@ pub fn fit_icons(px: PxRect, side: TaskbarSide, icons: Option<(i32, i32)>, limit
 
 /// Emplacement final du panneau : `place` puis `fit_icons`.
 fn layout(env: &Env, s: &Settings, ppp: f32) -> Option<(PxRect, f32)> {
-    let (px, k) = place(env.bar, env.anchor_right, s.taskbar.side, s.taskbar.offset, env.scale, ppp)?;
+    let w_units = if s.taskbar.show_visualizer { W + VIZ_W } else { W };
+    let (px, k) = place_w(env.bar, env.anchor_right, s.taskbar.side, s.taskbar.offset, env.scale, ppp, w_units)?;
     let gap = (6.0 * env.scale).round() as i32;
     let min_w = (MIN_W * k * ppp).round() as i32;
     let px = fit_icons(px, s.taskbar.side, env.icons, env.anchor_right.clamp(env.bar.left, env.bar.right), gap, min_w)?;
@@ -391,18 +401,20 @@ fn frame(ui: &mut egui::Ui, sh: &Shared) {
     let wpt = px.w() as f32 / ppp; // largeur réelle (le panneau rétrécit quand la barre est pleine)
     let area = Rect::from_min_size(top + Vec2::new(0.0, panel_off), Vec2::new(wpt, H * k));
     let mut acts = Vec::new();
-    draw(ui, area, k, &np, tex.as_ref(), env.light, s.taskbar.show_progress, &family, &mut acts);
-    let viz = s.taskbar.show_visualizer && np.playing;
-    if viz {
+    // visualiseur : une bande à droite des boutons (absente si la barre est trop pleine et que le panneau a dû rétrécir)
+    let viz_w = VIZ_W * k;
+    let room = s.taskbar.show_visualizer && area.width() >= (MIN_W + VIZ_W) * k;
+    let (main, viz_rect) = if room {
+        (Rect::from_min_size(area.min, Vec2::new(area.width() - viz_w, area.height())), Some(Rect::from_min_max(Pos2::new(area.right() - viz_w + 2.0 * k, area.top() + 8.0 * k), Pos2::new(area.right() - 8.0 * k, area.bottom() - 8.0 * k))))
+    } else {
+        (area, None)
+    };
+    draw(ui, main, k, &np, tex.as_ref(), env.light, s.taskbar.show_progress, &family, &mut acts);
+    let viz = viz_rect.is_some() && np.playing;
+    if let (Some(r), true) = (viz_rect, viz) {
+        let acc = super::theme::c32(super::theme::get().accent_hi);
         let lv = crate::visualizer::levels();
-        let pal = super::theme::get();
-        let acc = super::theme::c32(pal.accent_hi);
-        let bw = area.width() / crate::visualizer::BANDS as f32;
-        for (i, v) in lv.iter().enumerate() {
-            let bh = (area.height() * 0.45 * v).max(1.0);
-            let r = Rect::from_min_size(Pos2::new(area.left() + i as f32 * bw + 0.5, area.bottom() - bh), Vec2::new((bw - 1.0).max(1.0), bh));
-            ui.painter().rect_filled(r, 1.0, Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 120));
-        }
+        super::vizdraw::paint(ui.painter(), s.taskbar.visualizer_style, &lv, r, Color32::from_rgba_unmultiplied(acc.r(), acc.g(), acc.b(), 190));
     }
     if let Some(p) = anim {
         let (alpha, _) = announce_curve(p);

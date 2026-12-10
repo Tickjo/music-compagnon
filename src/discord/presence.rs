@@ -19,9 +19,9 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
 
 pub const MIN_GAP_MS: i64 = 3500;
-/// Avec les paroles en direct, Discord autorise environ 5 mises à jour par fenêtre de 20 s : on les laisse partir en rafale
-/// (au plus 1 par 1,2 s) plutôt que d'espérer 3,5 s entre chacune, ce qui faisait sauter des lignes.
-pub const LYRIC_MIN_GAP_MS: i64 = 1200;
+/// Avec les paroles en direct, Discord autorise 5 mises à jour par fenêtre de 20 s. Plutôt qu'une rafale suivie d'une longue attente
+/// (le statut restait figé jusqu'à 20 s), on espace les envois régulièrement : 4,1 s, soit un peu moins de 5 par 20 s.
+pub const LYRIC_MIN_GAP_MS: i64 = 4100;
 const LYRIC_BURST: usize = 5;
 const LYRIC_WINDOW_MS: i64 = 20_250;
 /// Avance sur la parole affichée : le temps que Discord reçoive et affiche le statut.
@@ -290,7 +290,10 @@ pub fn build_activity(d: &PresenceData, elapsed_since_queued: f64, wall_ms: i64,
         .lyrics
         .as_ref()
         .filter(|_| d.is_playing)
-        .map(|l| crate::lyrics::lines_at(&l.lines, l.pos + elapsed_since_queued * rate + LYRIC_LEAD_S).0)
+        .map(|l| {
+            let (now, next) = crate::lyrics::lines_at(&l.lines, l.pos + elapsed_since_queued * rate + LYRIC_LEAD_S);
+            if d.lines.lyric_ahead && !next.is_empty() && !now.is_empty() { format!("{now} ⏵ {next}") } else { now }
+        })
         .unwrap_or_default();
     let (details, state, tooltip) = d.lines.render(&Values { title: &d.track, artist: &d.artist, album: &d.album, service, lyric: &lyric });
     let mut a = json!({
@@ -308,11 +311,6 @@ pub fn build_activity(d: &PresenceData, elapsed_since_queued: f64, wall_ms: i64,
     if let Some(u) = d.url.as_deref().filter(|u| crate::cover::link_allowed(u)) {
         a["details_url"] = json!(u); // le titre devient un lien
         a["assets"]["large_url"] = json!(u); // la pochette aussi
-        if d.lines.button {
-            // Bouton sous le statut (32 caractères au plus, comme l'impose Discord).
-            let label: String = format!("Écouter sur {service}").chars().take(32).collect();
-            a["buttons"] = json!([{ "label": label, "url": u }]);
-        }
     }
     if d.is_playing && d.total_duration > 0.0 {
         a["timestamps"] = json!({
@@ -463,20 +461,6 @@ mod tests {
     }
 
     #[test]
-    fn listen_button_follows_the_option_and_needs_a_safe_link() {
-        let mut d = data("T", true, 10.0, 200.0);
-        d.url = Some("https://www.deezer.com/track/1".into());
-        let a = build_activity(&d, 0.0, 1_000, 2);
-        assert_eq!(a["buttons"][0]["label"], "Écouter sur Deezer");
-        assert_eq!(a["buttons"][0]["url"], "https://www.deezer.com/track/1");
-        d.lines.button = false;
-        assert!(build_activity(&d, 0.0, 1_000, 2).get("buttons").is_none(), "option décochée");
-        d.lines.button = true;
-        d.url = Some("javascript:alert(1)".into());
-        assert!(build_activity(&d, 0.0, 1_000, 2).get("buttons").is_none(), "pas de lien sûr : pas de bouton");
-    }
-
-    #[test]
     fn activity_shape_matches_old_server() {
         let a = build_activity(&data("Titre", true, 30.0, 200.0), 2.0, 1_000_000, 2);
         assert_eq!(a["type"], 2);
@@ -494,7 +478,7 @@ mod tests {
     fn custom_lines_use_lyric_and_keep_pause_text() {
         let mut d = data("Titre", true, 30.0, 200.0);
         d.lyrics = Some(LyricsAt { lines: Arc::new(vec![(0.0, "Une ligne de paroles".into())]), pos: 30.0 });
-        d.lines = LineTemplates { details: "{artist} — {title}".into(), state: "♪ {lyric}".into(), tooltip: "{album} · {service}".into(), button: true };
+        d.lines = LineTemplates { details: "{artist} — {title}".into(), state: "♪ {lyric}".into(), tooltip: "{album} · {service}".into(), lyric_ahead: false };
         let a = build_activity(&d, 0.0, 0, 2);
         assert_eq!(a["details"], "Artiste — Titre");
         assert_eq!(a["state"], "♪ Une ligne de paroles");
@@ -512,7 +496,7 @@ mod tests {
     #[test]
     fn lyric_is_chosen_at_send_time_not_at_queue_time() {
         let mut d = data("Titre", true, 10.0, 200.0);
-        d.lines = LineTemplates { state: "{lyric}".into(), ..Default::default() };
+        d.lines = LineTemplates { state: "{lyric}".into(), lyric_ahead: false, ..Default::default() };
         d.lyrics = Some(LyricsAt { lines: Arc::new(vec![(5.0, "A".into()), (13.0, "B".into()), (20.0, "C".into())]), pos: 10.0 });
         assert_eq!(build_activity(&d, 0.0, 0, 2)["state"], "A");
         // l'envoi a attendu 3,2 s : la ligne B est en cours (10 + 3,2 + avance)
@@ -523,19 +507,37 @@ mod tests {
     }
 
     #[test]
-    fn lyric_updates_burst_within_discord_window() {
+    fn lyric_updates_are_spaced_evenly_within_discord_limit() {
         use std::collections::VecDeque;
         let mut s: VecDeque<i64> = VecDeque::new();
         assert_eq!(next_send_at(&s, 1000, false), 1000 + MIN_GAP_MS);
-        assert_eq!(next_send_at(&s, 1000, true), 1000 + LYRIC_MIN_GAP_MS, "au début : rafale permise");
-        s.extend([0, 1500, 3000, 4500, 6000]);
-        // 5 envois en 6 s : le suivant attend la fin de la fenêtre de 20 s ouverte par le plus ancien
-        assert_eq!(next_send_at(&s, 6000, true), 20_250);
-        s.pop_front();
-        s.push_back(7200);
-        assert_eq!(next_send_at(&s, 7200, true), 1500 + 20_250);
-        s.pop_front();
-        assert_eq!(next_send_at(&s, 7200, true), 7200 + LYRIC_MIN_GAP_MS, "fenêtre libérée : retour à la rafale");
+        assert_eq!(next_send_at(&s, 1000, true), 1000 + LYRIC_MIN_GAP_MS);
+        // envois réguliers : jamais plus de 5 par fenêtre de 20 s, et jamais d'attente longue
+        let mut t = 0;
+        for _ in 0..40 {
+            let next = next_send_at(&s, t, true);
+            assert_eq!(next - t, LYRIC_MIN_GAP_MS, "pas d'arrêt prolongé");
+            s.push_back(next);
+            if s.len() > 8 {
+                s.pop_front();
+            }
+            t = next;
+            let in_window = s.iter().filter(|x| **x > t - 20_000).count();
+            assert!(in_window <= 5, "{in_window} envois sur 20 s");
+        }
+        // rattrapage après une pause : une rafale de 5 retombe sur la fenêtre de 20 s
+        let burst: VecDeque<i64> = [0, 1000, 2000, 3000, 4000].into_iter().collect();
+        assert_eq!(next_send_at(&burst, 4000, true), 20_250);
+    }
+
+    #[test]
+    fn next_lyric_line_is_shown_with_the_current_one_when_enabled() {
+        let mut d = data("T", true, 10.0, 200.0);
+        d.lines = LineTemplates { state: "{lyric}".into(), ..Default::default() };
+        d.lyrics = Some(LyricsAt { lines: Arc::new(vec![(5.0, "A".into()), (13.0, "B".into())]), pos: 6.0 });
+        assert_eq!(build_activity(&d, 0.0, 0, 2)["state"], "A ⏵ B");
+        d.lines.lyric_ahead = false;
+        assert_eq!(build_activity(&d, 0.0, 0, 2)["state"], "A");
     }
 
     #[test]
