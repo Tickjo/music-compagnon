@@ -1781,6 +1781,7 @@ impl GuiApp {
                     ui.checkbox(&mut n.show_visualizer, crate::i18n::tr("Visualiseur audio")).on_hover_text(crate::i18n::tr("Animation au bas du panneau (au-dessus des paroles), d'après le son que joue l'ordinateur. Aussi dans le menu de l'icône de notification."));
                     if n.show_visualizer {
                         viz_style_picker(ui, "viz-overlay", &mut n.visualizer_style);
+                        ui.checkbox(&mut n.visualizer_on_lyrics, crate::i18n::tr("Sur les paroles")).on_hover_text(crate::i18n::tr("Le visualiseur passe derrière la ligne de paroles au lieu de rester au-dessus."));
                     }
                 });
                 ui.end_row();

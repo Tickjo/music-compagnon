@@ -443,7 +443,7 @@
     const p = window.dzPlayer;
     if (p && typeof p.setVolume === 'function' && dzVolume() !== null) {
       try { settle(p.setVolume(value)); } catch (e) { /* on essaie les autres méthodes */ }
-      const done = await waitFor(() => { const v = dzVolume(); return v !== null && Math.abs(v - value) < 0.05; }, 1200, 150);
+      const done = await waitFor(() => { const v = dzVolume(); return v !== null && Math.abs(v - value) < 0.08; }, 900, 100);
       if (done) { soon(50); return reply(id, true); }
     }
     const vs = await findVolumeSlider();
@@ -641,10 +641,24 @@
   // inversaient la lecture : « 3 s de lecture puis pause »).
   let queue = Promise.resolve();
   let waitingPP = []; // commandes lecture / pause / inverser pas encore démarrées
+  // Volume : file à part et seul le DERNIER ordre compte. Avant, chaque cran (molette, raccourci, curseur) attendait la fin du
+  // précédent (jusqu'à 3 s de vérification) derrière lecture / suivant : le volume « rattrapait » longtemps après, ou pas du tout.
+  let volLane = Promise.resolve();
+  let volWaiting = [];
   window.addEventListener('message', (ev) => {
     if (ev.source !== window || !ev.data || ev.data.channel !== CH_CMD || !ev.data.cmd) return;
     const cmd = ev.data.cmd;
     const job = { cmd, skipped: false };
+    if (cmd.action === 'volume') {
+      for (const w of volWaiting) { w.skipped = true; reply(w.cmd.id, true); } // remplacé par un ordre plus récent
+      volWaiting = [job];
+      volLane = volLane.then(() => {
+        if (job.skipped) return undefined;
+        volWaiting = volWaiting.filter((w) => w !== job);
+        return run(cmd);
+      }).catch((e) => { console.warn(TAG, 'volume échoué', e); reply(cmd.id, false, 'exception'); });
+      return;
+    }
     if (cmd.action === 'play' || cmd.action === 'pause' || cmd.action === 'toggle') {
       if (cmd.action !== 'toggle') {
         for (const w of waitingPP) { w.skipped = true; reply(w.cmd.id, true); } // remplacée par un ordre plus récent

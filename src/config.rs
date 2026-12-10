@@ -490,6 +490,8 @@ pub struct OverlayConfig {
     /// Visualiseur audio : barres animées au bas du panneau (analyse du son joué par l'ordinateur).
     pub show_visualizer: bool,
     pub visualizer_style: VizStyle,
+    /// Visualiseur dessiné sur la bande de paroles (sinon au-dessus d'elle).
+    pub visualizer_on_lyrics: bool,
     /// Les boutons de l'overlay réagissent à la souris. Par défaut les clics le traversent (il ne gêne ni jeu ni application).
     pub clickable: bool,
     /// Glisser l'overlay à tout moment en maintenant le clic gauche dessus (il capte alors les clics sur son panneau).
@@ -526,6 +528,7 @@ impl Default for OverlayConfig {
             show_lyrics: true,
             show_visualizer: false,
             visualizer_style: VizStyle::default(),
+            visualizer_on_lyrics: false,
             clickable: true,
             drag_anywhere: true,
             font: String::new(),
@@ -550,28 +553,26 @@ impl OverlayConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum VizStyle {
-    /// Barres qui montent du bas.
+    /// Barres qui montent du bas. (L'ancien style « points », retiré, s'ouvre comme celui-ci.)
     #[default]
+    #[serde(alias = "dots")]
     Bars,
     /// Barres symétriques autour du milieu.
     Mirror,
     /// Courbe avec une aire translucide dessous.
     Wave,
-    /// Colonnes de points.
-    Dots,
     /// Colonnes de segments (type égaliseur à LED).
     Blocks,
 }
 
 impl VizStyle {
-    pub const ALL: [VizStyle; 5] = [VizStyle::Bars, VizStyle::Mirror, VizStyle::Wave, VizStyle::Dots, VizStyle::Blocks];
+    pub const ALL: [VizStyle; 4] = [VizStyle::Bars, VizStyle::Mirror, VizStyle::Wave, VizStyle::Blocks];
 
     pub fn label(self) -> &'static str {
         match self {
             VizStyle::Bars => crate::i18n::ts("Barres"),
             VizStyle::Mirror => crate::i18n::ts("Miroir"),
             VizStyle::Wave => crate::i18n::ts("Courbe"),
-            VizStyle::Dots => crate::i18n::ts("Points"),
             VizStyle::Blocks => crate::i18n::ts("Segments"),
         }
     }
@@ -804,6 +805,14 @@ pub fn load_settings(dir: &Path) -> std::io::Result<Settings> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn removed_dots_style_opens_as_bars_and_overlay_defaults_are_kept() {
+        let s: super::VizStyle = serde_json::from_str("\"dots\"").unwrap();
+        assert_eq!(s, super::VizStyle::Bars);
+        let c: super::OverlayConfig = serde_json::from_str("{}").unwrap();
+        assert!(!c.visualizer_on_lyrics, "par défaut : au-dessus des paroles");
+    }
+
     #[test]
     fn legacy_settings_skip_the_setup_wizard_but_new_ones_get_it() {
         let dir = std::env::temp_dir().join(format!("mc-cfg-wiz-{}", std::process::id()));

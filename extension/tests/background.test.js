@@ -35,6 +35,8 @@ const states = () => sent.filter((m) => m.type === 'state');
   onRemoved(2);
   assert.strictEqual(states().at(-1).state, null);
   sb.__t.onBridgeMessage({ type: 'cmd', id: 10, action: 'pause' });
+  assert.notStrictEqual(sent.at(-1).error, 'no_spotify_tab'); // réessai court (service worker peut-être réveillé à l'instant)
+  await sleep(2800);
   assert.strictEqual(sent.at(-1).error, 'no_spotify_tab');
   console.log('  ok 5 - plus d\'onglet Spotify : état null + no_spotify_tab (jamais d\'onglet Deezer)');
   sb.__t.onBridgeMessage({ type: 'platform', platform: 'deezer' });
@@ -54,6 +56,7 @@ const states = () => sent.filter((m) => m.type === 'state');
   assert.strictEqual(states().at(-1).state.title, 'T');
   onRemoved(5);
   sb.__t.onBridgeMessage({ type: 'cmd', id: 12, action: 'toggle' });
+  await sleep(2800);
   assert.strictEqual(sent.at(-1).error, 'no_twitch_tab');
   sb.__t.onBridgeMessage({ type: 'platform', platform: 'nimporte' });
   assert.strictEqual(states().at(-1).state.title, 'D2', 'plateforme inconnue = Deezer');

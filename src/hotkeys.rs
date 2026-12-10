@@ -213,6 +213,9 @@ pub struct HotkeyService {
     inner: Mutex<Inner>,
     /// Volume avant « couper le son » (pour le rétablir).
     muted_from: Mutex<Option<f64>>,
+    /// Dernier volume demandé (et quand) : des appuis rapprochés s'additionnent au lieu de repartir tous du volume affiché,
+    /// qui n'est rafraîchi qu'environ une fois par seconde.
+    volume_target: Mutex<Option<(f64, std::time::Instant)>>,
 }
 
 impl HotkeyService {
@@ -279,6 +282,18 @@ impl HotkeyService {
 
     pub fn muted_from(&self) -> &Mutex<Option<f64>> {
         &self.muted_from
+    }
+
+    /// Volume de départ d'un pas : la cible demandée il y a moins de `VOLUME_TARGET_TTL`, sinon le volume affiché.
+    pub fn volume_base(&self, shown: f64) -> f64 {
+        match *self.volume_target.lock().unwrap() {
+            Some((v, t)) if t.elapsed() < VOLUME_TARGET_TTL => v,
+            _ => shown,
+        }
+    }
+
+    pub fn remember_volume(&self, v: f64) {
+        *self.volume_target.lock().unwrap() = Some((v, std::time::Instant::now()));
     }
 }
 
@@ -472,8 +487,13 @@ fn cmd(mgr: &Manager, v: serde_json::Value) -> Result<(), String> {
     mgr.hub.command_from_gui(v).map_err(|e| e.to_string())
 }
 
+/// Durée pendant laquelle un volume demandé reste la référence des pas suivants (le temps que l'état affiché le rattrape).
+const VOLUME_TARGET_TTL: std::time::Duration = std::time::Duration::from_millis(2500);
+
 fn set_volume(mgr: &Manager, v: f64) -> Result<(), String> {
-    cmd(mgr, json!({ "action": "volume", "value": v.clamp(0.0, 1.0) }))?;
+    let v = v.clamp(0.0, 1.0);
+    mgr.hotkeys.remember_volume(v);
+    cmd(mgr, json!({ "action": "volume", "value": v }))?;
     mgr.hub.flash_volume(); // l'overlay montre le volume qui change
     Ok(())
 }
@@ -492,7 +512,7 @@ pub fn perform(mgr: &Arc<Manager>, id: &str) -> Result<(), String> {
             cmd(mgr, json!({ "action": "seek", "seconds": to.clamp(0.0, (dur - 1.0).max(0.0)) }))
         }
         "volume_up" | "volume_down" => {
-            let cur = state_f64(mgr, "volume").ok_or("volume inconnu")?;
+            let cur = mgr.hotkeys.volume_base(state_f64(mgr, "volume").ok_or("volume inconnu")?);
             *mgr.hotkeys.muted_from().lock().unwrap() = None;
             set_volume(mgr, if id == "volume_up" { cur + step } else { cur - step })
         }
@@ -536,6 +556,14 @@ pub fn perform(mgr: &Arc<Manager>, id: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_volume_steps_add_up_instead_of_restarting_from_the_shown_volume() {
+        let hk = HotkeyService::default();
+        assert_eq!(hk.volume_base(0.5), 0.5, "aucune cible : volume affiché");
+        hk.remember_volume(0.6);
+        assert_eq!(hk.volume_base(0.5), 0.6, "cible récente : on repart d'elle, pas du volume affiché en retard");
+    }
 
     #[test]
     fn combo_parse_and_format_round_trip() {

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Music Overlay — Deezer, Spotify, YouTube & Twitch",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "description": "Relie Deezer, Spotify Web, YouTube ou Twitch (au choix dans l'application Music Compagnon) au mod Minecraft Music Overlay et à l'overlay Windows (via le pont local).",
   "permissions": [
     "storage",

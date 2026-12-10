@@ -526,18 +526,19 @@ pub fn draw(ui: &mut egui::Ui, origin: Pos2, sc: f32, size: (f32, f32), al: f32,
         OverlayStyle::Modern => modern(&mut cv, fx, &ctx, out),
         OverlayStyle::Classic => classic(&mut cv, fx, &ctx, out),
     }
-    if inp.cfg.show_lyrics && matches!(inp.cfg.style, OverlayStyle::Classic | OverlayStyle::Extended | OverlayStyle::Modern) {
-        lyrics_strip(&mut cv, fx, &ctx);
-    }
     if inp.cfg.show_visualizer && np.playing && !matches!(inp.cfg.style, OverlayStyle::Minimal) {
         // la zone du visualiseur s'arrête au-dessus de la bande de paroles (elle ne la recouvre plus)
-        let lyrics_h = if inp.cfg.show_lyrics && np.lyric.is_some() && matches!(inp.cfg.style, OverlayStyle::Classic | OverlayStyle::Extended | OverlayStyle::Modern) { super::layout::LYRICS_H } else { 0.0 };
+        let lyrics_h = if !inp.cfg.visualizer_on_lyrics && inp.cfg.show_lyrics && np.lyric.is_some() && matches!(inp.cfg.style, OverlayStyle::Classic | OverlayStyle::Extended | OverlayStyle::Modern) { super::layout::LYRICS_H } else { 0.0 };
         let bottom = h as f32 - lyrics_h - 1.0;
         let zone_h = (h as f32 * 0.30).min(bottom - 4.0).max(4.0);
         let lv = crate::visualizer::levels();
         let col = a3(cv.acc(w as f32 / 2.0, h as f32), 0.45 * al);
         let r = cv.r(8.0, bottom - zone_h, w as f32 - 16.0, zone_h);
         super::super::vizdraw::paint(&cv.painter, inp.cfg.visualizer_style, &lv, r, col);
+    }
+    // les paroles sont dessinées APRÈS le visualiseur : en mode « sur les paroles », le texte reste lisible devant les barres
+    if inp.cfg.show_lyrics && matches!(inp.cfg.style, OverlayStyle::Classic | OverlayStyle::Extended | OverlayStyle::Modern) {
+        lyrics_strip(&mut cv, fx, &ctx);
     }
     let popup = (matches!(inp.cfg.style, OverlayStyle::Classic | OverlayStyle::Modern) && inp.cfg.show_buttons) || fx.vol_flashed || fx.vol.v > 0.01;
     if popup {

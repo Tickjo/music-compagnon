@@ -1,5 +1,14 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.8.2
+- Deezer commands (volume especially): volume orders now have their own queue and only the latest one counts, instead of each waiting for the previous one behind play / next; the check is faster.
+- Volume hotkeys: quick presses add up, instead of all starting from the displayed volume (refreshed about once a second).
+- Extension: if the browser has just woken the extension, the command retries briefly instead of failing at once ("no Deezer tab"). The extension is now 1.11.1: reload it after updating.
+- Visualizer: the "dots" style is removed (settings that used it switch to "bars").
+- Overlay: new "Over the lyrics" checkbox to draw the visualizer behind the lyric line instead of above it.
+- Listening history: "Erase history" now asks for confirmation first, in red.
+- Lyrics timing: 0.10 s steps instead of 0.25 s.
+
 ## 1.8.1
 - Audio visualizer: five styles to choose from (bars, mirror, curve, dots, segments), identical in the overlay and the taskbar. Turn it on in settings or from the notification icon menu; no sound is recorded or sent anywhere.
 - Taskbar: the visualizer now sits in its own strip to the right of the playback buttons (the panel gets wider) instead of running behind the text.

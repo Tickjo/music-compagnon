@@ -132,10 +132,22 @@ function onBridgeMessage(msg) {
     return;
   }
   if (msg.type !== 'cmd') return;
+  dispatchCmd(msg, 0);
+}
+
+// Le service worker vient peut-être de se réveiller : sa liste d'onglets est vide jusqu'au prochain état envoyé par les pages
+// (≈ 1 s). Plutôt que d'échouer tout de suite (« no_deezer_tab »), on réessaie un court instant ; de même quand le message
+// n'atteint pas l'onglet (script de page en cours de chargement).
+function dispatchCmd(msg, attempt) {
   const p = msg.provider ? asPlatform(msg.provider) : active[0];
   const id = active.includes(p) ? activeTabId(p) : null;
-  if (id === null) { sendToBridge({ type: 'result', id: msg.id, ok: false, error: `no_${p}_tab` }); return; }
+  if (id === null) {
+    if (attempt < 8 && active.includes(p)) { setTimeout(() => dispatchCmd(msg, attempt + 1), 300); return; }
+    sendToBridge({ type: 'result', id: msg.id, ok: false, error: `no_${p}_tab` });
+    return;
+  }
   chrome.tabs.sendMessage(id, { type: 'cmd', cmd: msg }).catch(() => {
+    if (attempt < 3) { setTimeout(() => dispatchCmd(msg, attempt + 1), 300); return; }
     sendToBridge({ type: 'result', id: msg.id, ok: false, error: 'tab_unreachable' });
   });
 }

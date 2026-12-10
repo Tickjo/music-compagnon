@@ -1,5 +1,14 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.8.2
+- Commandes Deezer (volume surtout) : les ordres de volume ont leur propre file et seul le dernier compte, au lieu d'attendre chacun la fin du précédent derrière lecture / suivant ; la vérification est plus rapide.
+- Raccourcis de volume : des appuis rapprochés s'additionnent, au lieu de repartir tous du volume affiché (rafraîchi environ une fois par seconde).
+- Extension : si le navigateur vient de réveiller l'extension, la commande réessaie un court instant au lieu d'échouer tout de suite (« aucun onglet Deezer »). L'extension passe en 1.11.1 : recharge-la après la mise à jour.
+- Visualiseur : le style « points » est retiré (les réglages qui l'utilisaient passent en « barres »).
+- Overlay : nouvelle case « Sur les paroles » pour dessiner le visualiseur derrière la ligne de paroles au lieu de au-dessus.
+- Historique d'écoute : « Effacer l'historique » demande d'abord une confirmation, en rouge.
+- Calage des paroles : pas de 0,10 s au lieu de 0,25 s.
+
 ## 1.8.1
 - Visualiseur audio : cinq styles au choix (barres, miroir, courbe, points, segments), identiques dans l'overlay et la barre des tâches. Il s'active dans les réglages et dans le menu de l'icône de notification ; aucun son n'est enregistré ni envoyé.
 - Barre des tâches : le visualiseur occupe une bande à droite des boutons de lecture (le panneau s'élargit) au lieu de passer derrière le texte.

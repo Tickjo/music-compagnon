@@ -45,17 +45,6 @@ pub fn paint(p: &Painter, style: VizStyle, lv: &[f32], r: Rect, col: Color32) {
             p.add(Shape::mesh(mesh));
             p.add(Shape::line(pts, Stroke::new((r.height() * 0.06).clamp(1.0, 2.5), col)));
         }
-        VizStyle::Dots => {
-            let rows = 6usize;
-            let step = r.height() / rows as f32;
-            let rad = (bw * 0.32).min(step * 0.34).max(0.8);
-            for i in 0..lv.len() {
-                let lit = (level(i) * rows as f32).ceil() as usize;
-                for j in 0..lit.min(rows) {
-                    p.circle_filled(Pos2::new(r.left() + (i as f32 + 0.5) * bw, r.bottom() - (j as f32 + 0.5) * step), rad, col);
-                }
-            }
-        }
         VizStyle::Blocks => {
             let rows = 8usize;
             let step = r.height() / rows as f32;

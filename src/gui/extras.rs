@@ -56,6 +56,8 @@ pub struct Extras {
     /// Moment du dernier chargement et plateforme choisie pour trier (None = toutes ; Some("") = anciens sans plateforme).
     pub(super) hist_loaded: Option<std::time::Instant>,
     pub(super) hist_filter: Option<String>,
+    /// L'utilisateur a cliqué sur « Effacer l'historique » : on attend sa confirmation (en rouge).
+    pub(super) hist_confirm: bool,
     diag: Option<Arc<Mutex<Option<Vec<DiagRow>>>>>,
 }
 
@@ -142,8 +144,23 @@ impl GuiApp {
         let (mut export, mut wipe) = (false, false);
         ui.horizontal(|ui| {
             export = ui.button(crate::i18n::tr("Exporter en CSV")).clicked();
-            wipe = ui.button(crate::i18n::tr("Effacer l'historique")).clicked();
+            if ui.button(crate::i18n::tr("Effacer l'historique")).clicked() {
+                self.extras.hist_confirm = true;
+            }
         });
+        if self.extras.hist_confirm {
+            ui.add_space(4.0);
+            ui.label(RichText::new(crate::i18n::tr("Effacer tout l'historique d'écoute ? Cette action est définitive.")).color(super::RED).strong());
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new(RichText::new(crate::i18n::tr("Oui, effacer")).color(Color32::WHITE)).fill(super::RED)).clicked() {
+                    wipe = true;
+                    self.extras.hist_confirm = false;
+                }
+                if ui.button(crate::i18n::tr("Annuler")).clicked() {
+                    self.extras.hist_confirm = false;
+                }
+            });
+        }
         if export {
             let out = dir.join("historique.csv");
             self.notice = Some(match std::fs::write(&out, crate::history::to_csv(entries)) {
@@ -308,15 +325,15 @@ impl GuiApp {
             if info.is_some() {
                 // Réglage fin quand la version trouvée n'est pas calée sur le morceau (live, remaster…) ; mémorisé pour ce morceau.
                 let off = self.mgr.lyrics_store.offset(&key);
-                if ui.small_button("−").on_hover_text(crate::i18n::tr("Paroles plus tôt (0,25 s par clic)")).clicked() {
-                    self.mgr.lyrics_store.set_offset(&key, off - 0.25);
+                if ui.small_button("−").on_hover_text(crate::i18n::tr("Paroles plus tôt (0,10 s par clic)")).clicked() {
+                    self.mgr.lyrics_store.set_offset(&key, off - 0.10);
                 }
                 let shown = if off == 0.0 { crate::i18n::tr("Calage") } else { format!("{off:+.2} s") };
                 if ui.add(egui::Label::new(RichText::new(shown).color(TEXT_DIM)).sense(egui::Sense::click())).on_hover_text(crate::i18n::tr("Calage des paroles sur la musique, mémorisé pour ce morceau. Clique pour remettre à zéro.")).clicked() {
                     self.mgr.lyrics_store.set_offset(&key, 0.0);
                 }
-                if ui.small_button("+").on_hover_text(crate::i18n::tr("Paroles plus tard (0,25 s par clic)")).clicked() {
-                    self.mgr.lyrics_store.set_offset(&key, off + 0.25);
+                if ui.small_button("+").on_hover_text(crate::i18n::tr("Paroles plus tard (0,10 s par clic)")).clicked() {
+                    self.mgr.lyrics_store.set_offset(&key, off + 0.10);
                 }
             }
             if ui.button(crate::i18n::tr("Paroles en grand")).clicked() {
