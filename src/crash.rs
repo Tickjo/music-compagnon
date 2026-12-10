@@ -59,8 +59,8 @@ mod tests {
 
     #[test]
     fn report_is_bounded_and_keeps_the_essentials_first() {
-        let r = format_report("1.8.0", "2026-12-08 10:00:00", "main", "boom", "src/x.rs:1", &"é".repeat(40_000));
-        assert!(r.len() <= MAX_BYTES && r.starts_with("Music Compagnon 1.8.0") && r.contains("Message : boom"));
+        let r = format_report("1.8.1", "2026-12-08 10:00:00", "main", "boom", "src/x.rs:1", &"é".repeat(40_000));
+        assert!(r.len() <= MAX_BYTES && r.starts_with("Music Compagnon 1.8.1") && r.contains("Message : boom"));
     }
 
     #[test]
