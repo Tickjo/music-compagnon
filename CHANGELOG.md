@@ -1,5 +1,14 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.9.0
+- Nouveau : « Écouter avec des amis ». Un bouton sous « En cours de lecture » du tableau de bord (et une entrée dans le menu) ouvre une page pour créer une session et obtenir un code d'invitation à 8 signes, ou rejoindre celle d'un ami en saisissant son code.
+- Premier usage : choix d'un pseudonyme (2 à 24 caractères), conservé pour les sessions suivantes ; choix de ta plateforme musicale (Deezer, Spotify, YouTube, Twitch).
+- L'hôte lance, les autres suivent : le titre est lancé automatiquement si toi et l'hôte êtes sur Deezer ; la pause / lecture et la position se calent sur n'importe quelle plateforme quand le titre est le même ; sinon l'appli t'indique le titre à lancer toi-même. L'option « Suivre l'hôte automatiquement » se décoche à tout moment.
+- Tableau de bord, en direct : état de la connexion (connecté, reconnexion…, déconnecté), pseudonymes des présents (hôte, hors ligne), nombre de participants, ce que chacun écoute, durée et expiration de la session, arrivées et départs.
+- Fiabilité : reconnexion automatique après une coupure (la place est gardée 45 s), un seul appareil par participant, hôte remplacé automatiquement s'il part, l'hôte peut exclure quelqu'un, session expirée après 2 h sans activité.
+- Sécurité : codes tirés au hasard par le système, tentatives erronées limitées par adresse IP, toutes les données reçues sont revérifiées (pseudonymes, titres, tailles), connexion chiffrée (wss://) obligatoire hors réseau local, jeton secret jamais partagé.
+- Il faut héberger le serveur relais fourni (dossier `relay`, image Docker et guide `relay/DEPLOY.md`, par exemple gratuitement sur Fly.io) et coller son adresse dans l'appli.
+
 ## 1.8.2
 - Commandes Deezer (volume surtout) : les ordres de volume ont leur propre file et seul le dernier compte, au lieu d'attendre chacun la fin du précédent derrière lecture / suivant ; la vérification est plus rapide.
 - Raccourcis de volume : des appuis rapprochés s'additionnent, au lieu de repartir tous du volume affiché (rafraîchi environ une fois par seconde).

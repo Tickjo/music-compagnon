@@ -1,5 +1,14 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.9.0
+- New: "Listen with friends". A button under "Now playing" on the dashboard (and a menu entry) opens a page to create a session and get an 8-character invitation code, or join a friend's by entering their code.
+- First use: pick a nickname (2 to 24 characters), kept for later sessions; choose your music platform (Deezer, Spotify, YouTube, Twitch).
+- The host starts, the others follow: the track starts automatically if you and the host are both on Deezer; pause / play and position sync on any platform when the track is the same; otherwise the app shows you the track to start yourself. "Follow the host automatically" can be unticked at any time.
+- Live on the dashboard: connection state (connected, reconnecting…, disconnected), nicknames present (host, offline), number of participants, what everyone is listening to, session age and expiry, joins and leaves.
+- Reliability: automatic reconnection after a drop (the seat is kept for 45 s), one device per participant, host replaced automatically if they leave, the host can remove someone, session expires after 2 h of inactivity.
+- Security: codes drawn randomly by the system, wrong attempts limited per IP address, all received data re-validated (nicknames, tracks, sizes), encrypted connection (wss://) required outside the local network, secret token never shared.
+- The relay server provided must be hosted (the `relay` folder, Docker image and `relay/DEPLOY.md` guide, for example free on Fly.io) and its address pasted in the app.
+
 ## 1.8.2
 - Deezer commands (volume especially): volume orders now have their own queue and only the latest one counts, instead of each waiting for the previous one behind play / next; the check is faster.
 - Volume hotkeys: quick presses add up, instead of all starting from the displayed volume (refreshed about once a second).

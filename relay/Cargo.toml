@@ -1,0 +1,21 @@
+[package]
+name = "mc-relay"
+version = "1.0.0"
+edition = "2024"
+description = "Serveur relais « Écouter avec des amis » de Music Compagnon (sessions, codes d'invitation, synchronisation)"
+
+[lib]
+name = "mc_relay"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mc-relay"
+path = "src/main.rs"
+
+[dependencies]
+futures-util = "0.3.34"
+rand = "0.8"
+serde_json = "1.0.154"
+sha2 = "0.10"
+tokio = { version = "1.54.1", features = ["full"] }
+tokio-tungstenite = "0.30.0"

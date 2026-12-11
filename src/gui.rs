@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod covers;
+mod party_ui;
 mod fonts;
 pub(crate) mod overlay;
 mod playlists;
@@ -65,6 +66,8 @@ pub enum Tab {
     Settings,
     /// Journal de toutes les versions (ouvert depuis Paramètres → Mises à jour, absent de la barre latérale).
     Versions,
+    /// « Écouter avec des amis » (ouvert depuis le tableau de bord ou la barre latérale).
+    Party,
     Tuto,
     Log,
 }
@@ -137,6 +140,10 @@ impl GuiApp {
             move || ctx.request_repaint()
         });
         // Stream Deck : une demande (playlists, déplacer, volume) redessine la fenêtre principale ET l'overlay tout de suite.
+        mgr.party.set_on_change({
+            let ctx = cc.egui_ctx.clone();
+            Arc::new(move || ctx.request_repaint())
+        });
         mgr.hub.set_waker({
             let ctx = cc.egui_ctx.clone();
             Arc::new(move || {
@@ -529,6 +536,7 @@ impl eframe::App for GuiApp {
                 Tab::Features => self.features(ui, &view),
                 Tab::History => self.history_tab(ui),
                 Tab::Versions => self.versions_tab(ui),
+                Tab::Party => self.party_tab(ui),
                 Tab::Settings => self.settings(ui, &view),
                 Tab::Tuto => self.tuto(ui, &view),
                 Tab::Log => self.log(ui),
@@ -575,6 +583,7 @@ impl GuiApp {
         for (tab, label) in [
             (Tab::Dashboard, crate::i18n::ts("Tableau de bord")),
             (Tab::Features, crate::i18n::ts("Fonctionnalités")),
+            (Tab::Party, crate::i18n::ts("Écouter avec des amis")),
             (Tab::History, crate::i18n::ts("Historique")),
             (Tab::Settings, crate::i18n::ts("Paramètres")),
             (Tab::Tuto, crate::i18n::ts("Tuto d'installation")),
@@ -657,6 +666,8 @@ impl GuiApp {
 
         ui.add_space(6.0);
         card(ui, |ui| self.now_playing(ui, view));
+        ui.add_space(6.0);
+        self.party_dashboard_card(ui);
     }
 
     /// Plateformes musicales : on peut en activer plusieurs en même temps (au moins une). Chaque pastille s'active / se désactive

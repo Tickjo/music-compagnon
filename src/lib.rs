@@ -22,6 +22,7 @@ pub mod lyrics;
 pub mod media;
 pub mod manager;
 pub mod notify;
+pub mod party;
 pub mod report;
 pub mod single;
 pub mod spotify_api;

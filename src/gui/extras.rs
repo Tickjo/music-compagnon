@@ -59,6 +59,8 @@ pub struct Extras {
     /// L'utilisateur a cliqué sur « Effacer l'historique » : on attend sa confirmation (en rouge).
     pub(super) hist_confirm: bool,
     diag: Option<Arc<Mutex<Option<Vec<DiagRow>>>>>,
+    /// Saisies de la page « Écouter avec des amis ».
+    pub(super) party: super::party_ui::PartyForm,
 }
 
 impl Extras {

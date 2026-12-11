@@ -9,6 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: cargo test --release --no-fail-fast
+      - run: cargo test --release -p mc-relay --no-fail-fast
       - run: cargo build --release
       - uses: actions/upload-artifact@v4
         with: { name: music-compagnon-windows, path: target/release/music-compagnon.exe }
@@ -100,3 +101,14 @@ jobs:
           exit 1
       - uses: actions/upload-artifact@v4
         with: { name: music-overlay-jar, path: minecraft-mod/build/libs/*.jar }
+
+  relay-docker:
+    # Le serveur relais « Écouter avec des amis » : image Docker construite et sonde de santé vérifiée.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f relay/Dockerfile -t mc-relay .
+      - run: |
+          docker run -d --name relay -p 8787:8787 mc-relay
+          for i in $(seq 1 20); do curl -fs http://127.0.0.1:8787/health && break; sleep 1; done
+          test "$(curl -fs http://127.0.0.1:8787/health)" = "ok"

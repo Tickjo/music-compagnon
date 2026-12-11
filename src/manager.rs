@@ -96,6 +96,8 @@ pub struct Manager {
     stream_status: Mutex<StreamStatus>,
     /// Spotify officiel (compte relié, lecture par l'API).
     pub spotify: Arc<crate::spotify_api::Link>,
+    /// « Écouter avec des amis » (client du serveur relais).
+    pub party: Arc<crate::party::Party>,
 }
 
 impl Manager {
@@ -123,6 +125,7 @@ impl Manager {
         let hub = Arc::new(Hub::new());
         let spotify = crate::spotify_api::Link::new(hub.clone(), dir.clone(), crate::spotify_api::Endpoints::default());
         let lyrics_store = crate::lyrics::Store::new(&hub, &dir);
+        let party = crate::party::Party::new(hub.clone(), rt.clone(), dir.clone());
         let me = Arc::new(Self {
             rt,
             updater: crate::update::Updater::new(),
@@ -145,6 +148,7 @@ impl Manager {
             extra_moving: AtomicBool::new(false),
             stream_status: Mutex::new(StreamStatus::Off),
             spotify,
+            party,
         });
         // Historique d'écoute : suit la lecture toutes les secondes (même fenêtre cachée) tant que l'option est active.
         let weak = Arc::downgrade(&me);
