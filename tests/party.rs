@@ -86,7 +86,11 @@ impl Friend {
 }
 
 async fn until(what: &str, f: impl Fn() -> bool) {
-    for _ in 0..200 {
+    until_for(10, what, f).await;
+}
+
+async fn until_for(secs: u64, what: &str, f: impl Fn() -> bool) {
+    for _ in 0..secs * 20 {
         if f() {
             return;
         }
@@ -310,7 +314,7 @@ async fn a_sleeping_free_host_is_waited_for_instead_of_failing() {
     });
     let a = friend(&url, "Alice", "deezer", 41);
     a.party.create();
-    until("Alice connectée après le réveil", || a.party.view().status == Status::Connected).await;
+    until_for(40, "Alice connectée après le réveil", || a.party.view().status == Status::Connected).await;
     assert!(a.party.view().code.is_some());
 
     // Une adresse où personne n'écoute n'est pas un serveur qui dort : l'erreur est immédiate.

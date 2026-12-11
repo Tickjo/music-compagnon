@@ -33,6 +33,18 @@ const MAX_RECONNECTS: u32 = 12;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const WAKE_TRIES: u32 = 9;
 
+/// Erreur typique d'un serveur qui démarre (réponse HTTP d'attente, connexion coupée en route) ; un refus de connexion ou une
+/// adresse introuvable n'en font pas partie : là, personne n'écoute et l'erreur est immédiate.
+fn is_waking(e: &tokio_tungstenite::tungstenite::Error) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, TimedOut, UnexpectedEof};
+    use tokio_tungstenite::tungstenite::Error::{ConnectionClosed, Http, Io, Protocol};
+    match e {
+        Http(_) | ConnectionClosed | Protocol(_) => true,
+        Io(io) => matches!(io.kind(), ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof | TimedOut),
+        _ => false,
+    }
+}
+
 // ---------- identité locale (jamais envoyée en clair aux autres) ----------
 
 /// Ce qui survit entre deux lancements : jeton secret, pseudonyme, adresse du relais, plateforme choisie.
@@ -550,7 +562,11 @@ impl Party {
                     // Un hébergeur gratuit endort le relais après quelques minutes sans activité et met jusqu'à ~1 min à le
                     // réveiller : il répond alors par une erreur HTTP ou ne répond pas. On patiente (statut « Connexion… »)
                     // au lieu d'abandonner. Une adresse introuvable ou un refus de connexion échouent tout de suite.
-                    let waking = !matches!(failure, Ok(Err(ref e)) if !matches!(e, tokio_tungstenite::tungstenite::Error::Http(_)));
+                    let waking = match &failure {
+                        Err(_) => true,
+                        Ok(Err(e)) => is_waking(e),
+                        Ok(Ok(_)) => false,
+                    };
                     if code.is_none() && attempt == 0 {
                         if !waking {
                             return self.end(run, Some("unreachable"));
