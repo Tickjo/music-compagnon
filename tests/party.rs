@@ -312,7 +312,7 @@ async fn a_sleeping_free_host_is_waited_for_instead_of_failing() {
             });
         }
     });
-    let a = friend(&url, "Alice", "deezer", 41);
+    let a = friend(&url, "Alice", "deezer", 51);
     a.party.create();
     until_for(40, "Alice connectée après le réveil", || a.party.view().status == Status::Connected).await;
     assert!(a.party.view().code.is_some());
@@ -321,7 +321,7 @@ async fn a_sleeping_free_host_is_waited_for_instead_of_failing() {
     let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let dead_url = format!("ws://127.0.0.1:{}", dead.local_addr().unwrap().port());
     drop(dead);
-    let b = friend(&dead_url, "Bob", "deezer", 42);
+    let b = friend(&dead_url, "Bob", "deezer", 52);
     b.party.create();
     until("Bob voit l'erreur tout de suite", || matches!(b.party.view().status, Status::Failed(ref c) if c == "unreachable")).await;
 }

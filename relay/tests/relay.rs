@@ -417,3 +417,21 @@ async fn silent_raw_sockets_are_dropped_and_total_connections_are_capped() {
     let (_c, w) = Client::create(&s, 1, "Alice").await;
     assert_eq!(w["t"], "welcome");
 }
+
+/// Le client envoie déjà d'autres messages quand le serveur refuse son « hello » : il doit quand même recevoir l'erreur
+/// (fermer une socket qui a des données non lues provoque une réinitialisation qui l'efface).
+#[tokio::test]
+async fn a_refusal_is_delivered_even_if_the_client_keeps_sending() {
+    let s = start(fast()).await;
+    let mut host = Client::connect(&s).await;
+    host.send(json!({"t": "create", "token": "a".repeat(32), "name": "Alice", "platform": "deezer"})).await;
+    let code = host.until("welcome").await["code"].as_str().unwrap().to_string();
+    for round in 0..5 {
+        let mut c = Client::connect(&s).await;
+        c.send(json!({"t": "join", "code": code, "token": format!("{round:x}").repeat(32)[..32].to_string(), "name": "alice", "platform": "deezer"})).await;
+        for _ in 0..30 {
+            c.send(json!({"t": "ping"})).await;
+        }
+        assert_eq!(c.until("error").await["code"], "name_taken", "tour {round}");
+    }
+}

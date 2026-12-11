@@ -600,6 +600,10 @@ async fn connection(sh: Arc<Shared>, mut stream: TcpStream, peer: IpAddr) {
     close(&tx);
     drop(tx);
     let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
+    // Fermeture propre : on laisse le client finir d'envoyer et répondre à la fermeture avant de lâcher la socket. Fermer d'un coup
+    // alors qu'il a encore des données en route provoque une réinitialisation (RST) qui lui fait perdre l'erreur qu'on vient de lui
+    // envoyer (« pseudo pris »…) : il croirait à une coupure réseau.
+    let _ = tokio::time::timeout(sh.cfg.hello_timeout.min(Duration::from_secs(1)), async { while let Some(Ok(_)) = stream.next().await {} }).await;
 }
 
 /// Lance le serveur sur `listener` jusqu'à ce que `stop` passe à `true`.
