@@ -36,6 +36,13 @@
       const ad = !!(p && p.classList && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting')));
       return { title, artist, album, cover, url, live, ad };
     },
+    // Lance une vidéo précise à la seconde donnée : par le lecteur de la page (sans recharger), sinon en ouvrant son adresse.
+    open(videoId, start) {
+      const p = player();
+      if (p && typeof p.loadVideoById === 'function') { p.loadVideoById({ videoId, startSeconds: start }); return true; }
+      location.assign(`https://${isMusic ? 'music' : 'www'}.youtube.com/watch?v=${videoId}&t=${Math.floor(start)}s`);
+      return true;
+    },
     control: {
       next() {
         const b = q(isMusic ? 'ytmusic-player-bar .next-button' : '.ytp-next-button');

@@ -310,8 +310,25 @@ pub fn command_request(cmd: &Value, playing: bool) -> Option<(&'static str, Stri
         "prev" => ("POST", "/v1/me/player/previous".into()),
         "seek" => ("PUT", format!("/v1/me/player/seek?position_ms={}", (num("seconds")?.clamp(0.0, 86_400.0) * 1000.0).round() as u64)),
         "volume" => ("PUT", format!("/v1/me/player/volume?volume_percent={}", (num("value")?.clamp(0.0, 1.0) * 100.0).round() as u64)),
-        _ => return None, // playlists, titres précis : propres à Deezer
+        "openTrack" => {
+            cmd.get("trackId").and_then(Value::as_str).filter(|id| mc_relay::proto::valid_track_id("spotify", id))?;
+            ("PUT", "/v1/me/player/play".into())
+        }
+        _ => return None, // playlists : propres à Deezer
     })
+}
+
+/// Corps JSON de la requête, pour les commandes qui en ont un (lancer un titre précis, éventuellement à une position donnée).
+pub fn command_body(cmd: &Value) -> Option<String> {
+    if cmd.get("action").and_then(Value::as_str) != Some("openTrack") {
+        return None;
+    }
+    let id = cmd.get("trackId").and_then(Value::as_str).filter(|id| mc_relay::proto::valid_track_id("spotify", id))?;
+    let mut body = json!({ "uris": [format!("spotify:track:{id}")] });
+    if let Some(s) = cmd.get("seconds").and_then(Value::as_f64).filter(|s| s.is_finite()) {
+        body["position_ms"] = json!((s.clamp(0.0, 86_400.0) * 1000.0).round() as u64);
+    }
+    Some(body.to_string())
 }
 
 /// Explication lisible d'un refus de l'API.
@@ -537,10 +554,22 @@ impl Link {
     }
 
     async fn api(&self, client_id: &str, method: &str, path: &str) -> Result<(u16, String), String> {
+        self.api_with(client_id, method, path, None).await
+    }
+
+    async fn api_with(&self, client_id: &str, method: &str, path: &str, body: Option<String>) -> Result<(u16, String), String> {
         let tok = self.access(client_id).await?;
         let c = client()?;
         let url = format!("{}{}", self.ep.api, path);
-        let rb = if method == "GET" { c.get(&url) } else if method == "POST" { c.post(&url).header("Content-Length", "0") } else { c.put(&url).header("Content-Length", "0") };
+        let rb = if method == "GET" {
+            c.get(&url)
+        } else if method == "POST" {
+            c.post(&url).header("Content-Length", "0")
+        } else if let Some(b) = body {
+            c.put(&url).header("Content-Type", "application/json").body(b)
+        } else {
+            c.put(&url).header("Content-Length", "0")
+        };
         let r = rb.bearer_auth(tok).send().await.map_err(|e| format!("Spotify injoignable : {e}"))?;
         let st = r.status().as_u16();
         if st == 429 {
@@ -614,7 +643,7 @@ impl Link {
             let playing = me.playing.load(std::sync::atomic::Ordering::Relaxed);
             let res = match command_request(&cmd, playing) {
                 None => Err("commande non disponible avec Spotify (playlists : Deezer uniquement)".to_string()),
-                Some((m, path)) => match me.api(&cid, m, &path).await {
+                Some((m, path)) => match me.api_with(&cid, m, &path, command_body(&cmd)).await {
                     Ok((s, _)) if (200..300).contains(&s) => Ok(()),
                     Ok((s, body)) => Err(describe_failure(s, &body)),
                     Err(e) => Err(e),
@@ -714,6 +743,12 @@ mod tests {
         assert_eq!(c(json!({"action":"volume","value":7.0}), false).unwrap().1, "/v1/me/player/volume?volume_percent=100", "borné");
         assert_eq!(c(json!({"action":"playPlaylist","playlistId":"1"}), false), None);
         assert_eq!(c(json!({"action":"seek"}), false), None);
+        let open = json!({"action":"openTrack","provider":"spotify","trackId":"4uLU6hMCjMI75M1A2tKUQC","seconds":61.4});
+        assert_eq!(c(open.clone(), false), Some(("PUT", "/v1/me/player/play".into())));
+        let body: Value = serde_json::from_str(&command_body(&open).unwrap()).unwrap();
+        assert_eq!((body["uris"][0].as_str(), body["position_ms"].as_u64()), (Some("spotify:track:4uLU6hMCjMI75M1A2tKUQC"), Some(61_400)));
+        assert_eq!(c(json!({"action":"openTrack","trackId":"../x"}), false), None, "identifiant mal formé refusé");
+        assert_eq!(command_body(&json!({"action":"play"})), None);
     }
 
     #[test]

@@ -62,6 +62,13 @@ fn friend(url: &str, name: &str, platform: &str, seed: u32) -> Friend {
 }
 
 impl Friend {
+    /// Un état YouTube (vidéo `id` à la position `pos`) : l'ami doit avoir choisi YouTube.
+    fn play_youtube(&self, title: &str, id: &str, playing: bool, pos: f64) {
+        self.hub.set_active(&[music_compagnon::config::Platform::Youtube], music_compagnon::config::Platform::Youtube);
+        self.hub.from_extension(json!({"type":"state","state":{
+            "provider":"youtube","title":title,"artist":"Chaîne","playing":playing,"position":pos,"duration":240.0,"volume":0.5,"canVolume":true,
+            "url": format!("https://www.youtube.com/watch?v={id}")}}));
+    }
     fn play(&self, title: &str, id: &str, playing: bool, pos: f64) {
         self.hub.from_extension(json!({"type":"state","state":{
             "provider":"deezer","title":title,"artist":"Art","playing":playing,"position":pos,"duration":240.0,"volume":0.5,"canVolume":true,
@@ -129,7 +136,7 @@ async fn host_and_friends_share_a_session_and_follow_in_real_time() {
     assert!(seek["seconds"].as_f64().unwrap() >= 29.0, "{seek}");
 
     // Cy est sur Spotify : l'appli ne peut pas lancer le titre, elle le lui indique
-    until("Cy voit le titre à lancer", || c.party.view().manual.as_deref() == Some("Premier titre — Art")).await;
+    until("Cy voit le titre à lancer", || c.party.view().manual.as_ref().is_some_and(|m| m.label == "Premier titre — Art" && m.url.as_deref().is_some_and(|u| u.starts_with("https://open.spotify.com/search/")))).await;
 
     // l'hôte met en pause : Bob reçoit l'ordre de pause ; reprise : ordre de lecture
     a.play("Premier titre", "1111", false, 40.0);
@@ -324,4 +331,33 @@ async fn a_sleeping_free_host_is_waited_for_instead_of_failing() {
     let b = friend(&dead_url, "Bob", "deezer", 52);
     b.party.create();
     until("Bob voit l'erreur tout de suite", || matches!(b.party.view().status, Status::Failed(ref c) if c == "unreachable")).await;
+}
+
+/// YouTube ↔ YouTube : la vidéo de l'hôte est ouverte chez l'ami à la bonne seconde, puis il se cale. Un ami Spotify (sans compte
+/// relié) reçoit seulement l'indication à lancer à la main, avec un lien de recherche.
+#[tokio::test]
+async fn youtube_friends_open_the_hosts_video_and_other_platforms_get_a_hint() {
+    let r = relay(cfg()).await;
+    let a = friend(&r.url, "Alice", "youtube", 61);
+    let mut b = friend(&r.url, "Bob", "youtube", 62);
+    let c = friend(&r.url, "Cy", "spotify", 63);
+    a.play_youtube("Never Gonna", "dQw4w9WgXcQ", true, 30.0);
+    b.hub.set_active(&[music_compagnon::config::Platform::Youtube], music_compagnon::config::Platform::Youtube);
+    a.party.create();
+    until("Alice connectée", || a.party.view().status == Status::Connected).await;
+    let code = a.party.view().code.unwrap();
+    b.party.join(&code);
+    c.party.join(&code);
+    until("3 participants", || [&a, &b, &c].iter().all(|f| f.party.view().peers.len() == 3)).await;
+
+    let open = b.cmd(|v| v["action"] == "openTrack").await;
+    assert_eq!((open["provider"].as_str(), open["trackId"].as_str()), (Some("youtube"), Some("dQw4w9WgXcQ")));
+    assert!(open["seconds"].as_f64().unwrap() >= 29.0, "{open}");
+    until("Cy voit la vidéo à lancer", || {
+        c.party.view().manual.as_ref().is_some_and(|m| m.label == "Never Gonna — Chaîne" && m.url.as_deref().is_some_and(|u| u.starts_with("https://open.spotify.com/search/Never%20Gonna")))
+    })
+    .await;
+    b.play_youtube("Never Gonna", "dQw4w9WgXcQ", true, 31.0);
+    a.play_youtube("Never Gonna", "dQw4w9WgXcQ", false, 40.0);
+    b.cmd(|v| v["action"] == "pause").await;
 }

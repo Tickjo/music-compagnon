@@ -195,6 +195,8 @@ pub struct Settings {
     pub stream_enabled: bool,
     /// Port de cette page (127.0.0.1 uniquement).
     pub stream_port: u16,
+    /// Apparence de cette page (réglée dans l'appli : la page la relit toute seule, rien à modifier dans l'adresse d'OBS).
+    pub stream_style: StreamStyle,
     /// Spotify officiel (connexion par compte) : lecture via l'API Spotify, sans la page web.
     pub spotify_official: bool,
     /// Client ID de l'application Spotify créée par l'utilisateur (public, pas un secret).
@@ -213,6 +215,7 @@ impl Settings {
         if self.theme_mode == ColorMode::Rainbow {
             self.theme_mode = ColorMode::Solid; // pas d'arc-en-ciel pour la fenêtre de l'application
         }
+        self.stream_style = std::mem::take(&mut self.stream_style).sanitized();
         self.spotify_client_id = self.spotify_client_id.trim().chars().take(64).collect();
         if self.stream_port < 1024 {
             self.stream_port = crate::stream::DEFAULT_PORT;
@@ -240,6 +243,43 @@ impl Settings {
         if !self.platform_allowed(self.platform) {
             self.platform = self.active_platforms()[0];
         }
+        self
+    }
+}
+
+/// Apparence de l'overlay pour les streams (page web pour OBS).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StreamStyle {
+    pub cover: bool,
+    pub lyrics: bool,
+    pub bar: bool,
+    /// Teinte de la barre et du nom du service tirée de la pochette.
+    pub accent: bool,
+    /// Couleur fixe `rrggbb` (remplace celle de la pochette) ; vide = pas de couleur fixe.
+    pub color: String,
+    /// Échelle de la carte (1 = taille normale).
+    pub size: f32,
+    /// Opacité du fond de la carte, de 0 à 1.
+    pub bg: f32,
+    pub align_right: bool,
+    /// Carte visible même quand aucune musique ne joue.
+    pub always: bool,
+}
+
+impl Default for StreamStyle {
+    fn default() -> Self {
+        StreamStyle { cover: true, lyrics: true, bar: true, accent: true, color: String::new(), size: 1.0, bg: 0.55, align_right: false, always: false }
+    }
+}
+
+impl StreamStyle {
+    pub fn sanitized(mut self) -> Self {
+        let num = |v: f32, lo: f32, hi: f32, d: f32| if v.is_finite() { v.clamp(lo, hi) } else { d };
+        self.size = num(self.size, 0.4, 4.0, 1.0);
+        self.bg = num(self.bg, 0.0, 1.0, 0.55);
+        let c = self.color.trim().trim_start_matches('#').to_ascii_lowercase();
+        self.color = if c.len() == 6 && c.bytes().all(|b| b.is_ascii_hexdigit()) { c } else { String::new() };
         self
     }
 }
@@ -704,6 +744,7 @@ impl Default for Settings {
             twitch_enabled: false,
             stream_enabled: false,
             stream_port: crate::stream::DEFAULT_PORT,
+            stream_style: StreamStyle::default(),
             spotify_official: false,
             spotify_client_id: String::new(),
             setup_step: 0,

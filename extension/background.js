@@ -143,6 +143,14 @@ function dispatchCmd(msg, attempt) {
   const id = active.includes(p) ? activeTabId(p) : null;
   if (id === null) {
     if (attempt < 8 && active.includes(p)) { setTimeout(() => dispatchCmd(msg, attempt + 1), 300); return; }
+    // Écoute en groupe : aucun onglet YouTube ouvert → on ouvre la vidéo dans un nouvel onglet (à la bonne seconde).
+    if (msg.action === 'openTrack' && p === 'youtube' && active.includes(p) && typeof msg.trackId === 'string' && /^[\w-]{11}$/.test(msg.trackId)) {
+      const t = Math.max(0, Math.min(86400, Math.floor(Number(msg.seconds) || 0)));
+      chrome.tabs.create({ url: `https://www.youtube.com/watch?v=${msg.trackId}&t=${t}s` })
+        .then(() => sendToBridge({ type: 'result', id: msg.id, ok: true }))
+        .catch(() => sendToBridge({ type: 'result', id: msg.id, ok: false, error: 'no_youtube_tab' }));
+      return;
+    }
     sendToBridge({ type: 'result', id: msg.id, ok: false, error: `no_${p}_tab` });
     return;
   }

@@ -997,18 +997,56 @@ impl GuiApp {
                     self.notice = Some((crate::i18n::ts("Adresse copiée : colle-la dans la source navigateur d'OBS.").into(), false));
                 }
             });
-            ui.label(
-                RichText::new(
-                    "Dans OBS : Sources → + → Navigateur, colle l'adresse, largeur 520, hauteur 220 (fond transparent automatique). \
-                     Options à ajouter à la fin de l'adresse : cover=0 (sans pochette), lyrics=0 (sans paroles), bar=0 (sans barre), \
-                     accent=0 (sans couleur de pochette), color=ff8800 (couleur fixe), size=1.5 (taille), bg=0.3 (opacité du fond), \
-                     align=right (à droite), always=1 (toujours visible). Commence par ? puis sépare par & (ex. /?size=1.5&lyrics=0).",
-                )
-                .size(12.5)
-                .color(TEXT_DIM),
-            );
+            ui.label(RichText::new(crate::i18n::tr("Dans OBS : Sources → + → Navigateur, colle l'adresse, largeur 520, hauteur 220 (fond transparent automatique). Les réglages ci-dessous s'appliquent tout de suite : il n'y a rien à ajouter à l'adresse.")).size(12.5).color(TEXT_DIM));
+            ui.add_space(4.0);
+            let mut st = s.stream_style.clone();
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(&mut st.cover, crate::i18n::tr("Pochette"));
+                ui.checkbox(&mut st.lyrics, crate::i18n::tr("Paroles"));
+                ui.checkbox(&mut st.bar, crate::i18n::tr("Barre de progression"));
+                ui.checkbox(&mut st.always, crate::i18n::tr("Toujours visible (même sans musique)"));
+            });
+            ui.horizontal_wrapped(|ui| {
+                let mut fixed = !st.color.is_empty();
+                let mut accent = st.accent && !fixed;
+                if ui.add_enabled(!fixed, egui::Checkbox::new(&mut accent, crate::i18n::tr("Couleur de la pochette"))).changed() {
+                    st.accent = accent;
+                }
+                if ui.checkbox(&mut fixed, crate::i18n::tr("Couleur fixe")).changed() {
+                    st.color = if fixed { "a238ff".into() } else { String::new() };
+                }
+                if fixed {
+                    let hex = |c: &str| u32::from_str_radix(c, 16).unwrap_or(0xa238ff);
+                    let v = hex(&st.color);
+                    let mut rgb = [(v >> 16) as u8, (v >> 8) as u8, v as u8];
+                    if ui.color_edit_button_srgb(&mut rgb).changed() {
+                        st.color = format!("{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]);
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::tr("Taille"));
+                ui.add(egui::Slider::new(&mut st.size, 0.5..=3.0).step_by(0.05).fixed_decimals(2));
+                ui.label(crate::i18n::tr("Opacité du fond"));
+                let mut pct = (st.bg * 100.0).round();
+                if ui.add(egui::Slider::new(&mut pct, 0.0..=100.0).suffix(" %")).changed() {
+                    st.bg = pct / 100.0;
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::tr("Position dans la source"));
+                ui.selectable_value(&mut st.align_right, false, crate::i18n::tr("À gauche"));
+                ui.selectable_value(&mut st.align_right, true, crate::i18n::tr("À droite"));
+                if ui.button(crate::i18n::tr("Réinitialiser")).clicked() {
+                    st = crate::config::StreamStyle::default();
+                }
+            });
+            if st != s.stream_style {
+                self.mgr.update_overlay(|s| s.stream_style = st);
+            }
         }
     }
+
 
     /// Les trois réglages de démarrage (page Paramètres).
     /// Boutons de choix de la langue de l'interface (assistant et Paramètres) ; le choix s'applique tout de suite et est enregistré.

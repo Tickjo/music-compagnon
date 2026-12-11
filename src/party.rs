@@ -168,7 +168,7 @@ pub struct PartyView {
     pub follow: bool,
     pub remote: Option<Remote>,
     /// Titre que l'hôte écoute et que cet ami doit lancer lui-même (autre plateforme).
-    pub manual: Option<String>,
+    pub manual: Option<Manual>,
     pub happenings: Vec<Happening>,
     pub identity: Identity,
 }
@@ -214,6 +214,25 @@ pub struct Local {
 }
 
 /// Identifiant Deezer d'un lien `https://www.deezer.com/track/123` (le seul identifiant de titre que l'on sait relancer).
+/// Identifiant du titre dans l'adresse de la page, selon la plateforme (vide si introuvable ou mal formé).
+pub fn track_id(provider: &str, url: &str) -> String {
+    let id = match provider {
+        "deezer" => deezer_id(url),
+        "spotify" => url.split_once("open.spotify.com/track/").map(|(_, r)| r.chars().take_while(char::is_ascii_alphanumeric).collect()).unwrap_or_default(),
+        "youtube" => youtube_id(url),
+        _ => String::new(),
+    };
+    if proto::valid_track_id(provider, &id) { id } else { String::new() }
+}
+
+fn youtube_id(url: &str) -> String {
+    let take = |r: &str| r.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect::<String>();
+    if let Some((_, r)) = url.split_once("youtu.be/") {
+        return take(r);
+    }
+    url.split_once('?').and_then(|(_, q)| q.split('&').find_map(|kv| kv.strip_prefix("v=")).map(take)).unwrap_or_default()
+}
+
 pub fn deezer_id(url: &str) -> String {
     url.split_once("deezer.com/track/").map(|(_, r)| r.chars().take_while(char::is_ascii_digit).take(15).collect()).unwrap_or_default()
 }
@@ -230,7 +249,7 @@ pub fn local_from_state(state: &Value, age_ms: u128, platform: &str) -> Option<L
     if playing {
         pos += age_ms as f64 / 1000.0;
     }
-    let id = if provider == "deezer" { deezer_id(s("url")) } else { String::new() };
+    let id = track_id(provider, s("url"));
     let track = Track::from_json(&json!({
         "title": s("title"), "artist": s("artist"), "id": id, "provider": provider,
         "duration": state.get("duration").and_then(Value::as_f64).unwrap_or(0.0),
@@ -259,6 +278,52 @@ pub struct FollowMemory {
     last_toggle: Option<Instant>,
 }
 
+/// Titre à lancer soi-même : son nom, et une adresse à ouvrir (page du titre, ou recherche sur sa plateforme) si on en connaît une.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Manual {
+    pub label: String,
+    pub url: Option<String>,
+}
+
+/// Adresse à ouvrir pour lancer ce titre sur la plateforme choisie : sa page si c'est la même plateforme que l'hôte, sinon une
+/// recherche « titre artiste ». Uniquement des adresses https des plateformes connues (voir [`open_link`]).
+pub fn open_url(platform: &str, t: &Track, pos: f64) -> Option<String> {
+    if !t.id.is_empty() && t.provider == platform {
+        return match platform {
+            "deezer" => Some(format!("https://www.deezer.com/track/{}", t.id)),
+            "spotify" => Some(format!("https://open.spotify.com/track/{}", t.id)),
+            "youtube" => Some(format!("https://www.youtube.com/watch?v={}&t={}s", t.id, pos.max(0.0) as u64)),
+            _ => None,
+        };
+    }
+    let q = pct_encode(&if t.artist.is_empty() { t.title.clone() } else { format!("{} {}", t.title, t.artist) });
+    match platform {
+        "deezer" => Some(format!("https://www.deezer.com/search/{q}")),
+        "spotify" => Some(format!("https://open.spotify.com/search/{q}")),
+        "youtube" => Some(format!("https://www.youtube.com/results?search_query={q}")),
+        _ => None,
+    }
+}
+
+fn pct_encode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Ouvre une adresse dans le navigateur par défaut, seulement si elle est en https sur une plateforme musicale connue.
+pub fn open_link(url: &str) -> std::io::Result<()> {
+    let host = url.strip_prefix("https://").and_then(|r| r.split(['/', '?', '#']).next()).unwrap_or("");
+    if !matches!(host, "www.deezer.com" | "open.spotify.com" | "www.youtube.com" | "music.youtube.com") || url.chars().any(|c| c.is_control() || c == ' ') {
+        return Err(std::io::Error::other("adresse refusée"));
+    }
+    #[cfg(windows)]
+    let prog = "explorer";
+    #[cfg(target_os = "macos")]
+    let prog = "open";
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let prog = "xdg-open";
+    std::process::Command::new(prog).arg(url).spawn().map(|_| ())
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Plan {
     Nothing,
@@ -272,8 +337,9 @@ const SEEK_EVERY: Duration = Duration::from_secs(6);
 const START_EVERY: Duration = Duration::from_secs(10);
 const TOGGLE_EVERY: Duration = Duration::from_secs(3);
 
-/// Que faire ici pour suivre l'hôte ? (`deezer_ok` : Deezer est activé dans l'appli, donc `playTrack` est possible.)
-pub fn follow_plan(local: Option<&Local>, remote: &Remote, mem: &mut FollowMemory, now: Instant, deezer_ok: bool) -> Plan {
+/// Que faire ici pour suivre l'hôte ? (`can_start` : cet ami est sur la plateforme du titre et peut le lancer lui-même — Deezer ou
+/// YouTube activés dans l'appli, ou Spotify relié à un compte —, sinon il doit le lancer à la main.)
+pub fn follow_plan(local: Option<&Local>, remote: &Remote, mem: &mut FollowMemory, now: Instant, can_start: bool) -> Plan {
     let t = &remote.track;
     let label = if t.artist.is_empty() { t.title.clone() } else { format!("{} — {}", t.title, t.artist) };
     let Some(l) = local.filter(|l| same_track(&l.track, t)) else {
@@ -281,13 +347,19 @@ pub fn follow_plan(local: Option<&Local>, remote: &Remote, mem: &mut FollowMemor
         if !remote.playing {
             return Plan::Nothing;
         }
-        if t.provider == "deezer" && !t.id.is_empty() && deezer_ok {
+        if !t.id.is_empty() && can_start {
             let recent = mem.last_start.as_ref().is_some_and(|(id, at)| *id == t.id && now.saturating_duration_since(*at) < START_EVERY);
             if recent {
                 return Plan::Nothing;
             }
             mem.last_start = Some((t.id.clone(), now));
-            return Plan::Commands(vec![json!({"action": "playTrack", "trackId": t.id})]);
+            let cmd = if t.provider == "deezer" {
+                json!({"action": "playTrack", "trackId": t.id})
+            } else {
+                // YouTube : ouvre la vidéo à la bonne seconde ; Spotify : lance le titre par l'API du compte
+                json!({"action": "openTrack", "provider": t.provider, "trackId": t.id, "seconds": (remote.pos_now(now) * 10.0).round() / 10.0})
+            };
+            return Plan::Commands(vec![cmd]);
         }
         return Plan::Manual(label);
     };
@@ -326,7 +398,7 @@ struct Inner {
     expires_at: Option<Instant>,
     follow: bool,
     remote: Option<Remote>,
-    manual: Option<String>,
+    manual: Option<Manual>,
     happenings: VecDeque<Happening>,
     stop: Option<watch::Sender<bool>>,
     run: u64,
@@ -781,11 +853,19 @@ impl Party {
         } else {
             *last_sync = None;
             let (plan, manual) = match (&remote, follow) {
-                // le titre n'est lancé tout seul que si CET ami a choisi Deezer pour la session (pas de Deezer ouvert chez quelqu'un sur Spotify)
-            (Some(r), true) => match follow_plan(local.as_ref(), r, mem, now, platform == "deezer" && self.hub.active_platforms().contains(&Platform::Deezer)) {
-                    Plan::Manual(t) => (Plan::Nothing, Some(t)),
-                    p => (p, None),
-                },
+                // le titre n'est lancé tout seul que si CET ami est sur la plateforme du titre et peut le démarrer
+                (Some(r), true) => {
+                    let platform = platform.as_str();
+                    let reachable = match platform {
+                        "deezer" | "youtube" => Platform::from_id(platform).is_some_and(|p| self.hub.active_platforms().contains(&p)),
+                        "spotify" => self.hub.spotify_api_on(),
+                        _ => false,
+                    };
+                    match follow_plan(local.as_ref(), r, mem, now, r.track.provider == platform && reachable) {
+                        Plan::Manual(label) => (Plan::Nothing, Some(Manual { label, url: open_url(platform, &r.track, r.pos_now(now)) })),
+                        p => (p, None),
+                    }
+                }
                 _ => (Plan::Nothing, None),
             };
             if let Plan::Commands(cmds) = plan {
@@ -942,6 +1022,38 @@ mod tests {
         let mut m = FollowMemory::default();
         assert_eq!(follow_plan(Some(&here(true, 20.0)), &remote(true, 30.0), &mut m, t0 + Duration::from_secs(2), true), Plan::Commands(vec![json!({"action":"seek","seconds":32.0})]));
         assert_eq!(follow_plan(Some(&here(true, 20.0)), &remote(true, 30.0), &mut m, t0 + Duration::from_secs(3), true), Plan::Nothing);
+    }
+
+    #[test]
+    fn youtube_and_spotify_tracks_are_identified_and_started_by_their_own_platform() {
+        assert_eq!(track_id("youtube", "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1"), "dQw4w9WgXcQ");
+        assert_eq!(track_id("youtube", "https://www.youtube.com/watch?list=PL1&v=dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+        assert_eq!(track_id("youtube", "https://youtu.be/dQw4w9WgXcQ?t=3"), "dQw4w9WgXcQ");
+        assert_eq!(track_id("youtube", "https://www.youtube.com/watch?v=court"), "");
+        assert_eq!(track_id("spotify", "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC?si=x"), "4uLU6hMCjMI75M1A2tKUQC");
+        assert_eq!(track_id("spotify", "https://open.spotify.com/episode/4uLU6hMCjMI75M1A2tKUQC"), "", "seuls les titres, pas les podcasts");
+        assert_eq!(track_id("twitch", "https://www.twitch.tv/ninja"), "");
+        let t0 = Instant::now();
+        let yt = Remote { track: track("Never Gonna", "Rick", "dQw4w9WgXcQ", "youtube"), playing: true, pos: 10.0, received: t0 };
+        let want = Plan::Commands(vec![json!({"action":"openTrack","provider":"youtube","trackId":"dQw4w9WgXcQ","seconds":12.0})]);
+        assert_eq!(follow_plan(None, &yt, &mut FollowMemory::default(), t0 + Duration::from_secs(2), true), want, "ouvre la vidéo à la seconde de l'hôte");
+        assert_eq!(follow_plan(None, &yt, &mut FollowMemory::default(), t0, false), Plan::Manual("Never Gonna — Rick".into()), "pas de YouTube chez moi : à la main");
+        let sp = Remote { track: track("Hello", "Adele", "4uLU6hMCjMI75M1A2tKUQC", "spotify"), playing: true, pos: 0.0, received: t0 };
+        assert_eq!(follow_plan(None, &sp, &mut FollowMemory::default(), t0, true), Plan::Commands(vec![json!({"action":"openTrack","provider":"spotify","trackId":"4uLU6hMCjMI75M1A2tKUQC","seconds":0.0})]));
+        assert_eq!(follow_plan(None, &sp, &mut FollowMemory::default(), t0, false), Plan::Manual("Hello — Adele".into()), "Spotify sans compte relié : à la main");
+    }
+
+    #[test]
+    fn manual_hint_links_to_the_track_or_to_a_search_on_my_platform() {
+        let yt = track("Never Gonna", "Rick Astley", "dQw4w9WgXcQ", "youtube");
+        assert_eq!(open_url("youtube", &yt, 61.9).as_deref(), Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=61s"));
+        assert_eq!(open_url("spotify", &yt, 0.0).as_deref(), Some("https://open.spotify.com/search/Never%20Gonna%20Rick%20Astley"));
+        assert_eq!(open_url("deezer", &track("Été & co", "", "", "spotify"), 0.0).as_deref(), Some("https://www.deezer.com/search/%C3%89t%C3%A9%20%26%20co"));
+        assert_eq!(open_url("twitch", &yt, 0.0), None);
+        // le navigateur n'ouvre que des adresses https de plateformes musicales
+        for bad in ["file:///etc/passwd", "http://www.youtube.com/", "https://evil.example/", "https://www.youtube.com.evil.example/", "https://www.youtube.com/a b", "javascript:alert(1)"] {
+            assert!(open_link(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

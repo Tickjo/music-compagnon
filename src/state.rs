@@ -255,6 +255,13 @@ pub fn validate_command(msg: &Value) -> bool {
             msg.get("playlistId").is_some_and(is_id) && msg.get("trackId").is_none_or(is_id) && shuffle_ok
         }
         "getTracks" => msg.get("playlistId").is_some_and(is_id),
+        // lancer un titre précis sur YouTube / Spotify (écoute en groupe) ; l'identifiant doit être bien formé pour CETTE plateforme
+        "openTrack" => {
+            let provider = msg.get("provider").and_then(Value::as_str).unwrap_or("");
+            matches!(provider, "youtube" | "spotify")
+                && msg.get("trackId").and_then(Value::as_str).is_some_and(|id| mc_relay::proto::valid_track_id(provider, id))
+                && msg.get("seconds").is_none_or(|v| is_num(Some(v)).is_some_and(|s| (0.0..86400.0).contains(&s)))
+        }
         _ => false,
     }
 }
@@ -797,7 +804,14 @@ impl Hub {
     }
 
     fn route(g: &Inner, msg: &mut Value) -> Result<(), &'static str> {
-        let provider = if is_playlist_action(msg) {
+        let provider = if msg.get("action").and_then(Value::as_str) == Some("openTrack") {
+            // la plateforme visée est dans la commande ; Spotify n'accepte un titre précis que par l'API officielle (compte)
+            let p = msg.get("provider").and_then(Value::as_str).and_then(Platform::from_id).ok_or("unsupported_platform")?;
+            if !g.active.contains(&p) || (p == Platform::Spotify && !Self::via_api(g, p)) {
+                return Err("unsupported_platform");
+            }
+            p
+        } else if is_playlist_action(msg) {
             if !g.active.contains(&Platform::Deezer) {
                 return Err("unsupported_platform");
             }
@@ -842,6 +856,9 @@ impl Hub {
         match Self::route(&g, &mut msg) {
             Ok(()) => {}
             Err("extension_offline") => return Err(crate::i18n::ts("Brave non connecté")),
+            Err("unsupported_platform") if msg.get("action").and_then(Value::as_str) == Some("openTrack") => {
+                return Err(crate::i18n::ts("Lancement du titre impossible sur cette plateforme (extension ou compte Spotify requis)"));
+            }
             Err("unsupported_platform") => return Err(crate::i18n::ts("Deezer n'est pas activé")),
             Err(e) => return Err(e),
         }
@@ -1136,6 +1153,14 @@ mod tests {
         assert!(validate_command(&json!({"action":"playTrack","trackId":"12345"})));
         assert!(!validate_command(&json!({"action":"playTrack","trackId":"12a45"})));
         assert!(!validate_command(&json!({"action":"playTrack","trackId":12345})));
+        let open = |v: Value| validate_command(&v);
+        assert!(open(json!({"action":"openTrack","provider":"youtube","trackId":"dQw4w9WgXcQ","seconds":12.5})));
+        assert!(open(json!({"action":"openTrack","provider":"spotify","trackId":"4uLU6hMCjMI75M1A2tKUQC"})));
+        assert!(!open(json!({"action":"openTrack","provider":"youtube","trackId":"4uLU6hMCjMI75M1A2tKUQC"})), "mauvaise forme pour la plateforme");
+        assert!(!open(json!({"action":"openTrack","provider":"youtube","trackId":"dQw4w9WgXc&"})));
+        assert!(!open(json!({"action":"openTrack","provider":"deezer","trackId":"123"})));
+        assert!(!open(json!({"action":"openTrack","provider":"youtube","trackId":"dQw4w9WgXcQ","seconds":-1})));
+        assert!(!open(json!({"action":"openTrack","provider":"youtube","trackId":"dQw4w9WgXcQ","seconds":"3"})));
         assert!(validate_command(&json!({"action":"playPlaylist","playlistId":"9"})));
         assert!(validate_command(&json!({"action":"playPlaylist","playlistId":"9","trackId":"7"})));
         assert!(!validate_command(&json!({"action":"playPlaylist","playlistId":"9","trackId":"x"})));

@@ -1,5 +1,11 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.10.0
+- « Écouter avec des amis » : le titre de l'hôte est maintenant lancé automatiquement aussi sur **YouTube** (la vidéo s'ouvre à la bonne seconde, dans l'onglet YouTube déjà ouvert ou dans un nouvel onglet) et sur **Spotify** (par ton compte Spotify relié, Premium requis : réglage « Spotify officiel »). Sans compte Spotify relié, ou si tu n'es pas sur la même plateforme que l'hôte, un bouton « Ouvrir sur ma plateforme » ouvre la page du titre ou une recherche ; dès que tu lances le titre, la pause / lecture et la position se calent.
+- Les identifiants de titres reçus des autres sont vérifiés plateforme par plateforme (11 signes pour YouTube, 22 pour Spotify, des chiffres pour Deezer) avant d'être utilisés ; le navigateur n'ouvre que des adresses https de Deezer, Spotify et YouTube.
+- Overlay OBS : tous les réglages (pochette, paroles, barre, couleur de la pochette ou couleur fixe, taille, opacité du fond, position, toujours visible) se font dans l'appli, page « Fonctionnalités », et s'appliquent tout de suite dans OBS, sans toucher à l'adresse ni recharger la source. Les anciennes options dans l'adresse fonctionnent encore et restent prioritaires.
+- Extension : nouvelle commande « ouvrir un titre » (YouTube). L'extension passe en 1.12.0 : recharge-la après la mise à jour.
+
 ## 1.9.0
 - Nouveau : « Écouter avec des amis ». Un bouton sous « En cours de lecture » du tableau de bord (et une entrée dans le menu) ouvre une page pour créer une session et obtenir un code d'invitation à 8 signes, ou rejoindre celle d'un ami en saisissant son code.
 - Premier usage : choix d'un pseudonyme (2 à 24 caractères), conservé pour les sessions suivantes ; choix de ta plateforme musicale (Deezer, Spotify, YouTube, Twitch).

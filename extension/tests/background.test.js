@@ -1,7 +1,7 @@
 // Test de la sélection par plateforme de background.js (faux chrome / faux WebSocket) : node tests/background.test.js
 'use strict';
 const vm = require('vm'), fs = require('fs'), path = require('path'), assert = require('assert');
-const sent = [], sockets = [], toTabs = []; let onMsg, onRemoved, onFocus, onActivated; let fg = null;
+const sent = [], sockets = [], toTabs = [], created = []; let onMsg, onRemoved, onFocus, onActivated; let fg = null;
 class WS { constructor() { this.readyState = 0; sockets.push(this); setTimeout(() => { this.readyState = 1; this.onopen && this.onopen(); }, 0); } send(d) { sent.push(JSON.parse(d)); } close() {} }
 WS.OPEN = 1; WS.CONNECTING = 0;
 const chrome = {
@@ -9,7 +9,7 @@ const chrome = {
   alarms: { create() {}, onAlarm: { addListener() {} } },
   runtime: { onMessage: { addListener: (f) => { onMsg = f; } }, onStartup: { addListener() {} }, onInstalled: { addListener() {} }, getManifest: () => ({ version: '1.9.0' }) },
   windows: { getLastFocused: async () => ({ state: 'normal', tabs: fg === null ? [] : [{ id: fg, active: true }, { id: 999, active: false }] }), onFocusChanged: { addListener: (f) => { onFocus = f; } } },
-  tabs: { onActivated: { addListener: (f) => { onActivated = f; } }, onRemoved: { addListener: (f) => { onRemoved = f; } }, sendMessage: async (id, m) => { toTabs.push([id, m]); } },
+  tabs: { onActivated: { addListener: (f) => { onActivated = f; } }, onRemoved: { addListener: (f) => { onRemoved = f; } }, sendMessage: async (id, m) => { toTabs.push([id, m]); }, create: async (o) => { created.push(o); } },
 };
 const sb = { chrome, WebSocket: WS, setTimeout, clearTimeout, console, JSON, Date, Map, Math, Number };
 vm.createContext(sb);
@@ -87,6 +87,21 @@ const states = () => sent.filter((m) => m.type === 'state');
     onRemoved(6);
     const last = states().at(-1); assert.strictEqual(last.provider, 'spotify'); assert.strictEqual(last.state, null);
     console.log('  ok 9 - plusieurs plateformes actives : états relayés avec provider, commandes routées par provider, inactives refusées, état vide avec provider');
+  }
+  // Écoute en groupe : pas d'onglet YouTube → la vidéo est ouverte dans un nouvel onglet ; identifiant mal formé refusé
+  {
+    sb.__t.onBridgeMessage({ type: 'platforms', platforms: ['youtube'] });
+    onRemoved(10); onRemoved(11); onRemoved(4);
+    sb.__t.onBridgeMessage({ type: 'cmd', id: 40, action: 'openTrack', provider: 'youtube', trackId: 'dQw4w9WgXcQ', seconds: 61.7 });
+    await sleep(2800);
+    assert.strictEqual(JSON.stringify(created.at(-1)), JSON.stringify({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=61s' }));
+    assert.strictEqual(JSON.stringify(sent.at(-1)), JSON.stringify({ type: 'result', id: 40, ok: true }));
+    const n = created.length;
+    sb.__t.onBridgeMessage({ type: 'cmd', id: 41, action: 'openTrack', provider: 'youtube', trackId: 'x"><script>', seconds: 1 });
+    await sleep(2800);
+    assert.strictEqual(created.length, n, 'identifiant mal formé : rien d\'ouvert');
+    assert.strictEqual(sent.at(-1).error, 'no_youtube_tab');
+    console.log('  ok 9b - openTrack sans onglet YouTube : nouvel onglet à la bonne seconde ; identifiant invalide refusé');
   }
   // Deux fenêtres YouTube qui jouent : seule celle du premier plan est relayée (pas de bascule en boucle)
   {

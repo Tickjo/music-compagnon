@@ -1,5 +1,11 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.10.0
+- "Listen with friends": the host's track is now also started automatically on **YouTube** (the video opens at the right second, in your open YouTube tab or in a new one) and on **Spotify** (through your linked Spotify account, Premium required: "Official Spotify" setting). Without a linked Spotify account, or if you are not on the host's platform, an "Open on my platform" button opens the track page or a search; once you start the track, play / pause and position sync.
+- Track identifiers received from others are checked per platform (11 characters for YouTube, 22 for Spotify, digits for Deezer) before use; the browser only opens https addresses of Deezer, Spotify and YouTube.
+- OBS overlay: every setting (cover, lyrics, bar, cover color or fixed color, size, background opacity, position, always visible) is now set in the app, "Features" page, and applies immediately in OBS, without editing the address or reloading the source. The old options in the address still work and take priority.
+- Extension: new "open a track" command (YouTube). The extension is now 1.12.0: reload it after updating.
+
 ## 1.9.0
 - New: "Listen with friends". A button under "Now playing" on the dashboard (and a menu entry) opens a page to create a session and get an 8-character invitation code, or join a friend's by entering their code.
 - First use: pick a nickname (2 to 24 characters), kept for later sessions; choose your music platform (Deezer, Spotify, YouTube, Twitch).

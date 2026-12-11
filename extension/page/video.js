@@ -180,9 +180,23 @@
       return ok ? reply(id, true) : reply(id, false, 'volume_not_applied');
     }
 
+    // Lancer une vidéo précise (écoute en groupe) : seulement si la page sait le faire (YouTube) et que l'identifiant est bien formé.
+    async function cmdOpenTrack(id, trackId, seconds) {
+      if (!cfg.open) return reply(id, false, 'unsupported_platform');
+      if (typeof trackId !== 'string' || !/^[\w-]{11}$/.test(trackId)) return reply(id, false, 'bad_track_id');
+      const start = Math.max(0, Math.min(86400, Number(seconds) || 0));
+      let did = false;
+      try { did = !!cfg.open(trackId, start); } catch (e) { /* ignore */ }
+      if (!did) return reply(id, false, 'no_player');
+      const ok = await waitFor(() => String(snapshot().url || '').includes(trackId), 8000, 250);
+      soon(50);
+      return ok ? reply(id, true) : reply(id, false, 'state_unchanged');
+    }
+
     async function run(cmd) {
       const id = cmd.id;
       switch (cmd.action) {
+        case 'openTrack': return cmdOpenTrack(id, cmd.trackId, cmd.seconds);
         case 'play': return cmdPlayPause(id, true);
         case 'pause': return cmdPlayPause(id, false);
         case 'toggle': return cmdPlayPause(id, null);

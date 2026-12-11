@@ -2,9 +2,10 @@
 //!
 //! Sécurité : le serveur n'écoute que sur 127.0.0.1, ne répond qu'aux requêtes dont l'en-tête `Host` est local (contre le
 //! « DNS rebinding »), n'envoie aucun en-tête CORS (un autre site ne peut donc pas lire la musique en cours) et ne sert que
-//! deux adresses en lecture seule. Aucun réglage ni commande n'est exposé.
+//! deux adresses en lecture seule. Aucune commande n'est exposée ; l'apparence (réglée dans l'appli) est seulement lue par la page.
 
 use crate::LockExt as _;
+use crate::config::StreamStyle;
 use crate::state::{Hub, View};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
@@ -79,7 +80,19 @@ pub async fn bind(port: u16) -> std::io::Result<TcpListener> {
     TcpListener::bind(("127.0.0.1", port)).await
 }
 
-pub async fn serve(hub: Arc<Hub>, listener: TcpListener) {
+/// Apparence courante de la page, partagée avec l'application (qui la met à jour à chaque changement de réglage).
+pub type SharedStyle = Arc<Mutex<StreamStyle>>;
+
+/// Ce que la page applique : réglages de l'appli (`color` en `#rrggbb` ou absent).
+pub fn style_json(st: &StreamStyle) -> Value {
+    json!({
+        "cover": st.cover, "lyrics": st.lyrics, "bar": st.bar, "accent": st.accent,
+        "color": (!st.color.is_empty()).then(|| format!("#{}", st.color)),
+        "size": (f64::from(st.size) * 100.0).round() / 100.0, "bg": (f64::from(st.bg) * 100.0).round() / 100.0, "align": if st.align_right { "right" } else { "left" }, "always": st.always,
+    })
+}
+
+pub async fn serve(hub: Arc<Hub>, listener: TcpListener, style: SharedStyle) {
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
     let accent = Arc::new(Accent::default());
     let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
@@ -89,15 +102,15 @@ pub async fn serve(hub: Arc<Hub>, listener: TcpListener) {
             continue;
         };
         let Ok(permit) = slots.clone().try_acquire_owned() else { continue }; // trop de connexions : on laisse tomber
-        let (hub, accent) = (hub.clone(), accent.clone());
+        let (hub, accent, style) = (hub.clone(), accent.clone(), style.clone());
         tokio::spawn(async move {
             let _permit = permit;
-            let _ = tokio::time::timeout(Duration::from_secs(10), handle(sock, port, &hub, &accent)).await;
+            let _ = tokio::time::timeout(Duration::from_secs(10), handle(sock, port, &hub, &accent, &style)).await;
         });
     }
 }
 
-async fn handle(mut sock: TcpStream, port: u16, hub: &Hub, accent: &Arc<Accent>) -> std::io::Result<()> {
+async fn handle(mut sock: TcpStream, port: u16, hub: &Hub, accent: &Arc<Accent>, style: &SharedStyle) -> std::io::Result<()> {
     let mut buf = Vec::with_capacity(512);
     let mut chunk = [0u8; 1024];
     while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -107,12 +120,12 @@ async fn handle(mut sock: TcpStream, port: u16, hub: &Hub, accent: &Arc<Accent>)
         }
         buf.extend_from_slice(&chunk[..n]);
     }
-    let reply = route(&String::from_utf8_lossy(&buf), port, hub, accent);
+    let reply = route(&String::from_utf8_lossy(&buf), port, hub, accent, &style.relock().clone());
     respond(&mut sock, reply.0, reply.1, &reply.2).await
 }
 
 /// Réponse (code, type, corps) à une requête HTTP lue.
-fn route(request: &str, port: u16, hub: &Hub, accent: &Arc<Accent>) -> (u16, &'static str, String) {
+fn route(request: &str, port: u16, hub: &Hub, accent: &Arc<Accent>, style: &StreamStyle) -> (u16, &'static str, String) {
     let mut lines = request.split("\r\n");
     let mut first = lines.next().unwrap_or("").split(' ');
     let (method, target) = (first.next().unwrap_or(""), first.next().unwrap_or(""));
@@ -129,7 +142,9 @@ fn route(request: &str, port: u16, hub: &Hub, accent: &Arc<Accent>) -> (u16, &'s
             let v = hub.view();
             let cover = crate::gui::overlay::now_playing(&v).and_then(|n| n.cover);
             let a = accent.get(cover.as_deref().filter(|c| crate::cover::allowed(c)));
-            (200, "application/json; charset=utf-8", snapshot(&v, a).to_string())
+            let mut body = snapshot(&v, a);
+            body["style"] = style_json(style);
+            (200, "application/json; charset=utf-8", body.to_string())
         }
         _ => (404, "text/plain; charset=utf-8", "Introuvable".into()),
     }
@@ -174,7 +189,7 @@ mod tests {
         let hub = Arc::new(Hub::new());
         let l = bind(0).await.unwrap();
         let port = l.local_addr().unwrap().port();
-        tokio::spawn(serve(hub.clone(), l));
+        tokio::spawn(serve(hub.clone(), l, Default::default()));
         (port, hub)
     }
 
@@ -189,7 +204,7 @@ mod tests {
         assert!(page.contains("no-store") && page.contains("Content-Security-Policy"));
 
         let idle = get(port, "/api/now", &host, "GET").await;
-        assert!(idle.contains("200") && idle.ends_with("{\"active\":false}"), "{idle}");
+        assert!(idle.contains("200") && idle.contains("\"active\":false") && idle.contains("\"style\""), "{idle}");
 
         hub.set_flags(crate::state::Flags::ALL_ON);
         hub.set_active(&[crate::config::Platform::Spotify], crate::config::Platform::Spotify);
@@ -257,5 +272,24 @@ mod tests {
         assert!(!host_ok(Some("127.0.0.1"), 47654));
         assert!(!host_ok(Some("127.0.0.1:47654.evil.com"), 47654));
         assert!(!host_ok(None, 47654));
+    }
+
+    #[tokio::test]
+    async fn the_page_style_comes_from_the_app_settings_and_is_sanitized() {
+        let hub = Arc::new(Hub::new());
+        let l = bind(0).await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let style: SharedStyle = Default::default();
+        tokio::spawn(serve(hub.clone(), l, style.clone()));
+        let host = format!("127.0.0.1:{port}");
+        let body = |r: String| -> Value { serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap()).unwrap() };
+        let j = body(get(port, "/api/now", &host, "GET").await);
+        assert_eq!((j["style"]["cover"].as_bool(), j["style"]["size"].as_f64(), j["style"]["align"].as_str(), j["style"]["color"].is_null()), (Some(true), Some(1.0), Some("left"), true));
+        *style.relock() = StreamStyle { cover: false, color: "#FF8800".into(), size: 99.0, bg: f32::NAN, align_right: true, always: true, ..StreamStyle::default() }.sanitized();
+        let j = body(get(port, "/api/now", &host, "GET").await);
+        assert_eq!((j["style"]["cover"].as_bool(), j["style"]["color"].as_str(), j["style"]["size"].as_f64(), j["style"]["align"].as_str(), j["style"]["always"].as_bool()), (Some(false), Some("#ff8800"), Some(4.0), Some("right"), Some(true)));
+        assert_eq!(j["style"]["bg"].as_f64(), Some(0.55), "valeur invalide : défaut");
+        let bad = StreamStyle { color: "zz\"><script>".into(), ..StreamStyle::default() }.sanitized();
+        assert_eq!(bad.color, "", "une couleur qui n'est pas rrggbb est écartée (elle finit dans du CSS)");
     }
 }

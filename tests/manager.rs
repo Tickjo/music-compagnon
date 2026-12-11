@@ -928,7 +928,7 @@ async fn stream_overlay_is_off_by_default_and_the_switch_really_starts_and_stops
     wait(|| e.mgr.stream_status() == StreamStatus::On(port)).await;
     assert_eq!(e.mgr.stream_status(), StreamStatus::On(port));
     assert!(http_get(port, "/").await.contains("200 OK"));
-    assert!(http_get(port, "/api/now").await.contains("{\"active\":false}"));
+    assert!(http_get(port, "/api/now").await.contains("\"active\":false"));
     assert!(config::load_settings(&e.dir).unwrap().stream_enabled, "persisté");
     assert_eq!(e.mgr.features_snapshot()["stream"], true);
 

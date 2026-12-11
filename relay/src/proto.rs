@@ -58,12 +58,24 @@ pub fn valid_platform(p: &str) -> bool {
     PLATFORMS.contains(&p)
 }
 
+/// Identifiant de titre bien formé pour cette plateforme : Deezer = chiffres, Spotify = 22 signes alphanumériques,
+/// YouTube = 11 signes `A-Za-z0-9_-`. Autre chose (ou autre plateforme) : refusé, car cet identifiant sert ensuite à lancer un titre.
+pub fn valid_track_id(provider: &str, id: &str) -> bool {
+    let all = |f: fn(&u8) -> bool| id.bytes().all(|b| f(&b));
+    match provider {
+        "deezer" => (1..=15).contains(&id.len()) && all(u8::is_ascii_digit),
+        "spotify" => id.len() == 22 && all(u8::is_ascii_alphanumeric),
+        "youtube" => id.len() == 11 && all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-'),
+        _ => false,
+    }
+}
+
 /// Titre en cours, tel que partagé (tous les champs sont bornés).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Track {
     pub title: String,
     pub artist: String,
-    /// Identifiant du titre sur la plateforme (chiffres), vide si inconnu.
+    /// Identifiant du titre sur la plateforme (voir [`valid_track_id`]), vide si inconnu.
     pub id: String,
     pub provider: String,
     pub duration: f64,
@@ -74,11 +86,12 @@ impl Track {
     pub fn from_json(v: &Value) -> Option<Track> {
         let o = v.as_object()?;
         let s = |k: &str, n: usize| o.get(k).and_then(Value::as_str).map(|x| clean_text(x, n)).unwrap_or_default();
+        let provider = Some(s("provider", 12)).filter(|p| valid_platform(p)).unwrap_or_default();
         let t = Track {
             title: s("title", 120),
             artist: s("artist", 120),
-            id: s("id", 20).chars().filter(char::is_ascii_digit).collect(),
-            provider: Some(s("provider", 12)).filter(|p| valid_platform(p)).unwrap_or_default(),
+            id: Some(s("id", 24)).filter(|id| valid_track_id(&provider, id)).unwrap_or_default(),
+            provider,
             duration: o.get("duration").and_then(Value::as_f64).filter(|d| d.is_finite()).unwrap_or(0.0).clamp(0.0, 86_400.0),
         };
         (!t.title.is_empty()).then_some(t)
@@ -123,8 +136,16 @@ mod tests {
         assert!(valid_token(&"a".repeat(22)) && valid_token(&format!("{}-_", "Z9".repeat(11))));
         assert!(!valid_token("court") && !valid_token(&"a".repeat(65)) && !valid_token(&format!("{} ", "a".repeat(22))));
         assert!(valid_platform("deezer") && !valid_platform("napster"));
-        let t = Track::from_json(&json!({"title": " Titre\u{7} ", "artist": "A", "id": "12a3", "provider": "deezer", "duration": 1e12})).unwrap();
+        let t = Track::from_json(&json!({"title": " Titre\u{7} ", "artist": "A", "id": "123", "provider": "deezer", "duration": 1e12})).unwrap();
         assert_eq!((t.title.as_str(), t.id.as_str(), t.duration), ("Titre", "123", 86_400.0));
+        let id = |p: &str, i: &str| Track::from_json(&json!({"title": "T", "id": i, "provider": p})).unwrap().id;
+        assert_eq!(id("deezer", "12a3"), "", "un identifiant mal formé est écarté, pas « réparé »");
+        assert_eq!(id("youtube", "dQw4w9WgXcQ"), "dQw4w9WgXcQ");
+        assert_eq!(id("youtube", "dQw4w9WgXc"), "");
+        assert_eq!(id("spotify", "4uLU6hMCjMI75M1A2tKUQC"), "4uLU6hMCjMI75M1A2tKUQC");
+        assert_eq!(id("spotify", "4uLU6hMCjMI75M1A2tKUQ!"), "");
+        assert_eq!(id("youtube", "../../etc/pa"), "");
+        assert_eq!(id("twitch", "12345"), "");
         assert!(Track::from_json(&json!({"artist": "x"})).is_none() && Track::from_json(&json!("x")).is_none());
         assert_eq!(Track::from_json(&json!({"title": "T", "provider": "evil"})).unwrap().provider, "");
         assert_eq!(clean_text(&"é".repeat(500), 120).chars().count(), 120);

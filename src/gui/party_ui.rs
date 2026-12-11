@@ -136,7 +136,14 @@ impl GuiApp {
             );
         }
         if let Some(m) = &v.manual {
-            ui.label(RichText::new(crate::i18n::tr(&format!("À lancer toi-même sur ta plateforme : {m}"))).color(ORANGE).size(13.0));
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(crate::i18n::tr(&format!("À lancer toi-même sur ta plateforme : {}", m.label))).color(ORANGE).size(13.0));
+                if let Some(url) = &m.url
+                    && ui.button(crate::i18n::ts("Ouvrir sur ma plateforme")).clicked()
+                {
+                    let _ = crate::party::open_link(url);
+                }
+            });
         }
         for h in v.happenings.iter().rev().take(3) {
             let t = match h {

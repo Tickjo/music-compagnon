@@ -31,7 +31,7 @@ function build(site, opts) {
   const classes = new Set();
   const moviePlayer = { classList: { contains: (c) => (c === 'ad-showing' ? S.ad : false) },
     getVideoData: () => ({ title: S.title, author: S.author, video_id: S.videoId, isLive: S.live }),
-    setVolume(v) { S.vol = v / 100; }, unMute() { S.muted = false; }, nextVideo() { S.nexts++; S.title = 'Suivante'; S.base = 0; S.t0 = Date.now(); }, previousVideo() { S.prevs++; } };
+    loadVideoById(o) { S.opened = o; S.videoId = o.videoId; S.title = 'Autre vidéo'; S.base = o.startSeconds; S.t0 = Date.now(); }, setVolume(v) { S.vol = v / 100; }, unMute() { S.muted = false; }, nextVideo() { S.nexts++; S.title = 'Suivante'; S.base = 0; S.t0 = Date.now(); }, previousVideo() { S.prevs++; } };
   const nextBtn = new FakeEl(); nextBtn.click = () => { S.btnClicks++; S.title = 'Vidéo suivante'; S.base = 0; S.t0 = Date.now(); };
   const prevBtn = new FakeEl(); prevBtn.click = () => { S.prevs++; S.title = 'Vidéo précédente'; };
   if (opts.noNextButton) nextBtn.offsetParent = null, nextBtn.getClientRects = () => [];
@@ -116,6 +116,14 @@ let n = 0; const ok = (m) => console.log(`  ok ${++n} - ${m}`);
     for (const [i, a] of [[13, 'getPlaylists'], [14, 'playTrack'], [15, 'playPlaylist'], [16, 'getTracks']]) { send(win, i, a); const r = await result(S, i); assert.ok(r && !r.ok && r.error === 'unsupported_platform', a); }
     send(win, 17, 'format-c'); const r = await result(S, 17); assert.ok(r && !r.ok && r.error === 'unknown_action');
     ok('YouTube : playlists / actions inconnues refusées'); }
+
+  { const { S, win } = build('youtube'); await sleep(400);
+    send(win, 30, 'openTrack', { provider: 'youtube', trackId: 'abcdefghijk', seconds: 42.5 }); const r = await result(S, 30);
+    assert.ok(r && r.ok, JSON.stringify(r)); assert.strictEqual(JSON.stringify(S.opened), JSON.stringify({ videoId: 'abcdefghijk', startSeconds: 42.5 }));
+    send(win, 31, 'openTrack', { provider: 'youtube', trackId: '../../x"><b>', seconds: 1 }); const bad = await result(S, 31);
+    assert.ok(bad && !bad.ok && bad.error === 'bad_track_id', JSON.stringify(bad));
+    send(win, 32, 'openTrack', { provider: 'youtube', trackId: 'abcdefghijk', seconds: -5 }); await result(S, 32); assert.strictEqual(S.opened.startSeconds, 0, 'seconde bornée');
+    ok('YouTube : openTrack lance la vidéo à la bonne seconde, identifiant mal formé refusé'); }
 
   // ── Twitch ──
   { const { S } = build('twitch'); S.live = true; await sleep(1200); const st = lastState(S);

@@ -94,6 +94,8 @@ pub struct Manager {
     pub hotkeys: Arc<crate::hotkeys::HotkeyService>,
     extra_moving: AtomicBool,
     stream_status: Mutex<StreamStatus>,
+    /// Apparence de la page de l'overlay stream, lue par son serveur (mise à jour à chaque changement de réglage).
+    stream_style: crate::stream::SharedStyle,
     /// Spotify officiel (compte relié, lecture par l'API).
     pub spotify: Arc<crate::spotify_api::Link>,
     /// « Écouter avec des amis » (client du serveur relais).
@@ -147,6 +149,7 @@ impl Manager {
             hotkeys: Arc::new(crate::hotkeys::HotkeyService::default()),
             extra_moving: AtomicBool::new(false),
             stream_status: Mutex::new(StreamStatus::Off),
+            stream_style: Default::default(),
             spotify,
             party,
         });
@@ -482,6 +485,7 @@ impl Manager {
         f(&mut after);
         let after = after.sanitized();
         if after != before {
+            *self.stream_style.relock() = after.stream_style.clone();
             *self.settings.relock() = after;
             self.save();
         }
@@ -759,6 +763,7 @@ impl Manager {
         }
 
         // Overlay pour les streams : le serveur local n'existe que si la fonctionnalité est active.
+        *self.stream_style.relock() = s.stream_style.clone();
         let want_stream = flags.running && s.stream_enabled;
         if svc.stream.as_ref().is_some_and(|(p, _)| !want_stream || *p != s.stream_port) {
             let (_, t) = svc.stream.take().unwrap();
@@ -777,7 +782,7 @@ impl Manager {
                     Ok(l) => {
                         let port = l.local_addr().map(|a| a.port()).unwrap_or(s.stream_port);
                         tracing::info!("overlay stream : {} (local uniquement)", crate::stream::url(port));
-                        svc.stream = Some((s.stream_port, tokio::spawn(crate::stream::serve(self.hub.clone(), l))));
+                        svc.stream = Some((s.stream_port, tokio::spawn(crate::stream::serve(self.hub.clone(), l, self.stream_style.clone()))));
                         *self.stream_status.relock() = StreamStatus::On(port);
                     }
                     Err(e) => {

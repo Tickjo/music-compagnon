@@ -46,26 +46,39 @@
 </div>
 <script>
 'use strict';
-// Réglages dans l'adresse : ?cover=0 &lyrics=0 &bar=0 &accent=0 &color=ff8800 &size=1.5 &bg=0.3 &align=right &always=1
+// Réglages : ceux de l'appli (renvoyés par /api/now, appliqués en direct, sans recharger la source dans OBS). L'adresse peut
+// encore les forcer, comme avant : ?cover=0 &lyrics=0 &bar=0 &accent=0 &color=ff8800 &size=1.5 &bg=0.3 &align=right &always=1
 const q = new URLSearchParams(location.search);
-const on = (k, d = true) => (q.has(k) ? !['0', 'false', 'non', 'off'].includes(q.get(k).toLowerCase()) : d);
-const num = (k, d, lo, hi) => { const v = parseFloat(q.get(k)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d; };
+const urlOn = (k) => (q.has(k) ? !['0', 'false', 'non', 'off'].includes(q.get(k).toLowerCase()) : undefined);
+const urlNum = (k, lo, hi) => { const v = parseFloat(q.get(k)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : undefined; };
+const forced = {};
+for (const k of ['cover', 'lyrics', 'bar', 'accent']) { const v = urlOn(k); if (v !== undefined) forced[k] = v; }
+{ const v = urlOn('always'); if (v !== undefined) forced.always = v; }
+{ const v = urlNum('size', 0.4, 4); if (v !== undefined) forced.size = v; }
+{ const v = urlNum('bg', 0, 1); if (v !== undefined) forced.bg = v; }
+if (/^[0-9a-f]{6}$/i.test(q.get('color') || '')) forced.color = '#' + q.get('color');
+if (q.has('align')) forced.align = q.get('align') === 'right' ? 'right' : 'left';
 const root = document.documentElement.style;
-root.setProperty('--scale', num('size', 1, 0.4, 4));
-root.setProperty('--bg', num('bg', 0.55, 0, 1));
-const fixed = /^[0-9a-f]{6}$/i.test(q.get('color') || '') ? '#' + q.get('color') : null;
-if (fixed) root.setProperty('--accent', fixed);
 const cls = document.body.classList;
-if (!on('cover')) cls.add('nocover');
-if (!on('lyrics')) cls.add('nolyrics');
-if (!on('bar')) cls.add('nobar');
-if (q.get('align') === 'right') cls.add('right');
-const useAccent = on('accent') && !fixed;
-const always = on('always', false);
+let useAccent = true, always = false, styleKey = '';
+function applyStyle(server) {
+  const st = Object.assign({ cover: true, lyrics: true, bar: true, accent: true, color: null, size: 1, bg: 0.55, align: 'left', always: false }, server || {}, forced);
+  const key = JSON.stringify(st);
+  if (key === styleKey) return;
+  styleKey = key;
+  root.setProperty('--scale', st.size);
+  root.setProperty('--bg', st.bg);
+  if (/^#[0-9a-f]{6}$/i.test(st.color || '')) root.setProperty('--accent', st.color); else root.setProperty('--accent', '#a238ff');
+  cls.toggle('nocover', !st.cover); cls.toggle('nolyrics', !st.lyrics); cls.toggle('nobar', !st.bar); cls.toggle('right', st.align === 'right');
+  useAccent = st.accent && !/^#[0-9a-f]{6}$/i.test(st.color || '');
+  always = !!st.always;
+}
+applyStyle(null);
 const $ = (id) => document.getElementById(id);
 let cur = null, at = 0;
 
 function show(d) {
+  if (d && d.style) applyStyle(d.style); // une réponse manquante ne change pas l'apparence
   cur = d && d.active ? d : null; at = performance.now();
   $('card').classList.toggle('on', !!cur || always);
   if (!cur) { if (always) { $('title').textContent = 'Music Compagnon'; $('artist').textContent = ''; $('meta').textContent = ''; $('lyric').textContent = ''; $('cover').removeAttribute('src'); } return; }
