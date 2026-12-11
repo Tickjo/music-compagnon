@@ -7,7 +7,8 @@
 - Tableau de bord, en direct : état de la connexion (connecté, reconnexion…, déconnecté), pseudonymes des présents (hôte, hors ligne), nombre de participants, ce que chacun écoute, durée et expiration de la session, arrivées et départs.
 - Fiabilité : reconnexion automatique après une coupure (la place est gardée 45 s), un seul appareil par participant, hôte remplacé automatiquement s'il part, l'hôte peut exclure quelqu'un, session expirée après 2 h sans activité.
 - Sécurité : codes tirés au hasard par le système, tentatives erronées limitées par adresse IP, toutes les données reçues sont revérifiées (pseudonymes, titres, tailles), connexion chiffrée (wss://) obligatoire hors réseau local, jeton secret jamais partagé.
-- Il faut héberger le serveur relais fourni (dossier `relay`, image Docker et guide `relay/DEPLOY.md`, par exemple gratuitement sur Fly.io) et coller son adresse dans l'appli.
+- Il faut héberger le serveur relais fourni (dossier `relay`, image Docker et guide `relay/DEPLOY.md`, gratuit et sans carte bancaire sur Render grâce au fichier `render.yaml`) et coller son adresse dans l'appli.
+- Si le relais est hébergé gratuitement et endormi, l'appli patiente jusqu'à 2 minutes pendant son réveil au lieu d'afficher une erreur ; nouveau réglage `RELAY_PROXY_HOPS` pour lire la bonne adresse IP derrière un proxy.
 
 ## 1.8.2
 - Commandes Deezer (volume surtout) : les ordres de volume ont leur propre file et seul le dernier compte, au lieu d'attendre chacun la fin du précédent derrière lecture / suivant ; la vérification est plus rapide.

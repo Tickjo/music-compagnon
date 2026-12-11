@@ -282,3 +282,42 @@ async fn same_identity_on_a_second_instance_replaces_the_first_and_the_host_can_
     again.party.join(&code);
     until("session disparue", || again.party.view().status == Status::Failed("invalid_code".into())).await;
 }
+
+/// Un hébergeur gratuit endormi répond « 503 » pendant qu'il se réveille : le client patiente au lieu d'abandonner.
+#[tokio::test]
+async fn a_sleeping_free_host_is_waited_for_instead_of_failing() {
+    use tokio::io::AsyncWriteExt;
+    let r = relay(cfg()).await;
+    let target = r.url.trim_start_matches("ws://").to_string();
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://127.0.0.1:{}", l.local_addr().unwrap().port());
+    tokio::spawn(async move {
+        let mut n = 0;
+        loop {
+            let Ok((mut inbound, _)) = l.accept().await else { return };
+            n += 1;
+            if n <= 2 {
+                let _ = inbound.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                continue;
+            }
+            let target = target.clone();
+            tokio::spawn(async move {
+                if let Ok(mut out) = TcpStream::connect(&target).await {
+                    let _ = tokio::io::copy_bidirectional(&mut inbound, &mut out).await;
+                }
+            });
+        }
+    });
+    let a = friend(&url, "Alice", "deezer", 41);
+    a.party.create();
+    until("Alice connectée après le réveil", || a.party.view().status == Status::Connected).await;
+    assert!(a.party.view().code.is_some());
+
+    // Une adresse où personne n'écoute n'est pas un serveur qui dort : l'erreur est immédiate.
+    let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dead_url = format!("ws://127.0.0.1:{}", dead.local_addr().unwrap().port());
+    drop(dead);
+    let b = friend(&dead_url, "Bob", "deezer", 42);
+    b.party.create();
+    until("Bob voit l'erreur tout de suite", || matches!(b.party.view().status, Status::Failed(ref c) if c == "unreachable")).await;
+}

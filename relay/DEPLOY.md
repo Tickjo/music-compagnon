@@ -10,26 +10,42 @@ Un seul relais suffit pour tous tes amis : chacun colle **la même adresse** (`w
 > **Une seule instance.** L'état est en mémoire : ne lance jamais deux copies derrière le même nom (les amis pourraient
 > tomber sur des copies différentes et ne plus se voir).
 
-## Option 1 — Fly.io (gratuit ou quelques centimes par mois, recommandé)
+## Option 1 — Render (gratuit, sans carte bancaire, recommandé)
 
-1. Crée un compte sur <https://fly.io> et installe `flyctl` (<https://fly.io/docs/flyctl/install/>), puis `fly auth login`.
-2. Depuis la **racine du dépôt** :
-   ```bash
-   fly launch --no-deploy --copy-config --config relay/fly.toml --dockerfile relay/Dockerfile
-   ```
-   Choisis un nom d'application unique (il devient l'adresse) et refuse la base de données / Redis.
-3. `fly deploy --config relay/fly.toml`
-4. Ton adresse est `wss://<nom-de-ton-app>.fly.dev`. Vérifie : `https://<nom>.fly.dev/health` doit afficher `ok`.
-5. Colle `wss://<nom>.fly.dev` dans l'appli → « Écouter avec des amis » → « Serveur relais » → « Enregistrer ».
+C'est la seule offre gratuite vérifiée (décembre 2026) qui n'exige ni carte bancaire ni installation, accepte Docker et les WebSockets
+et ne demande rien à tes amis.
 
-Fly.io fournit le chiffrement (TLS) : l'appli exige `wss://` pour tout serveur public.
+1. Mets le dépôt sur ton compte GitHub (un *fork* suffit), puis crée un compte sur <https://render.com> (connexion avec GitHub).
+2. **New → Blueprint**, choisis ce dépôt : Render lit `render.yaml` (Docker, offre *Free*, région Francfort, `/health`) et déploie.
+3. Ton adresse est `https://music-compagnon-relais.onrender.com` (ou le nom proposé si celui-ci est pris). Vérifie que
+   `…/health` affiche `ok`, puis colle **`wss://music-compagnon-relais.onrender.com`** dans l'appli → « Écouter avec des amis » →
+   « Serveur relais » → « Enregistrer ». Tes amis collent la même adresse.
 
-## Option 2 — Railway / Render / tout hébergeur de conteneurs
+À savoir sur l'offre gratuite :
+- **Mise en veille :** sans aucune connexion pendant 15 min, le serveur s'endort et met environ 1 min à se réveiller. L'appli
+  l'attend (le statut reste sur « Connexion… » jusqu'à 2 min). Tant qu'une session est ouverte, l'activité le garde éveillé.
+- **Heures :** 750 h/mois, soit un mois entier pour un seul service. **Trafic :** 5 Go/mois ; une session à 4 amis consomme de
+  l'ordre de 15 Mo par heure (estimation), soit plusieurs centaines d'heures d'écoute par mois.
+- Les sessions sont en mémoire : si le serveur redémarre (mise à jour, veille avec session vide), elles se terminent, comme prévu.
+- **IP des joueurs :** Render ajoute deux entrées à `X-Forwarded-For` (d'après ce que j'ai pu lire, sans pouvoir le vérifier moi-même),
+  d'où `RELAY_PROXY_HOPS=2` dans `render.yaml`. Si des amis reçoivent « trop de tentatives » alors qu'ils n'ont rien fait de mal, essaie
+  `1` ou `3` dans les variables d'environnement du service.
 
-Déploie le dépôt avec le `relay/Dockerfile` (contexte = racine du dépôt). Variables : `PORT` (souvent fournie), `RELAY_TRUST_PROXY=1`.
-L'adresse publique `https://…` devient `wss://…`. Désactive la mise en veille automatique (les sessions sont en mémoire).
+## Option 2 — Ne jamais dormir : Oracle Cloud « Always Free »
 
-## Option 3 — Ton propre serveur (VPS)
+Une petite machine virtuelle gratuite à vie (carte bancaire demandée pour vérifier l'identité, aucun prélèvement), sans mise en veille.
+Inconvénient : l'inscription est plus longue et la région choisie peut manquer de capacité (« Out of host capacity »). Suis l'option 3
+(VPS) sur cette machine, avec Caddy pour le HTTPS. Oracle peut récupérer une machine presque inactive (moins de 20 % d'utilisation
+pendant 7 jours) : le relais en fait partie, garde un œil sur la console.
+
+## Option 2 bis — Fly.io, Railway, Koyeb
+
+Ces offres ne sont plus gratuites sans carte bancaire (Fly.io : 5 $ de crédit par mois avec carte ; Koyeb demande une carte ; Railway
+s'arrête après le crédit d'essai). Si tu en as déjà un, déploie `relay/Dockerfile` (contexte = racine du dépôt) avec `RELAY_TRUST_PROXY=1` ;
+pour Fly.io, `relay/fly.toml` est prêt : `fly launch --no-deploy --copy-config --config relay/fly.toml --dockerfile relay/Dockerfile`
+puis `fly deploy --config relay/fly.toml`. Désactive toute mise en veille automatique.
+
+## Option 3 — Ton propre serveur (VPS ou machine Oracle)
 
 ```bash
 docker build -f relay/Dockerfile -t mc-relay .
@@ -50,6 +66,7 @@ Sans Docker : `cargo build --release -p mc-relay` puis `PORT=8787 RELAY_TRUST_PR
 |---|---|---|
 | `PORT` | `8787` | port d'écoute |
 | `RELAY_TRUST_PROXY` | `0` | `1` derrière un proxy de confiance : l'IP réelle vient de `Fly-Client-IP` / `X-Forwarded-For` (sinon toutes les limites par IP s'appliqueraient au proxy). **Ne l'active que si le relais n'est joignable que par le proxy.** |
+| `RELAY_PROXY_HOPS` | `1` | avec `RELAY_TRUST_PROXY=1` : nombre de proxys de confiance devant le relais ; l'IP du joueur est l'entrée `X-Forwarded-For` située à cette place en partant de la fin (Render : `2`) |
 | `RELAY_MAX_SESSIONS` | `5000` | sessions simultanées maximum |
 
 Limites intégrées : 8 participants par session ; session expirée après 2 h sans activité ou 12 h au total ; place gardée 45 s

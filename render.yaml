@@ -1,0 +1,17 @@
+# Déploiement du relais « Écouter avec des amis » sur Render (offre gratuite, sans carte bancaire) : voir relay/DEPLOY.md.
+services:
+  - type: web
+    name: music-compagnon-relais
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./relay/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: RELAY_TRUST_PROXY
+        value: "1"
+      # Render ajoute 2 entrées à X-Forwarded-For (Cloudflare puis lui-même) : l'IP du joueur est la 2e en partant de la fin.
+      - key: RELAY_PROXY_HOPS
+        value: "2"

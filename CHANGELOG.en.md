@@ -7,7 +7,8 @@
 - Live on the dashboard: connection state (connected, reconnecting…, disconnected), nicknames present (host, offline), number of participants, what everyone is listening to, session age and expiry, joins and leaves.
 - Reliability: automatic reconnection after a drop (the seat is kept for 45 s), one device per participant, host replaced automatically if they leave, the host can remove someone, session expires after 2 h of inactivity.
 - Security: codes drawn randomly by the system, wrong attempts limited per IP address, all received data re-validated (nicknames, tracks, sizes), encrypted connection (wss://) required outside the local network, secret token never shared.
-- The relay server provided must be hosted (the `relay` folder, Docker image and `relay/DEPLOY.md` guide, for example free on Fly.io) and its address pasted in the app.
+- The relay server provided must be hosted (the `relay` folder, Docker image and `relay/DEPLOY.md` guide, free with no credit card on Render thanks to the `render.yaml` file) and its address pasted in the app.
+- If the relay is hosted for free and asleep, the app waits up to 2 minutes while it wakes up instead of showing an error; new `RELAY_PROXY_HOPS` setting to read the right IP address behind a proxy.
 
 ## 1.8.2
 - Deezer commands (volume especially): volume orders now have their own queue and only the latest one counts, instead of each waiting for the previous one behind play / next; the check is faster.

@@ -56,6 +56,9 @@ pub struct Config {
     pub max_conns_total: usize,
     /// Derrière un proxy de confiance (Fly.io, Railway, nginx…), l'IP réelle est lue dans `Fly-Client-IP` / `X-Forwarded-For`.
     pub trust_proxy: bool,
+    /// Nombre de proxys de confiance devant le relais (avec `trust_proxy`) : l'IP du joueur est l'entrée `X-Forwarded-For` située
+    /// `proxy_hops` places avant la fin (1 = la dernière). Render ajoute deux entrées (Cloudflare puis lui-même) : 2.
+    pub proxy_hops: usize,
     /// Messages par seconde acceptés par connexion (rafale de 4×).
     pub msgs_per_sec: f64,
 }
@@ -76,6 +79,7 @@ impl Default for Config {
             max_conns_per_ip: 20,
             max_conns_total: 2000,
             trust_proxy: false,
+            proxy_hops: 1,
             msgs_per_sec: 5.0,
         }
     }
@@ -494,12 +498,13 @@ async fn connection(sh: Arc<Shared>, mut stream: TcpStream, peer: IpAddr) {
         Ok(false) => {}
     }
     let mut real_ip = peer;
-    let trust = sh.cfg.trust_proxy;
+    let (trust, hops) = (sh.cfg.trust_proxy, sh.cfg.proxy_hops.max(1));
     let cb = |req: &Request, resp: Response| {
         if trust {
             let h = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-            // Fly-Client-IP ne peut pas être forgé par le client ; pour X-Forwarded-For on prend la DERNIÈRE entrée (celle du proxy)
-            let ip = h("fly-client-ip").or_else(|| h("x-forwarded-for").and_then(|v| v.rsplit(',').next().map(|s| s.trim().to_string())));
+            // Fly-Client-IP ne peut pas être forgé par le client ; pour X-Forwarded-For on compte depuis la FIN (les entrées de gauche
+            // peuvent être inventées par le client), en sautant les `hops - 1` proxys de confiance situés après le joueur.
+            let ip = h("fly-client-ip").or_else(|| h("x-forwarded-for").and_then(|v| client_from_xff(&v, hops)));
             if let Some(ip) = ip.and_then(|s| s.parse::<IpAddr>().ok()) {
                 real_ip = ip;
             }
@@ -629,3 +634,22 @@ pub async fn serve(listener: TcpListener, cfg: Config, mut stop: watch::Receiver
     reaper.abort();
 }
 
+
+/// Entrée `X-Forwarded-For` du joueur, comptée depuis la fin (`hops` = 1 : la dernière). Trop peu d'entrées : la première.
+fn client_from_xff(header: &str, hops: usize) -> Option<String> {
+    let parts: Vec<&str> = header.split(',').map(str::trim).collect();
+    let i = parts.len().saturating_sub(hops.max(1));
+    parts.get(i).map(|s| s.to_string())
+}
+
+#[cfg(test)]
+mod xff_tests {
+    use super::client_from_xff;
+
+    #[test]
+    fn counts_from_the_end_so_forged_entries_are_ignored() {
+        assert_eq!(client_from_xff("6.6.6.6, 1.2.3.4, 10.0.0.1", 2).as_deref(), Some("1.2.3.4"));
+        assert_eq!(client_from_xff("6.6.6.6, 1.2.3.4", 1).as_deref(), Some("1.2.3.4"));
+        assert_eq!(client_from_xff("1.2.3.4", 3).as_deref(), Some("1.2.3.4"));
+    }
+}

@@ -29,6 +29,9 @@ pub const DEFAULT_RELAY: &str = "";
 
 /// Tentatives de reconnexion avant d'abandonner (≈ 2,5 minutes ; le serveur garde la place 45 s, au-delà on revient en simple invité).
 const MAX_RECONNECTS: u32 = 12;
+/// Délai d'une tentative de connexion au relais, et nombre de tentatives tant qu'il se réveille (≈ 10 × 13 s ≈ 2 min).
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const WAKE_TRIES: u32 = 9;
 
 // ---------- identité locale (jamais envoyée en clair aux autres) ----------
 
@@ -524,6 +527,7 @@ impl Party {
             Goal::Create => None,
         };
         let mut attempt = 0u32;
+        let mut wakes = 0u32;
         loop {
             if *stop.borrow() || !self.current(run) {
                 return;
@@ -540,16 +544,29 @@ impl Party {
                 let wait = Duration::from_secs((1u64 << attempt.min(4)).min(15));
                 tokio::select! { _ = tokio::time::sleep(wait) => {}, _ = stop.changed() => return }
             }
-            let ws = match tokio::time::timeout(Duration::from_secs(10), connect_async(url.as_str())).await {
+            let ws = match tokio::time::timeout(CONNECT_TIMEOUT, connect_async(url.as_str())).await {
                 Ok(Ok((ws, _))) => ws,
-                _ => {
+                failure => {
+                    // Un hébergeur gratuit endort le relais après quelques minutes sans activité et met jusqu'à ~1 min à le
+                    // réveiller : il répond alors par une erreur HTTP ou ne répond pas. On patiente (statut « Connexion… »)
+                    // au lieu d'abandonner. Une adresse introuvable ou un refus de connexion échouent tout de suite.
+                    let waking = !matches!(failure, Ok(Err(ref e)) if !matches!(e, tokio_tungstenite::tungstenite::Error::Http(_)));
                     if code.is_none() && attempt == 0 {
-                        return self.end(run, Some("unreachable"));
+                        if !waking {
+                            return self.end(run, Some("unreachable"));
+                        }
+                        wakes += 1;
+                        if wakes > WAKE_TRIES {
+                            return self.end(run, Some("unreachable"));
+                        }
+                        tokio::select! { _ = tokio::time::sleep(Duration::from_secs(3)) => {}, _ = stop.changed() => return }
+                        continue;
                     }
                     attempt += 1;
                     continue;
                 }
             };
+            wakes = 0;
             let (mut sink, mut stream) = ws.split();
             let hello = match &code {
                 None => json!({"t": "create", "token": id.token, "name": id.name, "platform": id.platform}),
