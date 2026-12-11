@@ -9,6 +9,7 @@
 - Security: codes drawn randomly by the system, wrong attempts limited per IP address, all received data re-validated (nicknames, tracks, sizes), encrypted connection (wss://) required outside the local network, secret token never shared.
 - The relay server provided must be hosted (the `relay` folder, Docker image and `relay/DEPLOY.md` guide, free with no credit card on Render thanks to the `render.yaml` file) and its address pasted in the app.
 - If the relay is hosted for free and asleep, the app waits up to 2 minutes while it wakes up instead of showing an error; new `RELAY_PROXY_HOPS` setting to read the right IP address behind a proxy.
+- The project's public relay is preset: nothing to enter to play with friends (the address can be changed under "Relay server").
 
 ## 1.8.2
 - Deezer commands (volume especially): volume orders now have their own queue and only the latest one counts, instead of each waiting for the previous one behind play / next; the check is faster.

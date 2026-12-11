@@ -212,7 +212,7 @@ impl GuiApp {
             ui.label(RichText::new(crate::i18n::tr("Serveur relais")).color(TEXT_DIM));
             let relay = self.extras.party.relay.get_or_insert_with(|| v.identity.relay.clone());
             ui.horizontal(|ui| {
-                ui.add_enabled(idle, egui::TextEdit::singleline(relay).hint_text("wss://mon-relais.fly.dev").desired_width(300.0).char_limit(200));
+                ui.add_enabled(idle, egui::TextEdit::singleline(relay).hint_text("wss://mon-relais.onrender.com").desired_width(300.0).char_limit(200));
                 if ui.add_enabled(idle, egui::Button::new(crate::i18n::tr("Enregistrer"))).clicked() {
                     self.extras.party.form_error = self.mgr.party.set_relay(relay).err();
                     if self.extras.party.form_error.is_none() {

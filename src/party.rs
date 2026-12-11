@@ -24,8 +24,9 @@ use tokio::runtime::Handle;
 use tokio::sync::watch;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
-/// Pas de serveur par défaut : l'adresse est un réglage (voir `relay/DEPLOY.md`). Surchargeable par `MC_RELAY_URL` (essais).
-pub const DEFAULT_RELAY: &str = "";
+/// Relais public hébergé par le projet (Render, offre gratuite : voir `relay/DEPLOY.md`). Chacun peut en saisir un autre dans les
+/// réglages ; `MC_RELAY_URL` le remplace (essais).
+pub const DEFAULT_RELAY: &str = "wss://music-compagnon-relais.onrender.com";
 
 /// Tentatives de reconnexion avant d'abandonner (≈ 2,5 minutes ; le serveur garde la place 45 s, au-delà on revient en simple invité).
 const MAX_RECONNECTS: u32 = 12;

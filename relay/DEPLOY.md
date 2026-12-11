@@ -21,6 +21,9 @@ et ne demande rien à tes amis.
    `…/health` affiche `ok`, puis colle **`wss://music-compagnon-relais.onrender.com`** dans l'appli → « Écouter avec des amis » →
    « Serveur relais » → « Enregistrer ». Tes amis collent la même adresse.
 
+L'appli est préréglée sur `wss://music-compagnon-relais.onrender.com` (constante `DEFAULT_RELAY` dans `src/party.rs`) : si tu
+héberges ton propre relais sous un autre nom, change-la ou saisis ton adresse dans l'appli.
+
 À savoir sur l'offre gratuite :
 - **Mise en veille :** sans aucune connexion pendant 15 min, le serveur s'endort et met environ 1 min à se réveiller. L'appli
   l'attend (le statut reste sur « Connexion… » jusqu'à 2 min). Tant qu'une session est ouverte, l'activité le garde éveillé.
