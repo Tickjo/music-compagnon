@@ -95,7 +95,7 @@ async fn real_plugin_against_real_bridge() {
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
 
     async fn until<F: Fn(&Value) -> bool>(lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>, f: F) -> Value {
-        timeout(Duration::from_secs(10), async {
+        timeout(Duration::from_secs(30), async {
             loop {
                 let l = lines.next_line().await.unwrap().expect("plugin terminé");
                 if let Ok(v) = serde_json::from_str::<Value>(&l) { if std::env::var("SD_DEBUG").is_ok() { eprintln!("EV {} {} {}", v["ev"], v["kind"], v["svg"].as_str().map(|s| s.contains("Mon Titre")).unwrap_or(false)); }

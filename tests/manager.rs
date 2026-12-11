@@ -835,7 +835,8 @@ async fn hotkeys_are_empty_by_default_persist_and_act() {
     assert!(e.mgr.hub.volume_flash());
     e.mgr.set_hotkey_volume_step(10);
     hotkeys::perform(&e.mgr, "volume_down").unwrap();
-    assert_eq!(next_cmd(&mut ext).await["value"].as_f64(), Some(0.4));
+    // l'état affiché dit encore 0,5 : le pas part de la cible demandée juste avant (0,55), il s'additionne
+    assert_eq!(next_cmd(&mut ext).await["value"].as_f64(), Some(0.45));
 
     // avance de 10 s ; lecture/pause explicite
     hotkeys::perform(&e.mgr, "seek_forward").unwrap();
