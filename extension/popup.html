@@ -8,6 +8,11 @@
   button { margin-top: 10px; padding: 6px 12px; border: 0; border-radius: 6px; background: #a238ff; color: #fff; cursor: pointer; }
   button.sec { background: #2a2a36; margin-left: 6px; }
   .row { display: flex; justify-content: space-between; margin: 4px 0; }
+  #party { margin-top: 12px; padding-top: 10px; border-top: 1px solid #2a2a36; }
+  #party h2 { font-size: 13px; margin: 0 0 6px; }
+  .who { margin: 3px 0; display: flex; justify-content: space-between; gap: 8px; }
+  .who .t { color: #9a9aa8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+  .off { opacity: .5; }
   .ok { color: #5bd68a; } .ko { color: #ff7b7b; } .mut { color: #9a9aa8; }
 </style></head>
 <body>
@@ -17,6 +22,15 @@
   <div class="row"><span id="tablbl">Onglet</span><span id="tab" class="mut">…</span></div>
   <div class="row"><span>Script de page</span><span id="hook" class="mut">…</span></div>
   <div class="row"><span>Lecture</span><span id="track" class="mut">…</span></div>
+  <div id="party" hidden>
+    <h2>Écoute en groupe</h2>
+    <div class="row"><span>État</span><span id="pstate" class="mut">…</span></div>
+    <div class="row"><span>Code</span><span id="pcode" class="mut">…</span></div>
+    <div class="row"><span>Contrôle</span><span id="pmode" class="mut">…</span></div>
+    <div class="row"><span>Participants</span><span id="pcount" class="mut">…</span></div>
+    <div class="row"><span>Session</span><span id="psess" class="mut">…</span></div>
+    <div id="pwho"></div>
+  </div>
   <label for="token">Jeton Music Compagnon</label>
   <input id="token" type="password" placeholder="Coller le jeton (Music Compagnon → Paramètres)" autocomplete="off">
   <label for="port">Port</label>

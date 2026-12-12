@@ -197,6 +197,8 @@ struct Inner {
     platform: Platform,
     srcs: HashMap<Platform, Src>,
     last_state: Option<Value>,
+    /// Dernier message `party` (écoute avec des amis) envoyé aux extensions : rejoué à chaque nouvelle extension, et pas renvoyé s'il n'a pas changé.
+    party_info: Option<String>,
     last_state_at: Option<std::time::Instant>,
     /// Playlists / titres demandés par l'interface (panneau Playlists de l'overlay) et résultats de ses commandes.
     gui_playlists: Option<Value>,
@@ -339,6 +341,18 @@ impl Hub {
 
     fn platforms_msg(g: &Inner) -> String {
         json!({ "type": "platforms", "platforms": g.active.iter().map(|p| p.id()).collect::<Vec<_>>() }).to_string()
+    }
+
+    /// Suivi de l'écoute en groupe pour le menu de l'extension (message `{"type":"party",…}` déjà construit).
+    pub fn set_party_info(&self, msg: String) {
+        let mut g = self.inner.relock();
+        if g.party_info.as_deref() == Some(msg.as_str()) {
+            return;
+        }
+        for tx in g.exts.values() {
+            let _ = tx.send(Out::Text(msg.clone()));
+        }
+        g.party_info = Some(msg);
     }
 
     /// Plateforme SOURCE en cours.
@@ -498,6 +512,9 @@ impl Hub {
             Role::Extension => {
                 let _ = tx.send(Out::Text(Self::platform_msg(&g)));
                 let _ = tx.send(Out::Text(Self::platforms_msg(&g)));
+                if let Some(p) = &g.party_info {
+                    let _ = tx.send(Out::Text(p.clone()));
+                }
                 g.exts.insert(id, tx);
                 self.broadcast_status(&g);
             }

@@ -435,3 +435,36 @@ async fn a_refusal_is_delivered_even_if_the_client_keeps_sending() {
         assert_eq!(c.until("error").await["code"], "name_taken", "tour {round}");
     }
 }
+
+/// Mode « tous contrôlent » : n'importe quel participant publie la synchro, tout le monde la reçoit dans le même ordre (l'auteur
+/// aussi), un nouvel arrivant reçoit la dernière, et seul l'hôte change de mode.
+#[tokio::test]
+async fn in_all_mode_everyone_can_sync_and_only_the_host_changes_the_mode() {
+    let s = start(fast()).await;
+    let mut host = Client::connect(&s).await;
+    host.send(json!({"t":"create","token":token(1),"name":"Alice","platform":"deezer","mode":"all"})).await;
+    let w = host.recv().await;
+    assert_eq!((w["t"].as_str(), w["mode"].as_str()), (Some("welcome"), Some("all")), "{w}");
+    let code = w["code"].as_str().unwrap().to_string();
+    let (mut bob, w) = Client::join(&s, 2, "Bob", &code).await;
+    assert_eq!(w["mode"], "all");
+
+    let track = json!({"title":"T","artist":"A","provider":"deezer"});
+    bob.send(json!({"t":"sync","track":track,"playing":true,"pos":12})).await;
+    let (to_host, echo) = (host.until("sync").await, bob.until("sync").await);
+    assert_eq!((to_host["from"].as_u64(), to_host["pos"].as_f64()), (Some(2), Some(12.0)));
+    assert_eq!(echo["from"].as_u64(), Some(2), "l'auteur reçoit aussi sa synchro");
+
+    let (_, w) = Client::join(&s, 3, "Cy", &code).await;
+    assert_eq!((w["sync"]["from"].as_u64(), w["sync"]["playing"].as_bool()), (Some(2), Some(true)), "le nouvel arrivant reçoit la dernière synchro, de son auteur");
+
+    bob.send(json!({"t":"mode","mode":"host"})).await;
+    assert_eq!(bob.until("error").await["code"], "not_host");
+    host.send(json!({"t":"mode","mode":"banane"})).await;
+    assert_eq!(host.until("error").await["code"], "bad_message");
+    host.send(json!({"t":"mode","mode":"host"})).await;
+    assert_eq!(host.until("mode").await["mode"], "host");
+    assert_eq!(bob.until("mode").await["mode"], "host");
+    bob.send(json!({"t":"sync","track":track,"playing":false,"pos":1})).await;
+    assert_eq!(bob.until("error").await["code"], "not_host", "retour au mode hôte : seul l'hôte publie");
+}

@@ -1,7 +1,7 @@
 // Test de la sélection par plateforme de background.js (faux chrome / faux WebSocket) : node tests/background.test.js
 'use strict';
 const vm = require('vm'), fs = require('fs'), path = require('path'), assert = require('assert');
-const sent = [], sockets = [], toTabs = [], created = []; let onMsg, onRemoved, onFocus, onActivated; let fg = null;
+const sent = [], sockets = [], toTabs = [], created = [], updated = []; let queried = []; let onMsg, onRemoved, onFocus, onActivated; let fg = null;
 class WS { constructor() { this.readyState = 0; sockets.push(this); setTimeout(() => { this.readyState = 1; this.onopen && this.onopen(); }, 0); } send(d) { sent.push(JSON.parse(d)); } close() {} }
 WS.OPEN = 1; WS.CONNECTING = 0;
 const chrome = {
@@ -9,9 +9,9 @@ const chrome = {
   alarms: { create() {}, onAlarm: { addListener() {} } },
   runtime: { onMessage: { addListener: (f) => { onMsg = f; } }, onStartup: { addListener() {} }, onInstalled: { addListener() {} }, getManifest: () => ({ version: '1.9.0' }) },
   windows: { getLastFocused: async () => ({ state: 'normal', tabs: fg === null ? [] : [{ id: fg, active: true }, { id: 999, active: false }] }), onFocusChanged: { addListener: (f) => { onFocus = f; } } },
-  tabs: { onActivated: { addListener: (f) => { onActivated = f; } }, onRemoved: { addListener: (f) => { onRemoved = f; } }, sendMessage: async (id, m) => { toTabs.push([id, m]); }, create: async (o) => { created.push(o); } },
+  tabs: { onActivated: { addListener: (f) => { onActivated = f; } }, onRemoved: { addListener: (f) => { onRemoved = f; } }, sendMessage: async (id, m) => { toTabs.push([id, m]); }, query: async () => queried, update: async (id, o) => { updated.push([id, o]); }, create: async (o) => { created.push(o); } },
 };
-const sb = { chrome, WebSocket: WS, setTimeout, clearTimeout, console, JSON, Date, Map, Math, Number };
+const sb = { chrome, WebSocket: WS, setTimeout, clearTimeout, console, JSON, Date, Map, Math, Number, URL };
 vm.createContext(sb);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'background.js'), 'utf8') + '\n;this.__t={onBridgeMessage,getStatus:()=>currentState()};', sb);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -103,6 +103,45 @@ const states = () => sent.filter((m) => m.type === 'state');
     assert.strictEqual(sent.at(-1).error, 'no_youtube_tab');
     console.log('  ok 9b - openTrack sans onglet YouTube : nouvel onglet à la bonne seconde ; identifiant invalide refusé');
   }
+  // Même demande reçue plusieurs fois (relances de l'application pendant le chargement) : UN seul onglet ouvert
+  {
+    const n = created.length;
+    sb.__t.onBridgeMessage({ type: 'cmd', id: 50, action: 'openTrack', provider: 'youtube', trackId: 'abcdefghijk', seconds: 0 });
+    sb.__t.onBridgeMessage({ type: 'cmd', id: 51, action: 'openTrack', provider: 'youtube', trackId: 'abcdefghijk', seconds: 3 });
+    await sleep(2800);
+    assert.strictEqual(created.length, n + 1, 'une seule ouverture pour deux demandes identiques');
+    assert.strictEqual(sent.filter((m) => m.type === 'result' && (m.id === 50 || m.id === 51) && m.ok).length, 2, 'les deux demandes reçoivent une réponse');
+    console.log('  ok 9c - demande d\'ouverture répétée : un seul onglet');
+  }
+  // Un onglet YouTube sur l'ACCUEIL est réutilisé ; une vidéo en cours de lecture n'est jamais remplacée
+  {
+    const n = created.length;
+    queried = [{ id: 70, url: 'https://www.youtube.com/watch?v=zzzzzzzzzzz' }, { id: 71, url: 'https://www.youtube.com/' }];
+    sb.__t.onBridgeMessage({ type: 'cmd', id: 52, action: 'openTrack', provider: 'youtube', trackId: 'bcdefghijkl', seconds: 5 });
+    await sleep(2800);
+    assert.strictEqual(created.length, n, 'pas de nouvel onglet : l\'accueil est réutilisé');
+    assert.strictEqual(JSON.stringify(updated.at(-1)), JSON.stringify([71, { url: 'https://www.youtube.com/watch?v=bcdefghijkl&t=5s', active: true }]));
+    updated.length = 0;
+    queried = [{ id: 70, url: 'https://www.youtube.com/watch?v=zzzzzzzzzzz' }];
+    sb.__t.onBridgeMessage({ type: 'cmd', id: 53, action: 'openTrack', provider: 'youtube', trackId: 'cdefghijklm', seconds: 0 });
+    await sleep(2800);
+    assert.strictEqual(updated.length, 0, 'la vidéo regardée dans l\'autre onglet n\'est pas remplacée');
+    assert.strictEqual(created.length, n + 1);
+    queried = [];
+    console.log('  ok 9d - accueil YouTube réutilisé, vidéo en cours jamais remplacée');
+  }
+  // Suivi de l'écoute en groupe pour le menu de l'extension
+  {
+    sb.__t.onBridgeMessage({ type: 'party', active: true, status: 'connected', code: 'ABCD-EFGH', count: 2, max: 8, mode: 'all', members: [] });
+    let st = null; onMsg({ type: 'getStatus' }, {}, (r) => { st = r; });
+    await sleep(20);
+    assert.strictEqual(st.party.count, 2); assert.strictEqual(st.party.mode, 'all');
+    sb.__t.onBridgeMessage({ type: 'party', active: false });
+    st = null; onMsg({ type: 'getStatus' }, {}, (r) => { st = r; });
+    await sleep(20);
+    assert.strictEqual(st.party, null);
+    console.log('  ok 9e - suivi de session transmis au menu, effacé en fin de session');
+  }
   // Deux fenêtres YouTube qui jouent : seule celle du premier plan est relayée (pas de bascule en boucle)
   {
     sb.__t.onBridgeMessage({ type: 'platforms', platforms: ['youtube'] });
@@ -122,5 +161,5 @@ const states = () => sent.filter((m) => m.type === 'state');
     assert.strictEqual(states().at(-1).state.title, 'FenB2');
     console.log('  ok 10 - deux fenêtres YouTube : celle du premier plan l\'emporte, pas de bascule en boucle');
   }
-  console.log('\nbackground.js : 10 groupes OK'); process.exit(0);
+  console.log('\nbackground.js : 13 groupes OK'); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

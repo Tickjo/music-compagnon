@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::config::Platform;
-use crate::party::{Happening, PartyView, Status, error_text};
+use crate::party::{Happening, Mode, PartyView, Status, error_text};
 
 /// Champs de saisie de la page (ce qui n'est pas encore validé).
 #[derive(Default)]
@@ -13,6 +13,8 @@ pub struct PartyForm {
     relay: Option<String>,
     /// Message d'erreur de la dernière saisie refusée (pseudonyme, adresse).
     form_error: Option<&'static str>,
+    /// Mode choisi pour la prochaine session créée : tous les participants contrôlent la lecture.
+    create_all: bool,
 }
 
 fn status_chip(st: &Status) -> (Color32, String) {
@@ -116,6 +118,7 @@ impl GuiApp {
         if let Some(h) = v.peers.iter().find(|p| p.host) {
             info.push(crate::i18n::tr(&format!("Hôte : {}", h.name)));
         }
+        info.push(crate::i18n::tr(if v.mode == Mode::All { "Contrôle : tout le monde" } else { "Contrôle : l'hôte seul" }));
         if let Some(s) = v.since {
             info.push(crate::i18n::tr(&format!("Session ouverte depuis {}", mins(now.saturating_duration_since(s).as_secs()))));
         }
@@ -126,7 +129,7 @@ impl GuiApp {
             ui.label(RichText::new(info.join("  ·  ")).size(12.5).color(TEXT_DIM));
         }
         if let Some(r) = &v.remote
-            && !v.is_host()
+            && (!v.is_host() || v.mode == Mode::All)
         {
             let line = if r.track.artist.is_empty() { r.track.title.clone() } else { format!("{} — {}", r.track.title, r.track.artist) };
             ui.label(
@@ -265,7 +268,18 @@ impl GuiApp {
                     ui.label(RichText::new(crate::i18n::tr("Donne ce code à tes amis : ils le saisissent dans « Rejoindre une session ».")).size(12.5).color(TEXT_DIM));
                 }
                 self.party_live_info(ui, &v, true);
-                if !v.is_host() && v.status == Status::Connected {
+                if v.is_host() && v.status == Status::Connected {
+                    ui.horizontal(|ui| {
+                        ui.label(crate::i18n::tr("Qui contrôle la lecture :"));
+                        let mut all = v.mode == Mode::All;
+                        let a = ui.selectable_value(&mut all, false, crate::i18n::tr("L'hôte seul")).clicked();
+                        let b = ui.selectable_value(&mut all, true, crate::i18n::tr("Tout le monde")).clicked();
+                        if a || b {
+                            self.mgr.party.set_mode(if all { Mode::All } else { Mode::Host });
+                        }
+                    });
+                }
+                if (!v.is_host() || v.mode == Mode::All) && v.status == Status::Connected {
                     let mut follow = v.follow;
                     if ui.checkbox(&mut follow, crate::i18n::tr("Suivre l'hôte automatiquement")).on_hover_text(crate::i18n::tr("Décoche pour écouter autre chose sans quitter la session.")).changed() {
                         self.mgr.party.set_follow(follow);
@@ -279,8 +293,15 @@ impl GuiApp {
                 ui.add_space(6.0);
                 let ready = !v.identity.name.is_empty() && !v.identity.relay.is_empty();
                 ui.horizontal(|ui| {
+                    ui.label(crate::i18n::tr("Qui contrôle la lecture :"));
+                    ui.selectable_value(&mut self.extras.party.create_all, false, crate::i18n::tr("L'hôte seul"));
+                    ui.selectable_value(&mut self.extras.party.create_all, true, crate::i18n::tr("Tout le monde"))
+                        .on_hover_text(crate::i18n::tr("Chaque participant peut mettre en pause, avancer ou changer de titre pour tout le monde."));
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
                     if ui.add_enabled(ready, egui::Button::new(RichText::new(crate::i18n::tr("Créer une session")).strong()).min_size(Vec2::new(160.0, 32.0))).clicked() {
-                        self.mgr.party.create();
+                        self.mgr.party.create_with(if self.extras.party.create_all { Mode::All } else { Mode::Host });
                     }
                     if !ready {
                         ui.label(RichText::new(crate::i18n::tr("Choisis d'abord un pseudonyme et renseigne le serveur.")).size(12.5).color(TEXT_DIM));

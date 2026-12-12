@@ -20,7 +20,34 @@ async function refresh() {
   if (!st) set($('hook'), '—', 'mut');
   else if (st.hook === s.extVersion) set($('hook'), 'à jour (v' + st.hook + ')', 'ok');
   else set($('hook'), 'ANCIEN : actualise l\'onglet (F5)', 'ko');
+  renderParty(s.party);
   if (st && st.title) set($('track'), `${st.playing ? '▶' : '⏸'} ${st.title}`.slice(0, 32), 'ok'); else set($('track'), '—', 'mut');
+}
+
+const PSTATE = { connected: ['connecté', 'ok'], connecting: ['connexion…', 'mut'], reconnecting: ['reconnexion…', 'ko'], failed: ['échec', 'ko'] };
+
+function renderParty(p) {
+  $('party').hidden = !p;
+  if (!p) return;
+  const [txt, cls] = PSTATE[p.status] || ['—', 'mut'];
+  set($('pstate'), txt, cls);
+  set($('pcode'), p.code || '—', p.code ? 'ok' : 'mut');
+  set($('pmode'), p.mode === 'all' ? 'tout le monde' : 'l\'hôte seul', 'mut');
+  set($('pcount'), `${p.count}/${p.max}`, 'ok');
+  set($('psess'), p.session ? `${p.session.playing ? '▶' : '⏸'} ${p.session.label}`.slice(0, 32) : '—', p.session ? 'ok' : 'mut');
+  const box = $('pwho');
+  box.textContent = '';
+  for (const m of p.members || []) {
+    const row = document.createElement('div');
+    row.className = 'who' + (m.online ? '' : ' off');
+    const name = document.createElement('span');
+    name.textContent = `${m.host ? '★ ' : ''}${m.name}${m.you ? ' (toi)' : ''}`;
+    const t = document.createElement('span');
+    t.className = 't';
+    t.textContent = m.track ? `${m.track.playing ? '▶' : '⏸'} ${m.track.label}` : (m.online ? '' : 'hors ligne');
+    row.append(name, t);
+    box.append(row);
+  }
 }
 
 $('save').onclick = async () => {

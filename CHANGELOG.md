@@ -1,5 +1,11 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.11.0
+- « Écouter avec des amis » : nouveau choix **Qui contrôle la lecture** — « L'hôte seul » (comme avant) ou « Tout le monde » : chaque participant peut alors mettre en pause, reprendre, avancer ou changer de titre pour tout le monde. Le mode se choisit à la création de la session et l'hôte peut le changer à tout moment ; il est affiché sur le tableau de bord et dans la page. Un geste de l'un n'est jamais renvoyé en écho à celui qui l'a fait.
+- YouTube : une vidéo que tu regardes déjà n'est plus remplacée par celle de la session (le titre à ouvrir s'affiche à la place) ; la vidéo de la session ne remplace qu'un onglet YouTube resté sur l'**accueil**.
+- Correction : la vidéo de la session ne s'ouvre plus en **double** quand aucun onglet YouTube n'est ouvert.
+- Extension : le menu de l'extension affiche maintenant un suivi de l'écoute en groupe (état, code, mode, participants et ce qu'ils écoutent). L'extension passe en 1.13.0 : recharge-la après la mise à jour.
+
 ## 1.10.0
 - « Écouter avec des amis » : le titre de l'hôte est maintenant lancé automatiquement aussi sur **YouTube** (la vidéo s'ouvre à la bonne seconde, dans l'onglet YouTube déjà ouvert ou dans un nouvel onglet) et sur **Spotify** (par ton compte Spotify relié, Premium requis : réglage « Spotify officiel »). Sans compte Spotify relié, ou si tu n'es pas sur la même plateforme que l'hôte, un bouton « Ouvrir sur ma plateforme » ouvre la page du titre ou une recherche ; dès que tu lances le titre, la pause / lecture et la position se calent.
 - Les identifiants de titres reçus des autres sont vérifiés plateforme par plateforme (11 signes pour YouTube, 22 pour Spotify, des chiffres pour Deezer) avant d'être utilisés ; le navigateur n'ouvre que des adresses https de Deezer, Spotify et YouTube.

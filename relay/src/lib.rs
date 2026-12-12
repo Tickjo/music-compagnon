@@ -9,7 +9,8 @@
 //! * identité d'un participant = jeton secret tiré par son appli, jamais renvoyé aux autres ni conservé en clair (empreinte SHA-256) ;
 //! * un même jeton ne peut avoir qu'une connexion : la plus récente remplace l'ancienne (pas de doublon), un pseudo est unique ;
 //! * toutes les entrées sont revérifiées (taille, types, longueurs, caractères), aucune n'est jamais interprétée comme du code ;
-//! * seul l'hôte peut piloter la synchronisation ou exclure quelqu'un ; limites de débit par connexion, par IP et globales ;
+//! * seul l'hôte peut exclure quelqu'un (et choisir le mode) ; en mode « hôte seul » lui seul pilote la synchronisation, en mode « tout le monde » chacun le peut ;
+//!   limites de débit par connexion, par IP et globales ;
 //! * déconnexion brutale : le participant garde sa place pendant un délai de grâce ; session expirée après inactivité / durée max.
 
 #![allow(clippy::result_large_err)] // le type de retour du rappel de poignée de main est imposé par tokio-tungstenite
@@ -103,6 +104,8 @@ struct Member {
 }
 
 struct SyncState {
+    /// Qui l'a publiée (l'hôte, ou n'importe quel participant en mode « tous contrôlent »).
+    from: u32,
     track: Track,
     playing: bool,
     pos: f64,
@@ -116,6 +119,8 @@ struct Session {
     created: Instant,
     last_active: Instant,
     sync: Option<SyncState>,
+    /// Mode « tous contrôlent » : chaque participant peut publier la synchro (sinon seul l'hôte).
+    all: bool,
 }
 
 #[derive(Default)]
@@ -190,6 +195,10 @@ impl Session {
         }
     }
 
+    fn mode(&self) -> &'static str {
+        if self.all { "all" } else { "host" }
+    }
+
     fn broadcast_members(&self) {
         self.broadcast(&json!({"t": "members", "host": self.host, "members": self.members_json()}), None);
     }
@@ -201,18 +210,20 @@ impl Session {
         }
         if let Some(m) = self.members.iter().find(|m| m.conn.is_some()).or(self.members.first()) {
             self.host = m.id;
-            self.sync = None; // l'ancienne synchro venait de l'ancien hôte
+            if !self.all {
+                self.sync = None; // l'ancienne synchro venait de l'ancien hôte (en mode « tous », elle reste valable)
+            }
         }
     }
 
     fn welcome(&self, code: &str, you: u32, cfg: &Config) -> Value {
         let now = Instant::now();
         json!({
-            "t": "welcome", "code": code, "you": you, "host": self.host, "members": self.members_json(),
+            "t": "welcome", "code": code, "you": you, "host": self.host, "mode": self.mode(), "members": self.members_json(),
             "max_members": cfg.max_members,
             "created_ago_s": now.saturating_duration_since(self.created).as_secs(),
             "expires_in_s": cfg.max_life.saturating_sub(now.saturating_duration_since(self.created)).min(cfg.idle_ttl.saturating_sub(now.saturating_duration_since(self.last_active))).as_secs(),
-            "sync": self.sync.as_ref().map(|s| json!({"from": self.host, "track": s.track.to_json(), "playing": s.playing, "pos": s.pos, "age_ms": now.saturating_duration_since(s.at).as_millis() as u64})),
+            "sync": self.sync.as_ref().map(|s| json!({"from": s.from, "track": s.track.to_json(), "playing": s.playing, "pos": s.pos, "age_ms": now.saturating_duration_since(s.at).as_millis() as u64})),
         })
     }
 }
@@ -318,6 +329,7 @@ fn enter(sh: &Shared, ip: IpAddr, msg: &Value, tx: &Tx) -> Result<Joined, &'stat
             created: now,
             last_active: now,
             sync: None,
+            all: msg["mode"] == "all",
         };
         send(tx, &s.welcome(&code, 1, &sh.cfg));
         reg.sessions.insert(code.clone(), s);
@@ -417,13 +429,13 @@ fn handle(sh: &Shared, j: &Joined, msg: &Value, tx: &Tx) -> bool {
             remove_member(sh, &j.code, j.member, None);
             return false;
         }
-        "sync" | "now" | "kick" => {
+        "sync" | "now" | "kick" | "mode" => {
             let mut reg = sh.lock();
             let Some(s) = reg.sessions.get_mut(&j.code) else { return false };
             let is_host = s.host == j.member;
             match t {
                 "sync" => {
-                    if !is_host {
+                    if !is_host && !s.all {
                         err(tx, "not_host");
                         return true;
                     }
@@ -432,9 +444,22 @@ fn handle(sh: &Shared, j: &Joined, msg: &Value, tx: &Tx) -> bool {
                         return true;
                     };
                     let (playing, pos) = (msg["playing"].as_bool().unwrap_or(false), clean_pos(&msg["pos"]));
-                    s.sync = Some(SyncState { track: track.clone(), playing, pos, at: Instant::now() });
+                    s.sync = Some(SyncState { from: j.member, track: track.clone(), playing, pos, at: Instant::now() });
                     s.last_active = Instant::now();
-                    s.broadcast(&json!({"t": "sync", "from": j.member, "track": track.to_json(), "playing": playing, "pos": pos}), Some(j.member));
+                    // en mode « tous », l'auteur reçoit aussi sa synchro : tous les participants voient les messages dans le même ordre
+                    let except = if s.all { None } else { Some(j.member) };
+                    s.broadcast(&json!({"t": "sync", "from": j.member, "track": track.to_json(), "playing": playing, "pos": pos}), except);
+                }
+                "mode" => {
+                    if !is_host {
+                        err(tx, "not_host");
+                    } else if let Some(all) = msg["mode"].as_str().and_then(|m| match m { "all" => Some(true), "host" => Some(false), _ => None }) {
+                        s.all = all;
+                        s.last_active = Instant::now();
+                        s.broadcast(&json!({"t": "mode", "mode": s.mode()}), None);
+                    } else {
+                        err(tx, "bad_message");
+                    }
                 }
                 "now" => {
                     let now = Track::from_json(&msg["track"]).map(|t| (t, msg["playing"].as_bool().unwrap_or(false)));

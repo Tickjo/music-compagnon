@@ -16,6 +16,8 @@ let backoff = 2000;
 let cfg = { token: '', port: DEFAULT_PORT };
 let lastBridgeError = null;
 let active = ['deezer']; // plateformes actives (défaut = comportement historique : Deezer)
+let party = null; // dernier suivi de l'écoute en groupe envoyé par l'application (menu de l'extension)
+const recentOpen = new Map(); // « provider:trackId » → moment du dernier openTrack traité (anti-doublon)
 let hubMulti = false; // l'application sait envoyer la liste complète des plateformes actives
 
 const PLATFORMS = ['deezer', 'spotify', 'youtube', 'twitch'];
@@ -103,7 +105,7 @@ async function connect() {
   };
   ws.onmessage = (ev) => { try { onBridgeMessage(JSON.parse(ev.data)); } catch (e) { /* ignore */ } };
   ws.onclose = (ev) => {
-    wsOpen = false; ws = null;
+    wsOpen = false; ws = null; party = null;
     lastBridgeError = ev.code === 4403 ? 'bad_token' : 'bridge_offline';
     if (ev.code !== 4403) scheduleReconnect(); // jeton refusé : inutile de boucler
   };
@@ -116,6 +118,10 @@ function onBridgeMessage(msg) {
     active = list.length ? list : ['deezer'];
     hubMulti = true;
     pushAll(); // les plateformes retirées ne sont plus relayées ; les nouvelles sont envoyées tout de suite
+    return;
+  }
+  if (msg.type === 'party') {
+    party = msg.active ? msg : null;
     return;
   }
   if (msg.type === 'reload') {
@@ -138,17 +144,39 @@ function onBridgeMessage(msg) {
 // Le service worker vient peut-être de se réveiller : sa liste d'onglets est vide jusqu'au prochain état envoyé par les pages
 // (≈ 1 s). Plutôt que d'échouer tout de suite (« no_deezer_tab »), on réessaie un court instant ; de même quand le message
 // n'atteint pas l'onglet (script de page en cours de chargement).
+const OPEN_DEDUP_MS = 20000;
+
+// Ouvre la vidéo YouTube de la session : dans un onglet YouTube qui est sur l'ACCUEIL (rien n'y est regardé), sinon dans un nouvel onglet.
+// Jamais par-dessus une vidéo en cours de lecture dans un autre onglet.
+async function openYoutube(msg) {
+  const t = Math.max(0, Math.min(86400, Math.floor(Number(msg.seconds) || 0)));
+  const url = `https://www.youtube.com/watch?v=${msg.trackId}&t=${t}s`;
+  let home = null;
+  try {
+    const list = await chrome.tabs.query({ url: ['https://www.youtube.com/*'] });
+    home = (list || []).find((x) => { try { return new URL(x.url).pathname === '/'; } catch (e) { return false; } }) || null;
+  } catch (e) { /* on créera un onglet */ }
+  if (home) await chrome.tabs.update(home.id, { url, active: true });
+  else await chrome.tabs.create({ url });
+}
+
 function dispatchCmd(msg, attempt) {
   const p = msg.provider ? asPlatform(msg.provider) : active[0];
+  // Une même demande d'ouverture arrive plusieurs fois (relances de l'application pendant que l'onglet se charge) : une seule suffit.
+  if (attempt === 0 && msg.action === 'openTrack' && typeof msg.trackId === 'string') {
+    const key = `${p}:${msg.trackId}`, now = Date.now();
+    for (const [k, at] of recentOpen) if (now - at > OPEN_DEDUP_MS) recentOpen.delete(k);
+    if (recentOpen.has(key)) { sendToBridge({ type: 'result', id: msg.id, ok: true }); return; }
+    recentOpen.set(key, now);
+  }
   const id = active.includes(p) ? activeTabId(p) : null;
   if (id === null) {
     if (attempt < 8 && active.includes(p)) { setTimeout(() => dispatchCmd(msg, attempt + 1), 300); return; }
     // Écoute en groupe : aucun onglet YouTube ouvert → on ouvre la vidéo dans un nouvel onglet (à la bonne seconde).
     if (msg.action === 'openTrack' && p === 'youtube' && active.includes(p) && typeof msg.trackId === 'string' && /^[\w-]{11}$/.test(msg.trackId)) {
-      const t = Math.max(0, Math.min(86400, Math.floor(Number(msg.seconds) || 0)));
-      chrome.tabs.create({ url: `https://www.youtube.com/watch?v=${msg.trackId}&t=${t}s` })
+      openYoutube(msg)
         .then(() => sendToBridge({ type: 'result', id: msg.id, ok: true }))
-        .catch(() => sendToBridge({ type: 'result', id: msg.id, ok: false, error: 'no_youtube_tab' }));
+        .catch(() => { recentOpen.delete(`youtube:${msg.trackId}`); sendToBridge({ type: 'result', id: msg.id, ok: false, error: 'no_youtube_tab' }); });
       return;
     }
     sendToBridge({ type: 'result', id: msg.id, ok: false, error: `no_${p}_tab` });
@@ -156,6 +184,7 @@ function dispatchCmd(msg, attempt) {
   }
   chrome.tabs.sendMessage(id, { type: 'cmd', cmd: msg }).catch(() => {
     if (attempt < 3) { setTimeout(() => dispatchCmd(msg, attempt + 1), 300); return; }
+    if (msg.action === 'openTrack') recentOpen.delete(`${p}:${msg.trackId}`);
     sendToBridge({ type: 'result', id: msg.id, ok: false, error: 'tab_unreachable' });
   });
 }
@@ -183,7 +212,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg && msg.type === 'getStatus') {
     loadConfig().then(() => { const mp = mainPlatform(); sendResponse({
       hasToken: !!cfg.token, port: cfg.port, bridge: wsOpen, bridgeError: lastBridgeError,
-      platform: mp, active, tabs: countTabs(mp), state: currentState(mp), extVersion: chrome.runtime.getManifest().version,
+      platform: mp, active, tabs: countTabs(mp), state: currentState(mp), extVersion: chrome.runtime.getManifest().version, party,
     }); });
     return true;
   }

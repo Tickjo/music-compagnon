@@ -566,4 +566,10 @@ pub const EN: &[(&str, &str)] = &[
     ("Position dans la source", "Position in the source"),
     ("À gauche", "Left"),
     ("À droite", "Right"),
+    ("Contrôle : tout le monde", "Control: everyone"),
+    ("Contrôle : l'hôte seul", "Control: host only"),
+    ("Qui contrôle la lecture :", "Who controls playback:"),
+    ("L'hôte seul", "Host only"),
+    ("Tout le monde", "Everyone"),
+    ("Chaque participant peut mettre en pause, avancer ou changer de titre pour tout le monde.", "Every participant can pause, seek or change track for everyone."),
 ];

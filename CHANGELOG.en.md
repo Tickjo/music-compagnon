@@ -1,5 +1,11 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.11.0
+- "Listen with friends": new **Who controls playback** choice — "Host only" (as before) or "Everyone": every participant can then pause, resume, seek or change track for everybody. The mode is chosen when the session is created and the host can change it at any time; it is shown on the dashboard and on the page. A person's action is never echoed back to them.
+- YouTube: a video you are already watching is no longer replaced by the session's one (the track to open is shown instead); the session's video only replaces a YouTube tab left on the **home page**.
+- Fix: the session's video no longer opens **twice** when no YouTube tab is open.
+- Extension: the extension popup now shows a group-listening tracker (state, code, mode, participants and what they listen to). The extension is now 1.13.0: reload it after updating.
+
 ## 1.10.0
 - "Listen with friends": the host's track is now also started automatically on **YouTube** (the video opens at the right second, in your open YouTube tab or in a new one) and on **Spotify** (through your linked Spotify account, Premium required: "Official Spotify" setting). Without a linked Spotify account, or if you are not on the host's platform, an "Open on my platform" button opens the track page or a search; once you start the track, play / pause and position sync.
 - Track identifiers received from others are checked per platform (11 characters for YouTube, 22 for Spotify, digits for Deezer) before use; the browser only opens https addresses of Deezer, Spotify and YouTube.

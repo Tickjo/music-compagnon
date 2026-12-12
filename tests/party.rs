@@ -361,3 +361,52 @@ async fn youtube_friends_open_the_hosts_video_and_other_platforms_get_a_hint() {
     a.play_youtube("Never Gonna", "dQw4w9WgXcQ", false, 40.0);
     b.cmd(|v| v["action"] == "pause").await;
 }
+
+#[tokio::test]
+async fn in_all_mode_a_friends_pause_reaches_everyone_without_echo_and_host_only_mode_blocks_it() {
+    use music_compagnon::party::Mode;
+    let r = relay(cfg()).await;
+    let mut a = friend(&r.url, "Alice", "deezer", 71);
+    let mut b = friend(&r.url, "Bob", "deezer", 72);
+    a.play("Premier", "1111", true, 30.0);
+    a.party.create_with(Mode::All);
+    until("Alice connectée", || a.party.view().status == Status::Connected).await;
+    assert_eq!(a.party.view().mode, Mode::All);
+    b.party.join(&a.party.view().code.unwrap());
+    until("2 participants", || a.party.view().peers.len() == 2 && b.party.view().status == Status::Connected).await;
+    assert_eq!(b.party.view().mode, Mode::All, "l'ami connaît le mode dès son arrivée");
+
+    // Bob se cale sur le titre de l'hôte
+    b.cmd(|v| v["action"] == "playTrack").await;
+    b.play("Premier", "1111", true, 0.0);
+    b.cmd(|v| v["action"] == "seek").await;
+    b.play("Premier", "1111", true, 31.0);
+    // on laisse passer le délai pendant lequel ses propres changements (dus aux commandes reçues) ne sont pas republiés
+    tokio::time::sleep(Duration::from_millis(4600)).await;
+    while a.cmds.try_recv().is_ok() {}
+    while b.cmds.try_recv().is_ok() {}
+
+    // Bob (qui n'est PAS l'hôte) met en pause : Alice reçoit l'ordre
+    b.play("Premier", "1111", false, 40.0);
+    a.cmd(|v| v["action"] == "pause").await;
+    a.play("Premier", "1111", false, 40.0); // Alice s'exécute
+    // pas d'écho : Bob ne reçoit pas de nouvel ordre à cause de son propre geste
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    while let Ok(m) = b.cmds.try_recv() {
+        if let Out::Text(t) = m {
+            assert!(!t.contains("\"action\":\"play\"") && !t.contains("\"action\":\"pause\""), "écho : {t}");
+        }
+    }
+
+    // l'hôte repasse en « hôte seul » : un geste de Bob ne touche plus Alice
+    a.party.set_mode(Mode::Host);
+    until("Bob voit le mode hôte seul", || b.party.view().mode == Mode::Host).await;
+    while a.cmds.try_recv().is_ok() {}
+    b.play("Premier", "1111", true, 41.0);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    while let Ok(m) = a.cmds.try_recv() {
+        if let Out::Text(t) = m {
+            assert!(!t.contains("\"cmd\""), "l'hôte ne doit rien recevoir d'un ami en mode hôte seul : {t}");
+        }
+    }
+}

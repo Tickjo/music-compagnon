@@ -128,7 +128,27 @@ pub struct Peer {
     pub now: Option<(Track, bool)>,
 }
 
-/// Dernière synchronisation de l'hôte.
+/// Qui contrôle la lecture de la session : l'hôte seul, ou tous les participants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Host,
+    All,
+}
+
+impl Mode {
+    pub fn id(self) -> &'static str {
+        match self {
+            Mode::Host => "host",
+            Mode::All => "all",
+        }
+    }
+    pub fn from_id(s: &str) -> Mode {
+        if s == "all" { Mode::All } else { Mode::Host }
+    }
+}
+
+/// Dernière synchronisation de la session (publiée par l'hôte, ou par n'importe qui en mode « tous »).
 #[derive(Clone, Debug)]
 pub struct Remote {
     pub track: Track,
@@ -158,6 +178,7 @@ pub enum Happening {
 #[derive(Clone, Debug)]
 pub struct PartyView {
     pub status: Status,
+    pub mode: Mode,
     pub code: Option<String>,
     pub you: u32,
     pub host: u32,
@@ -274,6 +295,10 @@ pub fn same_track(a: &Track, b: &Track) -> bool {
 #[derive(Default)]
 pub struct FollowMemory {
     last_start: Option<(String, Instant)>,
+    /// Identifiant de la vidéo/du titre que l'on suit déjà (lancé par nous, ou déjà calé sur la session) : peut être remplacé.
+    owned: Option<String>,
+    /// Jusqu'à quand les changements locaux sont attribués à nos propres commandes (et non à une action de l'utilisateur).
+    quiet_until: Option<Instant>,
     last_seek: Option<Instant>,
     last_toggle: Option<Instant>,
 }
@@ -336,6 +361,8 @@ const SEEK_DRIFT_S: f64 = 3.0;
 const SEEK_EVERY: Duration = Duration::from_secs(6);
 const START_EVERY: Duration = Duration::from_secs(10);
 const TOGGLE_EVERY: Duration = Duration::from_secs(3);
+/// Après une commande envoyée au lecteur, ses effets ne sont pas pris pour une action de l'utilisateur (mode « tous »).
+const QUIET_AFTER_COMMANDS: Duration = Duration::from_secs(4);
 
 /// Que faire ici pour suivre l'hôte ? (`can_start` : cet ami est sur la plateforme du titre et peut le lancer lui-même — Deezer ou
 /// YouTube activés dans l'appli, ou Spotify relié à un compte —, sinon il doit le lancer à la main.)
@@ -348,11 +375,17 @@ pub fn follow_plan(local: Option<&Local>, remote: &Remote, mem: &mut FollowMemor
             return Plan::Nothing;
         }
         if !t.id.is_empty() && can_start {
+            // YouTube : on ne remplace pas la vidéo que tu regardes (sauf si c'est déjà celle de la session) ; l'accueil, lui, est
+            // remplacé. À toi de cliquer sur « Ouvrir sur ma plateforme » pour la quitter.
+            if t.provider == "youtube" && local.is_some_and(|l| mem.owned.as_deref() != Some(l.track.id.as_str())) {
+                return Plan::Manual(label);
+            }
             let recent = mem.last_start.as_ref().is_some_and(|(id, at)| *id == t.id && now.saturating_duration_since(*at) < START_EVERY);
             if recent {
                 return Plan::Nothing;
             }
             mem.last_start = Some((t.id.clone(), now));
+            mem.owned = Some(t.id.clone());
             let cmd = if t.provider == "deezer" {
                 json!({"action": "playTrack", "trackId": t.id})
             } else {
@@ -363,6 +396,7 @@ pub fn follow_plan(local: Option<&Local>, remote: &Remote, mem: &mut FollowMemor
         }
         return Plan::Manual(label);
     };
+    mem.owned = Some(l.track.id.clone());
     let mut cmds = vec![];
     if l.playing != remote.playing && mem.last_toggle.is_none_or(|at| now.saturating_duration_since(at) >= TOGGLE_EVERY) {
         mem.last_toggle = Some(now);
@@ -384,6 +418,20 @@ pub fn host_should_sync(last: Option<(&Local, Instant)>, now_local: &Local, now:
     !same_track(&prev.track, &now_local.track) || prev.playing != now_local.playing || (now_local.pos - expected).abs() > 2.5 || elapsed >= 5.0
 }
 
+/// Mode « tous contrôlent » : cette lecture locale est-elle une ACTION de l'utilisateur à publier aux autres ? Oui si elle vient de
+/// changer (titre, lecture/pause, saut de position) hors de nos propres commandes ET si elle s'écarte de la session. Sinon on suit :
+/// c'est ce qui évite que deux lecteurs se renvoient indéfiniment leurs corrections.
+pub fn should_publish_as_member(prev: Option<(&Local, Instant)>, l: &Local, session: Option<&Remote>, quiet_until: Option<Instant>, now: Instant) -> bool {
+    if quiet_until.is_some_and(|q| now < q) {
+        return false;
+    }
+    let Some(s) = session else { return true }; // rien n'a encore été publié : la première lecture lance la session
+    let Some((p, at)) = prev else { return false }; // première observation : on suit d'abord
+    let expected = p.pos + if p.playing { now.saturating_duration_since(at).as_secs_f64() } else { 0.0 };
+    let changed = !same_track(&p.track, &l.track) || p.playing != l.playing || (l.pos - expected).abs() > 2.5;
+    changed && (!same_track(&s.track, &l.track) || s.playing != l.playing || (l.pos - s.pos_now(now)).abs() > 2.5)
+}
+
 // ---------- le client ----------
 
 struct Inner {
@@ -397,6 +445,7 @@ struct Inner {
     since: Option<Instant>,
     expires_at: Option<Instant>,
     follow: bool,
+    mode: Mode,
     remote: Option<Remote>,
     manual: Option<Manual>,
     happenings: VecDeque<Happening>,
@@ -416,7 +465,7 @@ pub struct Party {
 
 #[derive(Clone)]
 enum Goal {
-    Create,
+    Create(Mode),
     Join(String),
 }
 
@@ -443,6 +492,7 @@ impl Party {
                 since: None,
                 expires_at: None,
                 follow: true,
+                mode: Mode::Host,
                 remote: None,
                 manual: None,
                 happenings: VecDeque::new(),
@@ -457,7 +507,35 @@ impl Party {
         lock(&self.inner).on_change = Some(f);
     }
 
+    /// Résumé de la session pour le menu de l'extension du navigateur (jamais de secret : ni identifiant, ni adresse).
+    fn info_message(v: &PartyView) -> String {
+        let status = match &v.status {
+            Status::Off => "off",
+            Status::Connecting => "connecting",
+            Status::Connected => "connected",
+            Status::Reconnecting(_) => "reconnecting",
+            Status::Failed(_) => "failed",
+        };
+        let label = |t: &Track| if t.artist.is_empty() { t.title.clone() } else { format!("{} — {}", t.artist, t.title) };
+        let members: Vec<Value> = v
+            .peers
+            .iter()
+            .map(|p| {
+                json!({ "name": p.name, "platform": p.platform, "host": p.host, "online": p.online, "you": p.id == v.you,
+                        "track": p.now.as_ref().map(|(t, playing)| json!({ "label": label(t), "playing": playing })) })
+            })
+            .collect();
+        json!({
+            "type": "party", "active": v.active(), "status": status,
+            "mode": v.mode.id(), "code": v.code, "host": v.is_host(), "count": v.peers.iter().filter(|p| p.online).count(),
+            "max": v.max_members, "members": members, "follow": v.follow,
+            "session": v.remote.as_ref().map(|r| json!({ "label": label(&r.track), "playing": r.playing })),
+        })
+        .to_string()
+    }
+
     fn changed(&self) {
+        self.hub.set_party_info(Self::info_message(&self.view()));
         let f = lock(&self.inner).on_change.clone();
         if let Some(f) = f {
             f();
@@ -468,6 +546,7 @@ impl Party {
         let g = lock(&self.inner);
         PartyView {
             status: g.status.clone(),
+            mode: g.mode,
             code: g.code.clone(),
             you: g.you,
             host: g.host,
@@ -520,7 +599,17 @@ impl Party {
     }
 
     pub fn create(self: &Arc<Self>) {
-        self.start(Goal::Create);
+        self.create_with(Mode::Host);
+    }
+
+    /// Crée une session ; en mode « tous », chaque participant peut piloter la lecture de tout le monde.
+    pub fn create_with(self: &Arc<Self>, mode: Mode) {
+        self.start(Goal::Create(mode));
+    }
+
+    /// Hôte : change qui contrôle la lecture (le relais refuse les autres).
+    pub fn set_mode(&self, mode: Mode) {
+        self.outgoing(json!({"t": "mode", "mode": mode.id()}));
     }
 
     /// Rejoint avec un code saisi (espaces, tirets et casse libres).
@@ -553,6 +642,7 @@ impl Party {
             let mut g = lock(&self.inner);
             g.run += 1;
             g.status = Status::Connecting;
+            g.mode = if let Goal::Create(m) = &goal { *m } else { Mode::Host };
             g.code = None;
             g.you = 0;
             g.host = 0;
@@ -609,8 +699,9 @@ impl Party {
     async fn run(self: Arc<Self>, run: u64, url: String, id: Identity, goal: Goal, mut stop: watch::Receiver<bool>) {
         let mut code = match &goal {
             Goal::Join(c) => Some(c.clone()),
-            Goal::Create => None,
+            Goal::Create(_) => None,
         };
+        let create_mode = if let Goal::Create(m) = &goal { *m } else { Mode::Host };
         let mut attempt = 0u32;
         let mut wakes = 0u32;
         loop {
@@ -658,7 +749,7 @@ impl Party {
             wakes = 0;
             let (mut sink, mut stream) = ws.split();
             let hello = match &code {
-                None => json!({"t": "create", "token": id.token, "name": id.name, "platform": id.platform}),
+                None => json!({"t": "create", "token": id.token, "name": id.name, "platform": id.platform, "mode": create_mode.id()}),
                 Some(c) => json!({"t": "join", "code": c, "token": id.token, "name": id.name, "platform": id.platform}),
             };
             let _ = sink.send(Message::text(hello.to_string())).await;
@@ -746,6 +837,7 @@ impl Party {
                     g.code = Some(c);
                     g.you = v["you"].as_u64().unwrap_or(0) as u32;
                     g.host = v["host"].as_u64().unwrap_or(0) as u32;
+                    g.mode = Mode::from_id(v["mode"].as_str().unwrap_or("host"));
                     g.max_members = v["max_members"].as_u64().unwrap_or(8) as usize;
                     g.since = Some(now.checked_sub(Duration::from_secs(v["created_ago_s"].as_u64().unwrap_or(0))).unwrap_or(now));
                     g.expires_at = Some(now + Duration::from_secs(v["expires_in_s"].as_u64().unwrap_or(0)));
@@ -768,8 +860,8 @@ impl Party {
                             g.happenings.pop_front();
                         }
                     }
-                    if new_host != g.host {
-                        g.remote = None;
+                    if new_host != g.host && g.mode == Mode::Host {
+                        g.remote = None; // l'ancienne synchro venait de l'ancien hôte (en mode « tous », elle reste valable)
                     }
                     g.host = new_host;
                     g.peers = new;
@@ -792,10 +884,15 @@ impl Party {
             "sync" => {
                 {
                     let mut g = lock(&self.inner);
-                    if v["from"].as_u64().map(|f| f as u32) == Some(g.host) {
+                    if g.mode == Mode::All || v["from"].as_u64().map(|f| f as u32) == Some(g.host) {
                         g.remote = remote_from(v, 0);
                     }
                 }
+                self.changed();
+                None
+            }
+            "mode" => {
+                lock(&self.inner).mode = Mode::from_id(v["mode"].as_str().unwrap_or("host"));
                 self.changed();
                 None
             }
@@ -826,9 +923,9 @@ impl Party {
         S: SinkExt<Message> + Unpin,
     {
         let view = self.hub.view();
-        let (platform, you, host, follow, remote) = {
+        let (platform, you, host, follow, mut remote, mode) = {
             let g = lock(&self.inner);
-            (g.identity.platform.clone(), g.you, g.host, g.follow, g.remote.clone())
+            (g.identity.platform.clone(), g.you, g.host, g.follow, g.remote.clone(), g.mode)
         };
         let local = view.state.as_ref().and_then(|s| local_from_state(s, view.state_age_ms, &platform));
         let now = Instant::now();
@@ -842,7 +939,7 @@ impl Party {
             *last_now = Some((cur.clone(), playing, now));
             let _ = sink.send(Message::text(json!({"t": "now", "track": cur.as_ref().map(Track::to_json), "playing": playing}).to_string())).await;
         }
-        if you != 0 && you == host {
+        if you != 0 && you == host && mode == Mode::Host {
             if let Some(l) = &local
                 && host_should_sync(last_sync.as_ref().map(|(l, at)| (l, *at)), l, now)
             {
@@ -851,7 +948,24 @@ impl Party {
             }
             lock(&self.inner).manual = None;
         } else {
-            *last_sync = None;
+            if mode == Mode::All && you != 0 {
+                // tous contrôlent : mes actions (pause, saut, nouveau titre) deviennent celles de la session…
+                match &local {
+                    Some(l) => {
+                        if should_publish_as_member(last_sync.as_ref().map(|(l, at)| (l, *at)), l, remote.as_ref(), mem.quiet_until, now) {
+                            let _ = sink.send(Message::text(json!({"t": "sync", "track": l.track.to_json(), "playing": l.playing, "pos": l.pos}).to_string())).await;
+                            // la session, c'est maintenant ce que je viens de publier (le relais me renverra la même chose)
+                            remote = Some(Remote { track: l.track.clone(), playing: l.playing, pos: l.pos, received: now });
+                            lock(&self.inner).remote = remote.clone();
+                        }
+                        *last_sync = Some((l.clone(), now));
+                    }
+                    None => *last_sync = None,
+                }
+            } else {
+                *last_sync = None;
+            }
+            // …et je suis celles des autres
             let (plan, manual) = match (&remote, follow) {
                 // le titre n'est lancé tout seul que si CET ami est sur la plateforme du titre et peut le démarrer
                 (Some(r), true) => {
@@ -869,6 +983,7 @@ impl Party {
                 _ => (Plan::Nothing, None),
             };
             if let Plan::Commands(cmds) = plan {
+                mem.quiet_until = Some(now + QUIET_AFTER_COMMANDS);
                 for c in cmds {
                     let _ = self.hub.command_from_gui(c); // un refus (extension absente…) se voit déjà ailleurs dans l'appli
                 }
@@ -1054,6 +1169,52 @@ mod tests {
         for bad in ["file:///etc/passwd", "http://www.youtube.com/", "https://evil.example/", "https://www.youtube.com.evil.example/", "https://www.youtube.com/a b", "javascript:alert(1)"] {
             assert!(open_link(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_youtube_video_being_watched_is_never_replaced_unless_it_is_the_sessions() {
+        let t0 = Instant::now();
+        let yt = Remote { track: track("Never Gonna", "Rick", "dQw4w9WgXcQ", "youtube"), playing: true, pos: 0.0, received: t0 };
+        let other = Local { track: track("Autre vidéo", "Chaîne", "aaaaaaaaaaa", "youtube"), playing: true, pos: 50.0 };
+        let mut mem = FollowMemory::default();
+        assert_eq!(follow_plan(Some(&other), &yt, &mut mem, t0, true), Plan::Manual("Never Gonna — Rick".into()), "tu regardes autre chose : on ne remplace pas");
+        assert!(mem.last_start.is_none(), "rien n'a été lancé");
+        // sur l'accueil (aucune vidéo), on ouvre
+        assert!(matches!(follow_plan(None, &yt, &mut mem, t0, true), Plan::Commands(_)));
+        // la vidéo de la session a été ouverte par nous : quand l'hôte passe à la suivante, on la suit
+        let next = Remote { track: track("Suite", "Rick", "bbbbbbbbbbb", "youtube"), playing: true, pos: 0.0, received: t0 };
+        let ours = Local { track: track("Never Gonna", "Rick", "dQw4w9WgXcQ", "youtube"), playing: true, pos: 5.0 };
+        assert!(matches!(follow_plan(Some(&ours), &next, &mut mem, t0 + Duration::from_secs(20), true), Plan::Commands(_)));
+        // Deezer, lui, remplace toujours (comportement d'origine)
+        let dz = Remote { track: track("T", "A", "42", "deezer"), playing: true, pos: 0.0, received: t0 };
+        let busy = Local { track: track("X", "Y", "7", "deezer"), playing: true, pos: 9.0 };
+        assert!(matches!(follow_plan(Some(&busy), &dz, &mut FollowMemory::default(), t0, true), Plan::Commands(_)));
+    }
+
+    #[test]
+    fn in_all_mode_only_a_real_user_action_is_published() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let song = track("Titre", "Art", "42", "deezer");
+        let l = |playing: bool, pos: f64| Local { track: song.clone(), playing, pos };
+        let session = |playing: bool, pos: f64| Remote { track: song.clone(), playing, pos, received: t0 };
+        // rien n'est encore publié : la première lecture lance la session
+        assert!(should_publish_as_member(None, &l(true, 3.0), None, None, t0));
+        // première observation avec une session existante : on suit d'abord, on ne publie pas
+        assert!(!should_publish_as_member(None, &l(false, 0.0), Some(&session(true, 0.0)), None, t0));
+        // tout concorde : rien à publier
+        assert!(!should_publish_as_member(Some((&l(true, 10.0), at(9))), &l(true, 11.0), Some(&session(true, 0.0)), None, at(10)));
+        // je mets en pause alors que la session joue : action de l'utilisateur
+        assert!(should_publish_as_member(Some((&l(true, 10.0), at(9))), &l(false, 11.0), Some(&session(true, 0.0)), None, at(10)));
+        // … sauf si c'est l'effet de ma propre commande (suivre la pause d'un autre)
+        assert!(!should_publish_as_member(Some((&l(true, 10.0), at(9))), &l(false, 11.0), Some(&session(true, 0.0)), Some(at(13)), at(10)));
+        // je me cale sur la pause de la session : ça change localement, mais ça ne s'écarte pas de la session
+        assert!(!should_publish_as_member(Some((&l(true, 10.0), at(9))), &l(false, 11.0), Some(&session(false, 11.0)), None, at(10)));
+        // saut de position fait par l'utilisateur
+        assert!(should_publish_as_member(Some((&l(true, 10.0), at(9))), &l(true, 90.0), Some(&session(true, 0.0)), None, at(10)));
+        // un autre titre lancé par l'utilisateur
+        let other = Local { track: track("Autre", "Art", "7", "deezer"), playing: true, pos: 0.0 };
+        assert!(should_publish_as_member(Some((&l(true, 10.0), at(9))), &other, Some(&session(true, 11.0)), None, at(10)));
     }
 
     #[test]
