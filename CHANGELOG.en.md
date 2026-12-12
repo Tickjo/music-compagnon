@@ -1,5 +1,13 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.12.0
+- "Listen with friends": the host can **hand the host role over** to a participant who is present ("Make host" button next to each person). The relay checks that the host is the one asking and that the person is online; it must be redeployed to support it.
+- YouTube, sync: during an **ad**, the app no longer publishes "position 0" (which sent every friend back to the start of the video) and no longer reopens the video for a friend who sees an ad. It does nothing until the ad ends.
+- YouTube, display: the title and channel now come from the page's player, which is always up to date, instead of the Media Session, which briefly keeps the previous video's title with the new thumbnail (YouTube Music unchanged).
+- Deezer, MP3 files: when Deezer does not fill in the title on the page, it is read from its player (title, artist, album from the file's tags).
+- Launching Music Compagnon while it is already open brings it to the front again, even when minimized or hidden in the notification area (the request used to wait for the interface, which does not run while the window is minimized).
+- Extension popup: version, app status and last command received; for each platform, title, artist, position, volume, number of tabs and script version. Clickable: a platform to go to its tab (or open its site), "Refresh tab", the "Application" row to reconnect, the session code to copy it. The extension is now 1.14.0: reload it after updating. The "old script" warning was wrongly shown since 1.9: fixed.
+
 ## 1.11.1
 - "Listen with friends": you can change platform (Deezer, Spotify, YouTube, Twitch) during a session, without leaving or recreating the room. Other participants see the change immediately. The relay must be up to date to forward it.
 

@@ -16,7 +16,7 @@
   if (window.__MO_HOOKED__) return;
   window.__MO_HOOKED__ = true;
 
-  const HOOK_VERSION = '1.9.0';
+  const HOOK_VERSION = '1.14.0';
   const TAG = '[MusicOverlay]';
   const CH_PAGE = '__MO_PAGE__';
   const CH_CMD = '__MO_CMD__';
@@ -237,7 +237,7 @@
 
     let title = md && md.title ? md.title : null;
     let artist = md && md.artist ? md.artist : null;
-    const album = md && md.album ? md.album : null;
+    let album = md && md.album ? md.album : null;
     let cover = null;
     if (md && md.artwork && md.artwork.length) {
       const best = [...md.artwork].sort((a, b) => (parseInt((b.sizes || '0').split('x')[0], 10) || 0) - (parseInt((a.sizes || '0').split('x')[0], 10) || 0))[0];
@@ -247,6 +247,20 @@
       const t = document.title.replace(/\s*[|\-–]\s*Deezer.*$/i, '').trim();
       const m = t.match(/^(.+?)\s+[-–·•]\s+(.+)$/);
       if (m) { title = m[1].trim(); artist = artist || m[2].trim(); }
+    }
+
+    // Fichiers MP3 envoyés par l'utilisateur (« Mes MP3 ») : Deezer ne renseigne pas toujours la Media Session ni le titre de la
+    // page ; le lecteur interne connaît pourtant le titre, l'artiste et l'album lus dans les balises du fichier.
+    if (!title) {
+      const cur = dzCall('getCurrentSong') || dzCall('getSongData');
+      const t = cur && (cur.SNG_TITLE ?? cur.title);
+      if (typeof t === 'string' && t.trim()) {
+        title = t.trim();
+        const a = cur.ART_NAME ?? (cur.artist && (cur.artist.name || cur.artist));
+        if (!artist && typeof a === 'string' && a.trim()) artist = a.trim();
+        const al = cur.ALB_TITLE ?? (cur.album && (cur.album.title || cur.album));
+        if (!album && typeof al === 'string' && al.trim()) album = al.trim();
+      }
     }
 
     const media = pickMedia();

@@ -685,6 +685,11 @@ impl Party {
     }
 
     /// Exclut un participant (hôte seulement ; le relais vérifie).
+    /// Hôte : passe le rôle d'hôte à un participant présent (le relais vérifie).
+    pub fn transfer_host(&self, id: u32) {
+        self.outgoing(json!({"t": "transfer", "id": id}));
+    }
+
     pub fn kick(&self, id: u32) {
         self.outgoing(json!({"t": "kick", "id": id}));
     }
@@ -930,6 +935,11 @@ impl Party {
             let g = lock(&self.inner);
             (g.identity.platform.clone(), g.you, g.host, g.follow, g.remote.clone(), g.mode)
         };
+        // Publicité en cours (YouTube) : la position et la durée y sont nulles. Publier « position 0 » ferait revenir tous les amis au
+        // début, et pour un ami ce serait « pas la bonne vidéo » (la vidéo serait rouverte). On ne touche donc à rien jusqu'à la fin.
+        if view.state.as_ref().is_some_and(|s| s.get("ad").and_then(Value::as_bool) == Some(true)) {
+            return;
+        }
         let local = view.state.as_ref().and_then(|s| local_from_state(s, view.state_age_ms, &platform));
         let now = Instant::now();
         // présence : changement de titre / d'état, sinon un signe de vie toutes les 15 s

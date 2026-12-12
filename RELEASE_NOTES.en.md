@@ -1,3 +1,5 @@
+New: the host of a "Listen with friends" session can hand the role to someone else. Fixes: YouTube ads (no more jump to the start for everyone), YouTube titles and Deezer MP3s, relaunching the running app (comes back to the front). The extension popup (1.14.0, reload it) shows more information and is clickable (go to tab, refresh, reconnect, copy code).
+
 New: in "Listen with friends", you can change platform during a session without recreating the room.
 
 New: in "Listen with friends", choose who controls playback: host only (as before) or everyone (anyone can pause, seek or change track for all). On YouTube, the session's video no longer replaces a video you are already watching (only a tab left on the home page) and no longer opens twice. The extension popup now shows the session tracker (extension 1.13.0: reload it).

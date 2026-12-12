@@ -486,3 +486,28 @@ async fn a_member_can_change_platform_in_session_and_everyone_sees_it() {
     bob.send(json!({"t":"platform","platform":"<script>"})).await;
     assert_eq!(bob.until("error").await["code"], "bad_platform");
 }
+
+#[tokio::test]
+async fn only_the_host_can_hand_over_to_a_present_member() {
+    let s = start(fast()).await;
+    let mut host = Client::connect(&s).await;
+    host.send(json!({"t":"create","token":token(1),"name":"Alice","platform":"deezer"})).await;
+    let code = host.recv().await["code"].as_str().unwrap().to_string();
+    let (mut bob, w) = Client::join(&s, 2, "Bob", &code).await;
+    let bob_id = w["you"].as_u64().unwrap();
+    host.until("members").await;
+
+    bob.send(json!({"t":"transfer","id":bob_id})).await;
+    assert_eq!(bob.until("error").await["code"], "not_host", "un participant ne peut pas se nommer hôte");
+    host.send(json!({"t":"transfer","id":1})).await; // soi-même
+    assert_eq!(host.until("error").await["code"], "bad_message");
+    host.send(json!({"t":"transfer","id":99})).await; // inconnu
+    assert_eq!(host.until("error").await["code"], "bad_message");
+
+    host.send(json!({"t":"transfer","id":bob_id})).await;
+    let m = bob.until("members").await;
+    assert_eq!(m["host"].as_u64(), Some(bob_id), "{m}");
+    // l'ancien hôte n'a plus aucun pouvoir
+    host.send(json!({"t":"kick","id":bob_id})).await;
+    assert_eq!(host.until("error").await["code"], "not_host");
+}

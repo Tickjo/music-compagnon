@@ -26,8 +26,16 @@
       const onWatch = isMusic || /^\/(watch|shorts|live|embed)\b/.test(location.pathname);
       let title = null, artist = null, cover = null, album = null, url = null;
       if (onWatch) {
-        title = clean(md && md.title) || clean(vd && vd.title);
-        artist = clean(md && md.artist) || clean(vd && vd.author);
+        // youtube.com : la Media Session est mise à jour avec retard après un changement de vidéo (on y verrait le titre de la
+        // précédente avec la miniature de la nouvelle) ; le lecteur, lui, est toujours à jour. YouTube Music : l'inverse
+        // (son lecteur donne le titre de la vidéo, pas celui du morceau).
+        if (isMusic) {
+          title = clean(md && md.title) || clean(vd && vd.title);
+          artist = clean(md && md.artist) || clean(vd && vd.author);
+        } else {
+          title = clean(vd && vd.title) || clean(md && md.title);
+          artist = clean(vd && vd.author) || clean(md && md.artist);
+        }
         album = clean(md && md.album);
         const id = vd && vd.video_id && /^[\w-]{6,20}$/.test(vd.video_id) ? vd.video_id : null;
         if (id) { cover = `https://i.ytimg.com/vi/${id}/hqdefault.jpg`; url = `https://${isMusic ? 'music' : 'www'}.youtube.com/watch?v=${id}`; }

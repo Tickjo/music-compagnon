@@ -7,21 +7,32 @@
   input { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; border: 1px solid #333; background: #1d1d26; color: #fff; }
   button { margin-top: 10px; padding: 6px 12px; border: 0; border-radius: 6px; background: #a238ff; color: #fff; cursor: pointer; }
   button.sec { background: #2a2a36; margin-left: 6px; }
-  .row { display: flex; justify-content: space-between; margin: 4px 0; }
+  .row { display: flex; justify-content: space-between; gap: 10px; margin: 4px 0; }
   #party { margin-top: 12px; padding-top: 10px; border-top: 1px solid #2a2a36; }
   #party h2 { font-size: 13px; margin: 0 0 6px; }
   .who { margin: 3px 0; display: flex; justify-content: space-between; gap: 8px; }
   .who .t { color: #9a9aa8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
   .off { opacity: .5; }
+  h1 small { font-size: 11px; font-weight: normal; color: #9a9aa8; margin-left: 6px; }
+  .link { cursor: pointer; border-radius: 6px; padding: 2px 4px; margin-left: -4px; margin-right: -4px; }
+  .link:hover { background: #20202a; }
+  .card { background: #1a1a22; border: 1px solid #2a2a36; border-radius: 8px; padding: 8px 10px; margin-top: 8px; }
+  .card .head { display: flex; justify-content: space-between; align-items: center; cursor: pointer; font-weight: 600; }
+  .card .sub { color: #9a9aa8; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .bar { height: 3px; background: #2a2a36; border-radius: 2px; margin-top: 6px; }
+  .card .bar i { display: block; height: 100%; background: #a238ff; border-radius: 2px; }
+  .card .acts { margin-top: 6px; }
+  .card button { margin: 0 6px 0 0; padding: 3px 8px; font-size: 12px; }
+  #pcode { cursor: pointer; }
+  details { margin-top: 10px; }
+  summary { cursor: pointer; color: #9a9aa8; }
   .ok { color: #5bd68a; } .ko { color: #ff7b7b; } .mut { color: #9a9aa8; }
 </style></head>
 <body>
-  <h1>Music Overlay</h1>
-  <div class="row"><span>Plateforme</span><span id="plat" class="mut">…</span></div>
-  <div class="row"><span>Bridge</span><span id="bridge" class="mut">…</span></div>
-  <div class="row"><span id="tablbl">Onglet</span><span id="tab" class="mut">…</span></div>
-  <div class="row"><span>Script de page</span><span id="hook" class="mut">…</span></div>
-  <div class="row"><span>Lecture</span><span id="track" class="mut">…</span></div>
+  <h1>Music Overlay <small id="ver"></small></h1>
+  <div class="row link" id="bridgerow" title="Cliquer pour reconnecter"><span>Application</span><span id="bridge" class="mut">…</span></div>
+  <div class="row"><span>Dernière commande</span><span id="lastcmd" class="mut">—</span></div>
+  <div id="plats"></div>
   <div id="party" hidden>
     <h2>Écoute en groupe</h2>
     <div class="row"><span>État</span><span id="pstate" class="mut">…</span></div>
@@ -31,10 +42,12 @@
     <div class="row"><span>Session</span><span id="psess" class="mut">…</span></div>
     <div id="pwho"></div>
   </div>
+  <details id="settings"><summary>Réglages de connexion</summary>
   <label for="token">Jeton Music Compagnon</label>
   <input id="token" type="password" placeholder="Coller le jeton (Music Compagnon → Paramètres)" autocomplete="off">
   <label for="port">Port</label>
   <input id="port" type="number" min="1024" max="65535">
   <button id="save">Enregistrer</button><button id="re" class="sec">Reconnecter</button>
+  </details>
   <script src="popup.js"></script>
 </body></html>

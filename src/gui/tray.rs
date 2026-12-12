@@ -33,6 +33,15 @@ pub enum TrayCmd {
     ToggleVisualizer,
 }
 
+/// Affiche la fenêtre principale directement par le système, depuis N'IMPORTE QUEL fil : une fenêtre réduite ou masquée ne dessine
+/// plus, donc la boucle de l'interface ne tourne pas et ne verrait jamais la demande (seconde instance lancée).
+pub fn show_native(hwnd: Option<usize>) {
+    #[cfg(windows)]
+    imp::native_show(hwnd);
+    #[cfg(not(windows))]
+    let _ = hwnd;
+}
+
 /// Affiche et met au premier plan la fenêtre principale (même masquée).
 pub fn show_main_window(ctx: &egui::Context, hwnd: Option<usize>) {
     #[cfg(windows)]
@@ -73,6 +82,8 @@ mod imp {
     unsafe extern "system" {
         fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
         fn SetForegroundWindow(hwnd: isize) -> i32;
+        fn BringWindowToTop(hwnd: isize) -> i32;
+        fn SetWindowPos(hwnd: isize, after: isize, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
     }
 
     /// `ShowWindow` direct : une fenêtre masquée peut ne plus traiter les commandes d'egui, le système, lui, répond toujours.
@@ -83,6 +94,14 @@ mod imp {
             unsafe {
                 ShowWindow(h as isize, SW_SHOW);
                 ShowWindow(h as isize, SW_RESTORE);
+                // Windows refuse parfois SetForegroundWindow à un processus qui n'est pas au premier plan : passer un instant en
+                // « toujours au-dessus » puis revenir amène quand même la fenêtre devant les autres.
+                const HWND_TOPMOST: isize = -1;
+                const HWND_NOTOPMOST: isize = -2;
+                const FLAGS: u32 = 0x0001 | 0x0002; // SWP_NOSIZE | SWP_NOMOVE
+                SetWindowPos(h as isize, HWND_TOPMOST, 0, 0, 0, 0, FLAGS);
+                SetWindowPos(h as isize, HWND_NOTOPMOST, 0, 0, 0, 0, FLAGS);
+                BringWindowToTop(h as isize);
                 SetForegroundWindow(h as isize);
             }
         }

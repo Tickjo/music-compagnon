@@ -1,5 +1,13 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.12.0
+- « Écouter avec des amis » : l'hôte peut **passer le rôle d'hôte** à un participant présent (bouton « Passer l'hôte » à côté de chaque personne). Le relais vérifie que c'est bien l'hôte qui le demande et que la personne est en ligne ; il doit être redéployé pour en tenir compte.
+- YouTube, synchro : pendant une **publicité**, l'appli ne publie plus « position 0 » (ce qui ramenait tous les amis au début de la vidéo) et ne rouvre plus la vidéo chez l'ami qui voit une pub. Elle ne fait rien jusqu'à la fin de la pub.
+- YouTube, affichage : le titre et la chaîne viennent maintenant du lecteur de la page, toujours à jour, et non de la Media Session, qui garde un instant le titre de la vidéo précédente avec la miniature de la nouvelle (YouTube Music inchangé).
+- Deezer, fichiers MP3 : quand Deezer ne renseigne pas le titre dans la page, il est lu dans son lecteur (titre, artiste, album des balises du fichier).
+- Relancer Music Compagnon alors qu'elle est ouverte la remet de nouveau au premier plan, même réduite ou cachée dans la zone de notification (la demande n'attendait que l'interface, qui ne tourne pas quand la fenêtre est réduite).
+- Menu de l'extension : version, état de l'application et dernière commande reçue ; pour chaque plateforme, titre, artiste, position, volume, nombre d'onglets et version du script. Cliquable : une plateforme pour aller à son onglet (ou ouvrir son site), « Actualiser l'onglet », la ligne « Application » pour reconnecter, le code de la session pour le copier. L'extension passe en 1.14.0 : recharge-la après la mise à jour. Le message « script ancien » s'affichait à tort depuis la 1.9 : corrigé.
+
 ## 1.11.1
 - « Écouter avec des amis » : tu peux changer de plateforme (Deezer, Spotify, YouTube, Twitch) pendant une session, sans la quitter ni recréer de salon. Les autres participants voient le changement tout de suite. Le relais doit être à jour pour le relayer.
 

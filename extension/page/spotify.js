@@ -17,7 +17,7 @@
   if (window.__MO_HOOKED__) return;
   window.__MO_HOOKED__ = true;
 
-  const HOOK_VERSION = '1.9.0'; // aligné sur le manifest (la popup compare)
+  const HOOK_VERSION = '1.14.0'; // aligné sur le manifest (la popup compare)
   const TAG = '[MusicOverlay/Spotify]';
   const CH_PAGE = '__MO_PAGE__';
   const CH_CMD = '__MO_CMD__';

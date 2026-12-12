@@ -72,6 +72,19 @@ function countTabs(p) {
 }
 
 /** Plateforme « principale » pour la popup : la première active qui a un onglet, sinon la première active. */
+/** Ce que le menu montre d'une plateforme active : onglets, état de lecture, version du script de page. */
+function platformInfo(p) {
+  const id = activeTabId(p);
+  const t = id === null ? null : tabs.get(id);
+  const st = t && t.state;
+  return {
+    id: p, tabs: countTabs(p), seenMs: t ? Date.now() - t.ts : null,
+    title: st && st.title || null, artist: st && st.artist || null, playing: !!(st && st.playing), ad: !!(st && st.ad),
+    position: st && st.position || 0, duration: st && st.duration || 0, volume: st && typeof st.volume === 'number' ? st.volume : null,
+    hook: st && st.hook || null,
+  };
+}
+
 function mainPlatform() { return active.find((p) => countTabs(p) > 0) || active[0]; }
 
 /** Envoie l'état de chaque plateforme active qui a un onglet : l'application tranche. Idempotent. (Les plateformes sans onglet n'ont
@@ -80,7 +93,17 @@ function pushAll() {
   for (const p of active) { const st = currentState(p); if (st) sendToBridge({ type: 'state', provider: p, state: st }); }
 }
 
+const SITES = { deezer: 'https://www.deezer.com/', spotify: 'https://open.spotify.com/', youtube: 'https://www.youtube.com/', twitch: 'https://www.twitch.tv/' };
+const pendingCmds = new Map(); // id de commande → { action, at } (pour le menu : dernière commande reçue et son résultat)
+let lastCmd = null;
+let bridgeSince = 0;
+
 function sendToBridge(obj) {
+  if (obj && obj.type === 'result') {
+    const c = pendingCmds.get(obj.id);
+    pendingCmds.delete(obj.id);
+    if (c) lastCmd = { action: c.action, at: c.at, ok: !!obj.ok, error: obj.error || null };
+  }
   if (ws && wsOpen) { try { ws.send(JSON.stringify(obj)); } catch (e) { /* ignore */ } }
 }
 
@@ -99,7 +122,7 @@ async function connect() {
   } catch (e) { lastBridgeError = 'bad_port'; scheduleReconnect(); return; }
 
   ws.onopen = () => {
-    wsOpen = true; backoff = 2000; lastBridgeError = null;
+    wsOpen = true; backoff = 2000; lastBridgeError = null; bridgeSince = Date.now();
     ws.send(JSON.stringify({ type: 'hello', role: 'extension', token: cfg.token, version: chrome.runtime.getManifest().version }));
     pushAll();
   };
@@ -138,6 +161,8 @@ function onBridgeMessage(msg) {
     return;
   }
   if (msg.type !== 'cmd') return;
+  if (pendingCmds.size > 50) pendingCmds.clear();
+  pendingCmds.set(msg.id, { action: String(msg.action || ''), at: Date.now() });
   dispatchCmd(msg, 0);
 }
 
@@ -146,18 +171,12 @@ function onBridgeMessage(msg) {
 // n'atteint pas l'onglet (script de page en cours de chargement).
 const OPEN_DEDUP_MS = 20000;
 
-// Ouvre la vidéo YouTube de la session : dans un onglet YouTube qui est sur l'ACCUEIL (rien n'y est regardé), sinon dans un nouvel onglet.
-// Jamais par-dessus une vidéo en cours de lecture dans un autre onglet.
+// Ouvre la vidéo YouTube de la session dans un NOUVEL onglet (aucun onglet YouTube connu). Quand un onglet est connu, la commande lui est
+// envoyée normalement : l'application ne le demande que si cet onglet est sur l'accueil ou déjà sur la vidéo de la session, jamais
+// quand tu regardes autre chose (voir party.rs).
 async function openYoutube(msg) {
   const t = Math.max(0, Math.min(86400, Math.floor(Number(msg.seconds) || 0)));
-  const url = `https://www.youtube.com/watch?v=${msg.trackId}&t=${t}s`;
-  let home = null;
-  try {
-    const list = await chrome.tabs.query({ url: ['https://www.youtube.com/*'] });
-    home = (list || []).find((x) => { try { return new URL(x.url).pathname === '/'; } catch (e) { return false; } }) || null;
-  } catch (e) { /* on créera un onglet */ }
-  if (home) await chrome.tabs.update(home.id, { url, active: true });
-  else await chrome.tabs.create({ url });
+  await chrome.tabs.create({ url: `https://www.youtube.com/watch?v=${msg.trackId}&t=${t}s` });
 }
 
 function dispatchCmd(msg, attempt) {
@@ -213,7 +232,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     loadConfig().then(() => { const mp = mainPlatform(); sendResponse({
       hasToken: !!cfg.token, port: cfg.port, bridge: wsOpen, bridgeError: lastBridgeError,
       platform: mp, active, tabs: countTabs(mp), state: currentState(mp), extVersion: chrome.runtime.getManifest().version, party,
+      bridgeSince, lastCmd, platforms: active.map(platformInfo),
     }); });
+    return true;
+  }
+  if (msg && (msg.type === 'focusTab' || msg.type === 'reloadTab' || msg.type === 'openSite')) {
+    const p = asPlatform(msg.provider);
+    const id = activeTabId(p);
+    const done = (ok) => sendResponse({ ok });
+    try {
+      if (msg.type === 'openSite' || id === null) {
+        if (msg.type === 'reloadTab') { done(false); return true; }
+        chrome.tabs.create({ url: SITES[p] }).then(() => done(true), () => done(false));
+      } else if (msg.type === 'reloadTab') {
+        chrome.tabs.reload(id).then(() => done(true), () => done(false));
+      } else {
+        chrome.tabs.update(id, { active: true })
+          .then((t) => (t && t.windowId !== undefined && chrome.windows ? chrome.windows.update(t.windowId, { focused: true }) : null))
+          .then(() => done(true), () => done(false));
+      }
+    } catch (e) { done(false); }
     return true;
   }
   if (msg && msg.type === 'reconnect') {

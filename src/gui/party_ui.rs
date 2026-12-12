@@ -85,6 +85,7 @@ impl GuiApp {
         ui.add_space(4.0);
         ui.label(RichText::new(crate::i18n::tr(&format!("Participants : {} / {}  ({online} en ligne)", v.peers.len(), v.max_members))).color(TEXT_DIM));
         let mut kick = None;
+        let mut give_host = None;
         for p in &v.peers {
             ui.horizontal_wrapped(|ui| {
                 dot(ui, if p.online { GREEN } else { GREY });
@@ -108,10 +109,16 @@ impl GuiApp {
                 if with_kick && v.is_host() && p.id != v.you && ui.small_button(crate::i18n::tr("Exclure")).on_hover_text(crate::i18n::tr("Retire cette personne de la session.")).clicked() {
                     kick = Some(p.id);
                 }
+                if with_kick && v.is_host() && p.id != v.you && p.online && ui.small_button(crate::i18n::tr("Passer l'hôte")).on_hover_text(crate::i18n::tr("Cette personne devient l'hôte de la session ; tu deviens un participant.")).clicked() {
+                    give_host = Some(p.id);
+                }
             });
         }
         if let Some(id) = kick {
             self.mgr.party.kick(id);
+        }
+        if let Some(id) = give_host {
+            self.mgr.party.transfer_host(id);
         }
         let now = std::time::Instant::now();
         let mut info = vec![];

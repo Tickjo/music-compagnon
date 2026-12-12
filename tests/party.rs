@@ -428,3 +428,51 @@ async fn changing_platform_in_a_session_keeps_the_seat_and_tells_the_others() {
     assert!(vb.status == Status::Connected && vb.you == id && vb.identity.platform == "spotify", "même place, même session");
     assert_eq!(a.party.view().peers.len(), 2);
 }
+
+#[tokio::test]
+async fn the_host_can_hand_over_and_the_new_host_drives_the_session() {
+    let r = relay(cfg()).await;
+    let mut a = friend(&r.url, "Alice", "deezer", 91);
+    let b = friend(&r.url, "Bob", "deezer", 92);
+    a.play("Titre A", "1111", true, 10.0);
+    a.party.create();
+    until("Alice connectée", || a.party.view().status == Status::Connected).await;
+    b.party.join(&a.party.view().code.unwrap());
+    until("2 participants", || a.party.view().peers.len() == 2).await;
+    let bob = b.party.view().you;
+    assert!(a.party.view().is_host() && !b.party.view().is_host());
+
+    a.party.transfer_host(bob);
+    until("Bob est hôte pour tout le monde", || b.party.view().is_host() && !a.party.view().is_host() && a.party.view().host == bob).await;
+
+    // le nouvel hôte pilote : sa lecture devient celle de la session, Alice la suit
+    b.play("Titre B", "2222", true, 0.0);
+    a.cmd(|v| v["action"] == "playTrack" && v["trackId"] == "2222").await;
+}
+
+#[tokio::test]
+async fn a_youtube_ad_never_resets_the_session_or_reopens_the_video() {
+    let r = relay(cfg()).await;
+    let a = friend(&r.url, "Alice", "youtube", 95);
+    let mut b = friend(&r.url, "Bob", "youtube", 96);
+    a.play_youtube("Clip", "dQw4w9WgXcQ", true, 100.0);
+    b.play_youtube("Clip", "dQw4w9WgXcQ", true, 100.0);
+    a.party.create();
+    until("Alice connectée", || a.party.view().status == Status::Connected).await;
+    b.party.join(&a.party.view().code.unwrap());
+    until("2 participants", || b.party.view().remote.is_some()).await;
+    while b.cmds.try_recv().is_ok() {}
+
+    // l'hôte voit une publicité : position et durée à zéro, titre conservé
+    a.hub.from_extension(json!({"type":"state","state":{
+        "provider":"youtube","title":"Clip","artist":"Chaîne","playing":true,"position":0.0,"duration":0.0,"ad":true,
+        "url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}}));
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let pos = b.party.view().remote.unwrap().pos;
+    assert!(pos >= 90.0, "la publicité de l'hôte ne doit pas ramener les amis à 0 (position reçue : {pos})");
+    while let Ok(m) = b.cmds.try_recv() {
+        if let Out::Text(t) = m {
+            assert!(!t.contains("\"seek\"") && !t.contains("openTrack"), "rien à faire pendant la pub : {t}");
+        }
+    }
+}

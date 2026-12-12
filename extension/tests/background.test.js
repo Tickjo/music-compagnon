@@ -8,8 +8,8 @@ const chrome = {
   storage: { local: { get: async () => ({ token: 't', port: 47653 }) }, onChanged: { addListener() {} } },
   alarms: { create() {}, onAlarm: { addListener() {} } },
   runtime: { onMessage: { addListener: (f) => { onMsg = f; } }, onStartup: { addListener() {} }, onInstalled: { addListener() {} }, getManifest: () => ({ version: '1.9.0' }) },
-  windows: { getLastFocused: async () => ({ state: 'normal', tabs: fg === null ? [] : [{ id: fg, active: true }, { id: 999, active: false }] }), onFocusChanged: { addListener: (f) => { onFocus = f; } } },
-  tabs: { onActivated: { addListener: (f) => { onActivated = f; } }, onRemoved: { addListener: (f) => { onRemoved = f; } }, sendMessage: async (id, m) => { toTabs.push([id, m]); }, query: async () => queried, update: async (id, o) => { updated.push([id, o]); }, create: async (o) => { created.push(o); } },
+  windows: { update: async () => {}, getLastFocused: async () => ({ state: 'normal', tabs: fg === null ? [] : [{ id: fg, active: true }, { id: 999, active: false }] }), onFocusChanged: { addListener: (f) => { onFocus = f; } } },
+  tabs: { onActivated: { addListener: (f) => { onActivated = f; } }, onRemoved: { addListener: (f) => { onRemoved = f; } }, sendMessage: async (id, m) => { toTabs.push([id, m]); }, query: async () => queried, update: async (id, o) => { updated.push([id, o]); return { id, windowId: 1 }; }, reload: async () => {}, create: async (o) => { created.push(o); } },
 };
 const sb = { chrome, WebSocket: WS, setTimeout, clearTimeout, console, JSON, Date, Map, Math, Number, URL };
 vm.createContext(sb);
@@ -113,22 +113,17 @@ const states = () => sent.filter((m) => m.type === 'state');
     assert.strictEqual(sent.filter((m) => m.type === 'result' && (m.id === 50 || m.id === 51) && m.ok).length, 2, 'les deux demandes reçoivent une réponse');
     console.log('  ok 9c - demande d\'ouverture répétée : un seul onglet');
   }
-  // Un onglet YouTube sur l'ACCUEIL est réutilisé ; une vidéo en cours de lecture n'est jamais remplacée
+  // Un onglet YouTube déjà connu (accueil, par exemple) reçoit la commande : aucun nouvel onglet
   {
     const n = created.length;
-    queried = [{ id: 70, url: 'https://www.youtube.com/watch?v=zzzzzzzzzzz' }, { id: 71, url: 'https://www.youtube.com/' }];
+    page(80, { provider: 'youtube', title: null, playing: false });
     sb.__t.onBridgeMessage({ type: 'cmd', id: 52, action: 'openTrack', provider: 'youtube', trackId: 'bcdefghijkl', seconds: 5 });
-    await sleep(2800);
-    assert.strictEqual(created.length, n, 'pas de nouvel onglet : l\'accueil est réutilisé');
-    assert.strictEqual(JSON.stringify(updated.at(-1)), JSON.stringify([71, { url: 'https://www.youtube.com/watch?v=bcdefghijkl&t=5s', active: true }]));
-    updated.length = 0;
-    queried = [{ id: 70, url: 'https://www.youtube.com/watch?v=zzzzzzzzzzz' }];
-    sb.__t.onBridgeMessage({ type: 'cmd', id: 53, action: 'openTrack', provider: 'youtube', trackId: 'cdefghijklm', seconds: 0 });
-    await sleep(2800);
-    assert.strictEqual(updated.length, 0, 'la vidéo regardée dans l\'autre onglet n\'est pas remplacée');
-    assert.strictEqual(created.length, n + 1);
-    queried = [];
-    console.log('  ok 9d - accueil YouTube réutilisé, vidéo en cours jamais remplacée');
+    await sleep(100);
+    assert.strictEqual(created.length, n, 'pas de nouvel onglet : l\'onglet connu reçoit la commande');
+    assert.strictEqual(toTabs.at(-1)[0], 80);
+    assert.strictEqual(toTabs.at(-1)[1].cmd.action, 'openTrack');
+    onRemoved(80);
+    console.log('  ok 9d - onglet YouTube connu : la commande lui est envoyée, rien n\'est créé');
   }
   // Suivi de l'écoute en groupe pour le menu de l'extension
   {
@@ -161,5 +156,25 @@ const states = () => sent.filter((m) => m.type === 'state');
     assert.strictEqual(states().at(-1).state.title, 'FenB2');
     console.log('  ok 10 - deux fenêtres YouTube : celle du premier plan l\'emporte, pas de bascule en boucle');
   }
-  console.log('\nbackground.js : 13 groupes OK'); process.exit(0);
+  // Menu : informations par plateforme, dernière commande, actions cliquables
+  {
+    for (let i = 1; i < 90; i++) onRemoved(i);
+    page(90, { provider: 'youtube', title: 'Clip', artist: 'Chaîne', playing: true, position: 12, duration: 100, volume: 0.4, hook: '1.14.0' });
+    sb.__t.onBridgeMessage({ type: 'cmd', id: 70, action: 'pause', provider: 'youtube' });
+    onMsg({ type: 'page', payload: { kind: 'result', id: 70, ok: true } }, { tab: { id: 90 } });
+    let st = null; onMsg({ type: 'getStatus' }, {}, (r) => { st = r; });
+    await sleep(20);
+    const yt = st.platforms.find((p) => p.id === 'youtube');
+    assert.strictEqual(yt.tabs, 1); assert.strictEqual(yt.title, 'Clip'); assert.strictEqual(yt.duration, 100); assert.strictEqual(yt.volume, 0.4);
+    assert.strictEqual(st.lastCmd.action, 'pause'); assert.strictEqual(st.lastCmd.ok, true);
+    let r = null; onMsg({ type: 'focusTab', provider: 'youtube' }, {}, (x) => { r = x; });
+    await sleep(20);
+    assert.strictEqual(r.ok, true); assert.strictEqual(JSON.stringify(updated.at(-1)), JSON.stringify([90, { active: true }]));
+    r = null; onMsg({ type: 'openSite', provider: 'youtube' }, {}, (x) => { r = x; });
+    await sleep(20);
+    assert.strictEqual(created.at(-1).url, 'https://www.youtube.com/');
+    onRemoved(90);
+    console.log('  ok 11 - menu : infos par plateforme, dernière commande, aller à l\'onglet / ouvrir le site');
+  }
+  console.log('\nbackground.js : 14 groupes OK'); process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -137,7 +137,12 @@ impl GuiApp {
         let st = mgr.settings();
         crate::single::watch({
             let ctx = cc.egui_ctx.clone();
-            move || ctx.request_repaint()
+            let mgr = mgr.clone();
+            move || {
+                // directement, sans attendre l'interface : réduite ou masquée, elle ne tourne plus et ne verrait pas la demande
+                tray::show_native(mgr.window_handle());
+                ctx.request_repaint();
+            }
         });
         // Stream Deck : une demande (playlists, déplacer, volume) redessine la fenêtre principale ET l'overlay tout de suite.
         mgr.party.set_on_change({

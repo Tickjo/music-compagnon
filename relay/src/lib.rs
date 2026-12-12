@@ -429,7 +429,7 @@ fn handle(sh: &Shared, j: &Joined, msg: &Value, tx: &Tx) -> bool {
             remove_member(sh, &j.code, j.member, None);
             return false;
         }
-        "sync" | "now" | "kick" | "mode" | "platform" => {
+        "sync" | "now" | "kick" | "mode" | "platform" | "transfer" => {
             let mut reg = sh.lock();
             let Some(s) = reg.sessions.get_mut(&j.code) else { return false };
             let is_host = s.host == j.member;
@@ -460,6 +460,24 @@ fn handle(sh: &Shared, j: &Joined, msg: &Value, tx: &Tx) -> bool {
                     } else {
                         err(tx, "bad_message");
                     }
+                }
+                "transfer" => {
+                    // l'hôte passe la main à un participant présent (jamais à soi-même, à un absent ou à un inconnu)
+                    if !is_host {
+                        err(tx, "not_host");
+                        return true;
+                    }
+                    let target = msg["id"].as_u64().and_then(|n| u32::try_from(n).ok());
+                    let Some(id) = target.filter(|id| *id != j.member && s.member(*id).is_some_and(|m| m.conn.is_some())) else {
+                        err(tx, "bad_message");
+                        return true;
+                    };
+                    s.host = id;
+                    if !s.all {
+                        s.sync = None; // la synchro actuelle venait de l'ancien hôte ; le nouveau publie sa lecture tout de suite
+                    }
+                    s.last_active = Instant::now();
+                    s.broadcast_members();
                 }
                 "platform" => {
                     // un participant change de plateforme sans quitter la session : tout le monde le voit

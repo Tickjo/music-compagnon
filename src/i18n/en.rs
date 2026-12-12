@@ -572,4 +572,6 @@ pub const EN: &[(&str, &str)] = &[
     ("L'hôte seul", "Host only"),
     ("Tout le monde", "Everyone"),
     ("Chaque participant peut mettre en pause, avancer ou changer de titre pour tout le monde.", "Every participant can pause, seek or change track for everyone."),
+    ("Passer l'hôte", "Make host"),
+    ("Cette personne devient l'hôte de la session ; tu deviens un participant.", "This person becomes the session host; you become a participant."),
 ];
