@@ -1,5 +1,8 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.11.1
+- "Listen with friends": you can change platform (Deezer, Spotify, YouTube, Twitch) during a session, without leaving or recreating the room. Other participants see the change immediately. The relay must be up to date to forward it.
+
 ## 1.11.0
 - "Listen with friends": new **Who controls playback** choice — "Host only" (as before) or "Everyone": every participant can then pause, resume, seek or change track for everybody. The mode is chosen when the session is created and the host can change it at any time; it is shown on the dashboard and on the page. A person's action is never echoed back to them.
 - YouTube: a video you are already watching is no longer replaced by the session's one (the track to open is shown instead); the session's video only replaces a YouTube tab left on the **home page**.

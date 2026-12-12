@@ -205,7 +205,7 @@ impl GuiApp {
                     let b = egui::Button::new(RichText::new(p.label()).strong().color(if on { Color32::WHITE } else { TEXT_DIM }))
                         .fill(if on { accent().gamma_multiply(0.7) } else { Color32::from_black_alpha(60) })
                         .min_size(Vec2::new(100.0, 30.0));
-                    if ui.add_enabled(idle, b).clicked() {
+                    if ui.add(b).clicked() && !on {
                         self.mgr.party.set_platform(p);
                         if !self.mgr.platform_enabled(p) {
                             self.mgr.set_platform_enabled(p, true);

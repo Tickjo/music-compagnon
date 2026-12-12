@@ -591,6 +591,9 @@ impl Party {
 
     pub fn set_platform(&self, p: Platform) {
         self.update_identity(|i| i.platform = p.id().to_string());
+        // en session : le relais prévient les autres, et la lecture suivie change de plateforme sans recréer de salon
+        self.outgoing(json!({"t": "platform", "platform": p.id()}));
+        self.changed();
     }
 
     pub fn set_follow(&self, on: bool) {

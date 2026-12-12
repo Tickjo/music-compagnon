@@ -2548,7 +2548,7 @@ dependencies = [
 
 [[package]]
 name = "music-compagnon"
-version = "1.11.0"
+version = "1.11.1"
 dependencies = [
  "cpal",
  "ed25519-dalek",

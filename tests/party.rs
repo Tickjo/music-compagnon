@@ -410,3 +410,21 @@ async fn in_all_mode_a_friends_pause_reaches_everyone_without_echo_and_host_only
         }
     }
 }
+
+#[tokio::test]
+async fn changing_platform_in_a_session_keeps_the_seat_and_tells_the_others() {
+    let r = relay(cfg()).await;
+    let a = friend(&r.url, "Alice", "deezer", 81);
+    let b = friend(&r.url, "Bob", "deezer", 82);
+    a.party.create();
+    until("Alice connectée", || a.party.view().status == Status::Connected).await;
+    b.party.join(&a.party.view().code.unwrap());
+    until("2 participants", || a.party.view().peers.len() == 2).await;
+    let id = b.party.view().you;
+
+    b.party.set_platform(music_compagnon::config::Platform::Spotify);
+    until("Alice voit Bob sur Spotify", || a.party.view().peers.iter().any(|p| p.name == "Bob" && p.platform == "spotify")).await;
+    let vb = b.party.view();
+    assert!(vb.status == Status::Connected && vb.you == id && vb.identity.platform == "spotify", "même place, même session");
+    assert_eq!(a.party.view().peers.len(), 2);
+}

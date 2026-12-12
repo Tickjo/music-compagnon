@@ -1,5 +1,8 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.11.1
+- « Écouter avec des amis » : tu peux changer de plateforme (Deezer, Spotify, YouTube, Twitch) pendant une session, sans la quitter ni recréer de salon. Les autres participants voient le changement tout de suite. Le relais doit être à jour pour le relayer.
+
 ## 1.11.0
 - « Écouter avec des amis » : nouveau choix **Qui contrôle la lecture** — « L'hôte seul » (comme avant) ou « Tout le monde » : chaque participant peut alors mettre en pause, reprendre, avancer ou changer de titre pour tout le monde. Le mode se choisit à la création de la session et l'hôte peut le changer à tout moment ; il est affiché sur le tableau de bord et dans la page. Un geste de l'un n'est jamais renvoyé en écho à celui qui l'a fait.
 - YouTube : une vidéo que tu regardes déjà n'est plus remplacée par celle de la session (le titre à ouvrir s'affiche à la place) ; la vidéo de la session ne remplace qu'un onglet YouTube resté sur l'**accueil**.

@@ -468,3 +468,21 @@ async fn in_all_mode_everyone_can_sync_and_only_the_host_changes_the_mode() {
     bob.send(json!({"t":"sync","track":track,"playing":false,"pos":1})).await;
     assert_eq!(bob.until("error").await["code"], "not_host", "retour au mode hôte : seul l'hôte publie");
 }
+
+#[tokio::test]
+async fn a_member_can_change_platform_in_session_and_everyone_sees_it() {
+    let s = start(fast()).await;
+    let mut host = Client::connect(&s).await;
+    host.send(json!({"t":"create","token":token(1),"name":"Alice","platform":"deezer"})).await;
+    let code = host.recv().await["code"].as_str().unwrap().to_string();
+    let (mut bob, _) = Client::join(&s, 2, "Bob", &code).await;
+    host.until("members").await;
+
+    bob.send(json!({"t":"platform","platform":"youtube"})).await;
+    let m = host.until("members").await;
+    let bob_entry = m["members"].as_array().unwrap().iter().find(|x| x["name"] == "Bob").unwrap().clone();
+    assert_eq!(bob_entry["platform"], "youtube", "{m}");
+
+    bob.send(json!({"t":"platform","platform":"<script>"})).await;
+    assert_eq!(bob.until("error").await["code"], "bad_platform");
+}

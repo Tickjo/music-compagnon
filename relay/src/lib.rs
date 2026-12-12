@@ -429,7 +429,7 @@ fn handle(sh: &Shared, j: &Joined, msg: &Value, tx: &Tx) -> bool {
             remove_member(sh, &j.code, j.member, None);
             return false;
         }
-        "sync" | "now" | "kick" | "mode" => {
+        "sync" | "now" | "kick" | "mode" | "platform" => {
             let mut reg = sh.lock();
             let Some(s) = reg.sessions.get_mut(&j.code) else { return false };
             let is_host = s.host == j.member;
@@ -460,6 +460,18 @@ fn handle(sh: &Shared, j: &Joined, msg: &Value, tx: &Tx) -> bool {
                     } else {
                         err(tx, "bad_message");
                     }
+                }
+                "platform" => {
+                    // un participant change de plateforme sans quitter la session : tout le monde le voit
+                    let Some(p) = msg["platform"].as_str().filter(|p| valid_platform(p)) else {
+                        err(tx, "bad_platform");
+                        return true;
+                    };
+                    if let Some(m) = s.members.iter_mut().find(|m| m.id == j.member) {
+                        m.platform = p.to_string();
+                    }
+                    s.last_active = Instant::now();
+                    s.broadcast_members();
                 }
                 "now" => {
                     let now = Track::from_json(&msg["track"]).map(|t| (t, msg["playing"].as_bool().unwrap_or(false)));
