@@ -171,6 +171,27 @@ let n = 0; const ok = (m) => console.log(`  ok ${++n} - ${m}`);
     ok('playPlaylist shuffle : départ aléatoire valide, titre vérifié, bouton aléatoire non touché s\'il est ambigu');
   }
 
+  // MP3 personnel (ajouté à la main dans une playlist) : id négatif, Media Session PÉRIMÉE (titre / pochette du titre précédent)
+  {
+    const lastState = () => [...S.posted].reverse().map((m) => m.payload).find((p) => p && p.kind === 'state').state;
+    const saved = win.dzPlayer;
+    win.dzPlayer = { getCurrentSong: () => ({ SNG_ID: '-1234567', SNG_TITLE: 'Feel It', ART_NAME: 'd4vd', ALB_TITLE: 'Invincible' }), play() {} };
+    await sleep(1500);
+    let st = lastState();
+    assert.strictEqual(st.title, 'Feel It', 'le titre vient du lecteur, pas de la Media Session périmée : ' + st.title);
+    assert.strictEqual(st.artist, 'd4vd'); assert.strictEqual(st.album, 'Invincible');
+    assert.strictEqual(st.cover, null, 'pas la pochette du titre précédent');
+    assert.strictEqual(st.url, null, 'aucun lien Deezer pour un MP3 personnel (ni /track/, ni recherche)');
+    assert.strictEqual(st.upload, true);
+    win.dzPlayer = { getCurrentSong: () => ({ SNG_ID: '4242', SNG_TITLE: 'Autre', ART_NAME: 'X' }), play() {} };
+    await sleep(1500);
+    st = lastState();
+    assert.strictEqual(st.title, metadata.title, 'titre du catalogue : la Media Session reste prioritaire');
+    assert.strictEqual(st.upload, false); assert.strictEqual(st.url, 'https://www.deezer.com/track/4242');
+    win.dzPlayer = saved;
+    ok('MP3 personnel : bon titre / artiste, ni pochette périmée ni faux lien ; titre du catalogue inchangé');
+  }
+
   // File d'attente : lue dans dzPlayer (id réservé « 0 »), avec les champs internes de Deezer
   {
     win.dzPlayer = { getTrackList: () => [{ SNG_ID: 11, SNG_TITLE: 'Q1', ART_NAME: 'AA', ALB_TITLE: 'BB', ALB_PICTURE: 'abc', DURATION: '181' }, { SNG_ID: '12', SNG_TITLE: 'Q2', VERSION: '(Live)', ART_NAME: 'CC' }, { junk: true }], play() {} };

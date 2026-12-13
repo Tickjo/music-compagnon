@@ -159,7 +159,7 @@ const states = () => sent.filter((m) => m.type === 'state');
   // Menu : informations par plateforme, dernière commande, actions cliquables
   {
     for (let i = 1; i < 90; i++) onRemoved(i);
-    page(90, { provider: 'youtube', title: 'Clip', artist: 'Chaîne', playing: true, position: 12, duration: 100, volume: 0.4, hook: '1.14.0' });
+    page(90, { provider: 'youtube', title: 'Clip', artist: 'Chaîne', playing: true, position: 12, duration: 100, volume: 0.4, hook: '1.14.1' });
     sb.__t.onBridgeMessage({ type: 'cmd', id: 70, action: 'pause', provider: 'youtube' });
     onMsg({ type: 'page', payload: { kind: 'result', id: 70, ok: true } }, { tab: { id: 90 } });
     let st = null; onMsg({ type: 'getStatus' }, {}, (r) => { st = r; });

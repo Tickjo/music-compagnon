@@ -16,7 +16,7 @@
   if (window.__MO_HOOKED__) return;
   window.__MO_HOOKED__ = true;
 
-  const HOOK_VERSION = '1.14.0';
+  const HOOK_VERSION = '1.14.1';
   const TAG = '[MusicOverlay]';
   const CH_PAGE = '__MO_PAGE__';
   const CH_CMD = '__MO_CMD__';
@@ -175,9 +175,28 @@
     return n <= 1 ? n : null;
   }
 
+  // Titre courant selon le lecteur interne. Un MP3 envoyé par l'utilisateur (« Mes MP3 », ex. téléchargé depuis YouTube) n'existe pas dans
+  // le catalogue : son identifiant est négatif (ou non numérique), Deezer ne met pas à jour la Media Session pour lui (on y verrait
+  // donc le titre, l'artiste et la pochette du titre PRÉCÉDENT) et aucune page /track/ n'existe (ni lien, ni recherche utile).
+  function dzSong() {
+    const cur = dzCall('getCurrentSong') || dzCall('getSongData');
+    if (!cur || typeof cur !== 'object') return null;
+    const id = cur.SNG_ID ?? cur.id ?? cur.trackId;
+    const str = id == null ? '' : String(id);
+    const upload = str !== '' && !/^\d{1,15}$/.test(str) ? true : (str !== '' && Number(str) <= 0);
+    const text = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    return {
+      id: str || null, upload,
+      title: text(cur.SNG_TITLE ?? cur.title),
+      artist: text(cur.ART_NAME ?? (cur.artist && (cur.artist.name || cur.artist))),
+      album: text(cur.ALB_TITLE ?? (cur.album && (cur.album.title || cur.album))),
+    };
+  }
+
   // Lien du titre en cours (statut Discord cliquable) : identifiant lu dans le lecteur de Deezer, sinon lien du lecteur,
   // sinon recherche du titre sur Deezer (le lien reste utile).
-  function trackUrl(title, artist) {
+  function trackUrl(title, artist, song) {
+    if (song && song.upload) return null; // MP3 personnel : introuvable sur Deezer, un lien de recherche mènerait à un autre titre
     try {
       const cur = dzCall('getCurrentSong') || dzCall('getSongData');
       const id = cur && (cur.SNG_ID ?? cur.id ?? cur.trackId);
@@ -249,18 +268,12 @@
       if (m) { title = m[1].trim(); artist = artist || m[2].trim(); }
     }
 
-    // Fichiers MP3 envoyés par l'utilisateur (« Mes MP3 ») : Deezer ne renseigne pas toujours la Media Session ni le titre de la
-    // page ; le lecteur interne connaît pourtant le titre, l'artiste et l'album lus dans les balises du fichier.
-    if (!title) {
-      const cur = dzCall('getCurrentSong') || dzCall('getSongData');
-      const t = cur && (cur.SNG_TITLE ?? cur.title);
-      if (typeof t === 'string' && t.trim()) {
-        title = t.trim();
-        const a = cur.ART_NAME ?? (cur.artist && (cur.artist.name || cur.artist));
-        if (!artist && typeof a === 'string' && a.trim()) artist = a.trim();
-        const al = cur.ALB_TITLE ?? (cur.album && (cur.album.title || cur.album));
-        if (!album && typeof al === 'string' && al.trim()) album = al.trim();
-      }
+    // Fichier MP3 personnel : le lecteur interne connaît le bon titre (balises du fichier), pas la Media Session (périmée)
+    const song = dzSong();
+    if (song && song.upload && song.title) {
+      title = song.title; artist = song.artist; album = song.album; cover = null;
+    } else if (!title && song && song.title) {
+      title = song.title; artist = artist || song.artist; album = album || song.album;
     }
 
     const media = pickMedia();
@@ -300,7 +313,8 @@
     return {
       provider: 'deezer',
       title, artist, album, cover,
-      url: title ? trackUrl(title, artist) : null,
+      url: title ? trackUrl(title, artist, song) : null,
+      upload: !!(song && song.upload),
       playing: !!title && playing,
       position: times.current,
       duration: times.total,

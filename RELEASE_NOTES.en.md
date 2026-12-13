@@ -1,3 +1,5 @@
+Fix: personal MP3s added to a Deezer playlist now show the right title and artist in the app (instead of the previous track's). Extension 1.14.1: reload it.
+
 New: the host of a "Listen with friends" session can hand the role to someone else. Fixes: YouTube ads (no more jump to the start for everyone), YouTube titles and Deezer MP3s, relaunching the running app (comes back to the front). The extension popup (1.14.0, reload it) shows more information and is clickable (go to tab, refresh, reconnect, copy code).
 
 New: in "Listen with friends", you can change platform during a session without recreating the room.

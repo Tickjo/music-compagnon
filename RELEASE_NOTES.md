@@ -1,3 +1,5 @@
+Correction : les MP3 personnels ajoutés dans une playlist Deezer affichent maintenant le bon titre et le bon artiste dans l'appli (au lieu de ceux du titre précédent). Extension 1.14.1 à recharger.
+
 Nouveau : l'hôte d'une session « Écouter avec des amis » peut passer le rôle à quelqu'un d'autre. Corrections : publicités YouTube (plus de retour au début pour tout le monde), titres YouTube et MP3 Deezer, relance de l'appli ouverte (revient au premier plan). Le menu de l'extension (1.14.0, à recharger) affiche plus d'informations et se clique (aller à l'onglet, actualiser, reconnecter, copier le code).
 
 Nouveau : dans « Écouter avec des amis », tu peux changer de plateforme pendant une session, sans recréer de salon.

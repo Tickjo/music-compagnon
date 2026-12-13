@@ -1,5 +1,9 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.12.1
+- Deezer, personal MP3s (added by hand to a playlist, e.g. downloaded from YouTube): Deezer does not update its Media Session for them, so the app showed the **previous** track's title, artist and cover. Title, artist and album are now read from Deezer's player (file tags), with no stale cover. No Deezer link or search is generated for these files any more (it would lead to another track); they are not shared in "Listen with friends", since friends cannot open them.
+- The extension is now 1.14.1: reload it after updating.
+
 ## 1.12.0
 - "Listen with friends": the host can **hand the host role over** to a participant who is present ("Make host" button next to each person). The relay checks that the host is the one asking and that the person is online; it must be redeployed to support it.
 - YouTube, sync: during an **ad**, the app no longer publishes "position 0" (which sent every friend back to the start of the video) and no longer reopens the video for a friend who sees an ad. It does nothing until the ad ends.

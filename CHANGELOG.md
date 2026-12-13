@@ -1,5 +1,9 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.12.1
+- Deezer, MP3 personnels (ajoutés à la main dans une playlist, par exemple téléchargés depuis YouTube) : Deezer ne met pas à jour sa Media Session pour eux, donc l'appli affichait le titre, l'artiste et la pochette du titre **précédent**. Le titre, l'artiste et l'album sont maintenant lus dans le lecteur de Deezer (balises du fichier), sans pochette périmée. Aucun lien Deezer ni recherche n'est plus généré pour ces fichiers (ils mèneraient à un autre titre) ; ils ne sont pas partagés dans « Écouter avec des amis », puisque les amis ne peuvent pas les ouvrir.
+- L'extension passe en 1.14.1 : recharge-la après la mise à jour.
+
 ## 1.12.0
 - « Écouter avec des amis » : l'hôte peut **passer le rôle d'hôte** à un participant présent (bouton « Passer l'hôte » à côté de chaque personne). Le relais vérifie que c'est bien l'hôte qui le demande et que la personne est en ligne ; il doit être redéployé pour en tenir compte.
 - YouTube, synchro : pendant une **publicité**, l'appli ne publie plus « position 0 » (ce qui ramenait tous les amis au début de la vidéo) et ne rouvre plus la vidéo chez l'ami qui voit une pub. Elle ne fait rien jusqu'à la fin de la pub.
