@@ -107,7 +107,7 @@ pub struct ActionDef {
     pub group: &'static str,
 }
 
-pub const GROUP_MEDIA: &str = "Lecture";
+pub const GROUP_MEDIA: &str = "Contrôle de la lecture";
 pub const GROUP_SERVICES: &str = "Interrupteurs : fonctionnalités et plateformes (chaque appui active / désactive)";
 pub const GROUP_OPTIONS: &str = "Interrupteurs : options de l'overlay (chaque appui active / désactive)";
 pub const GROUP_OVERLAY: &str = "Réglages de l'overlay";

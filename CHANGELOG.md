@@ -1,5 +1,10 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.12.3
+- Anglais : la page des **raccourcis clavier** (groupes, actions, messages d'erreur) et la section **Aide et retours** (textes d'aide des champs « Ce que tu penses de Music Compagnon… », etc.) sont maintenant traduites.
+- **Journal** en anglais : les lignes du journal (onglet Journal, copie, console) suivent la langue de l'application et changent automatiquement, y compris pour les lignes déjà écrites. Les rapports envoyés au développeur restent en français.
+- Android 0.6.2 : activer le statut depuis la **tuile** relit maintenant les sessions de lecture à plusieurs reprises (1 à 20 s) et réactive le service d'accès aux notifications s'il n'est pas relié, pour voir tout de suite la musique déjà en cours au lieu d'attendre que tu ouvres l'appli. Non essayé sur un téléphone : à confirmer chez toi (sinon, envoie-moi la ligne « Diagnostic » affichée dans l'appli).
+
 ## 1.12.2
 - Discord, YouTube à vitesse ×2 (ou autre) : la barre de progression affiche maintenant la **vraie** position et la vraie durée (elle n'est plus comprimée), et la position est renvoyée à Discord toutes les 4,1 s (la limite de Discord) pour rester assez précise ; des sauts de quelques secondes entre deux envois sont normaux.
 - Discord, avance / recul rapides (flèches ← → de YouTube, clic sur la barre) : les sauts de 2 s et plus sont maintenant détectés (avant : plus de 5 s, donc les flèches de 5 s passaient inaperçues) et envoyés sans attendre l'espacement habituel de 3,5 s, dans la limite de 5 mises à jour par 20 s de Discord.

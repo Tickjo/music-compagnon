@@ -34,6 +34,7 @@ object Link {
         Prefs(context).discordEnabled = on
         Discord.sync(context)
         refresh(context)
+        if (on) MusicListenerService.kick(context) // détecte aussi le morceau DÉJÀ en cours, sans attendre que l'appli soit ouverte
     }
 
     /** Aligne la notification et la tuile sur l'état actuel. */

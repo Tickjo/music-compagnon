@@ -54,6 +54,8 @@ class MusicListenerService : NotificationListenerService() {
             NowPlaying.listening = false
         }
         Link.refresh(this)
+        // le lecteur peut ne publier sa session / ses métadonnées qu'un instant après : on relit
+        for (d in longArrayOf(800, 2_500)) main.postDelayed({ if (connected && NowPlaying.track?.playing != true) rescan() }, d)
     }
 
     override fun onListenerDisconnected() {
@@ -86,6 +88,41 @@ class MusicListenerService : NotificationListenerService() {
             runCatching { requestRebind(ComponentName(context, MusicListenerService::class.java)) }
         }
 
+        private val retryHandler = Handler(Looper.getMainLooper())
+        private var lastKick = 0L
+
+        /**
+         * Activation (tuile, bouton) : relie la lecture des sessions ET s'assure qu'elle aboutit. Android peut tarder à reconnecter le
+         * service d'accès aux notifications, ou le laisser sans voir la session déjà en cours : on réessaie donc à 1, 2,5, 5, 10 et 20 s
+         * (relecture des sessions, et si le service n'est toujours pas relié, on le réactive côté système) jusqu'à ce qu'un titre soit vu.
+         */
+        fun kick(context: Context) {
+            val app = context.applicationContext
+            lastKick = SystemClock.elapsedRealtime()
+            ensureBound(app)
+            retryHandler.removeCallbacksAndMessages(null)
+            for ((i, delay) in longArrayOf(1_000, 2_500, 5_000, 10_000, 20_000).withIndex()) {
+                retryHandler.postDelayed({
+                    if (!Prefs(app).discordEnabled) return@postDelayed
+                    val svc = instance
+                    when {
+                        svc == null || !svc.connected -> {
+                            if (i >= 1) runCatching { toggleComponent(app) } // le système ne l'a pas relié : on le réactive
+                            ensureBound(app)
+                        }
+                        NowPlaying.track?.playing != true -> svc.rescan()
+                    }
+                }, delay)
+            }
+        }
+
+        private fun toggleComponent(app: Context) {
+            val pm = app.packageManager
+            val cn = ComponentName(app, MusicListenerService::class.java)
+            pm.setComponentEnabledSetting(cn, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, android.content.pm.PackageManager.DONT_KILL_APP)
+            pm.setComponentEnabledSetting(cn, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, android.content.pm.PackageManager.DONT_KILL_APP)
+        }
+
         /** Vrai si un lecteur de musique a une session média (ou si on ne sait pas encore : le service n'est pas relié). */
         fun hasPlayer(): Boolean {
             val i = instance ?: return true
@@ -96,6 +133,13 @@ class MusicListenerService : NotificationListenerService() {
         fun release() {
             instance?.requestUnbind()
         }
+    }
+
+    /** Relit les sessions média en cours (un lecteur déjà en train de jouer n'a envoyé aucun événement depuis l'activation). */
+    fun rescan() {
+        if (!connected) return
+        val msm = manager ?: return
+        try { bind(msm.getActiveSessions(ComponentName(this, MusicListenerService::class.java))) } catch (_: SecurityException) { }
     }
 
     private fun unbindAll() {

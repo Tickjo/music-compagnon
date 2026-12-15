@@ -16,8 +16,8 @@ android {
         applicationId = "com.musiccompagnon.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10
-        versionName = "0.6.1"
+        versionCode = 11
+        versionName = "0.6.2"
         // Identifiants d'applications Discord intégrés à l'APK (publics, pas secrets) : une application par lecteur,
         // pour que le profil affiche « Écoute Deezer » ou « Écoute Spotify ». Les amis n'ont rien à saisir.
         for ((prop, field) in listOf("discordDeezerId" to "DISCORD_DEEZER_ID", "discordSpotifyId" to "DISCORD_SPOTIFY_ID")) {

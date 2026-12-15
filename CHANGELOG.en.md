@@ -1,5 +1,10 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.12.3
+- English: the **keyboard shortcuts** page (groups, actions, error messages) and the **Help and feedback** section (field hints such as "What you think of Music Compagnon…", etc.) are now translated.
+- English **log**: log lines (Log tab, copy, console) follow the app language and switch automatically, including lines already written. Reports sent to the developer stay in French.
+- Android 0.6.2: turning the status on from the **tile** now re-reads the playback sessions several times (1 to 20 s) and re-enables the notification-access service if it is not bound, so the music already playing is seen right away instead of waiting for you to open the app. Not tried on a phone: please confirm (otherwise send me the "Diagnostic" line shown in the app).
+
 ## 1.12.2
 - Discord, YouTube at ×2 (or any other speed): the progress bar now shows the **real** position and duration (no longer compressed), and the position is re-sent to Discord every 4.1 s (Discord's limit) to stay reasonably accurate; jumps of a few seconds between two updates are normal.
 - Discord, fast forward / rewind (YouTube's ← → keys, clicking the bar): jumps of 2 s or more are now detected (before: more than 5 s, so the 5 s arrow keys went unnoticed) and sent without waiting for the usual 3.5 s spacing, within Discord's limit of 5 updates per 20 s.

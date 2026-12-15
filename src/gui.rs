@@ -1239,7 +1239,7 @@ impl GuiApp {
             ui.add_space(6.0);
             ui.add(
                 egui::TextEdit::multiline(&mut f.text)
-                    .hint_text(f.kind.placeholder())
+                    .hint_text(crate::i18n::ts(f.kind.placeholder()))
                     .desired_rows(5)
                     .desired_width(f32::INFINITY)
                     .char_limit(feedback::MAX_MESSAGE),
@@ -1585,7 +1585,7 @@ impl GuiApp {
             for g in groups {
                 let assigned = all.iter().filter(|a| a.group == g && st.hotkeys.contains_key(&a.id)).count();
                 let open_now = self.hk_capture.as_ref().is_some_and(|c| all.iter().any(|a| a.group == g && a.id == *c));
-                let mut h = egui::CollapsingHeader::new(RichText::new(crate::i18n::tr(&format!("{g}  ({assigned} défini{})", if assigned > 1 { "s" } else { "" }))).strong())
+                let mut h = egui::CollapsingHeader::new(RichText::new(format!("{}  ({assigned} {})", crate::i18n::tr(g), crate::i18n::tr(if assigned > 1 { "définis" } else { "défini" }))).strong())
                     .id_salt(("hkgroup", g));
                 if open_now {
                     h = h.open(Some(true));
@@ -1593,7 +1593,7 @@ impl GuiApp {
                 h.show(ui, |ui| {
                     egui::Grid::new(("hkgrid", g)).num_columns(4).spacing([12.0, 6.0]).show(ui, |ui| {
                         for a in all.iter().filter(|a| a.group == g) {
-                            ui.label(a.label.as_str());
+                            ui.label(crate::i18n::tr(a.label.as_str()));
                             let capturing = self.hk_capture.as_deref() == Some(a.id.as_str());
                             let cur = st.hotkeys.get(&a.id).cloned();
                             let text = if capturing {
@@ -1616,7 +1616,7 @@ impl GuiApp {
                                 }
                             });
                             match status.get(&a.id) {
-                                Some(HotkeyState::Failed(why)) => ui.label(RichText::new(format!("⚠ {why}")).small().color(RED)),
+                                Some(HotkeyState::Failed(why)) => ui.label(RichText::new(format!("⚠ {}", crate::i18n::tr(why))).small().color(RED)),
                                 _ => ui.label(""),
                             };
                             ui.end_row();
@@ -1910,7 +1910,7 @@ impl GuiApp {
         let lines = self.logs.lines();
         ui.horizontal(|ui| {
             if ui.button(crate::i18n::tr("Copier le journal")).clicked() {
-                ui.ctx().copy_text(lines.join("\n"));
+                ui.ctx().copy_text(lines.iter().map(|l| crate::logbuf::localize(l)).collect::<Vec<_>>().join("\n"));
             }
             if ui.button(crate::i18n::tr("Exporter un rapport")).on_hover_text(crate::i18n::tr("Crée un fichier avec la version, les réglages (sans jeton), l'état, le journal et startup.log, à m'envoyer en cas de problème")).clicked() {
                 self.notice = Some(match self.export_report(&lines) {
@@ -1926,7 +1926,7 @@ impl GuiApp {
             egui::ScrollArea::vertical().stick_to_bottom(true).max_height(ui.available_height().max(300.0)).show(ui, |ui| {
                 for l in &lines {
                     // enlève l'horodatage détaillé pour la lisibilité
-                    ui.label(RichText::new(l).monospace().size(11.5).color(TEXT_DIM));
+                    ui.label(RichText::new(crate::logbuf::localize(l)).monospace().size(11.5).color(TEXT_DIM));
                 }
                 if lines.is_empty() {
                     ui.label(RichText::new(crate::i18n::tr("(vide)")).color(TEXT_DIM));
