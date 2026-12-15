@@ -1,5 +1,10 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.12.2
+- Discord, YouTube à vitesse ×2 (ou autre) : la barre de progression affiche maintenant la **vraie** position et la vraie durée (elle n'est plus comprimée), et la position est renvoyée à Discord toutes les 4,1 s (la limite de Discord) pour rester assez précise ; des sauts de quelques secondes entre deux envois sont normaux.
+- Discord, avance / recul rapides (flèches ← → de YouTube, clic sur la barre) : les sauts de 2 s et plus sont maintenant détectés (avant : plus de 5 s, donc les flèches de 5 s passaient inaperçues) et envoyés sans attendre l'espacement habituel de 3,5 s, dans la limite de 5 mises à jour par 20 s de Discord.
+- Android 0.6.1 : activer le statut depuis la **tuile** le fait démarrer tout de suite (une activité invisible donne au SDK Discord l'Activity qu'il exige, au lieu d'attendre que tu ouvres l'appli) ; le désactiver depuis la tuile **retire** maintenant bien le statut de Discord (la demande de retrait n'était pas envoyée avant l'arrêt du SDK). Non essayé sur un téléphone : à confirmer chez toi.
+
 ## 1.12.1
 - Deezer, MP3 personnels (ajoutés à la main dans une playlist, par exemple téléchargés depuis YouTube) : Deezer ne met pas à jour sa Media Session pour eux, donc l'appli affichait le titre, l'artiste et la pochette du titre **précédent**. Le titre, l'artiste et l'album sont maintenant lus dans le lecteur de Deezer (balises du fichier), sans pochette périmée. Aucun lien Deezer ni recherche n'est plus généré pour ces fichiers (ils mèneraient à un autre titre) ; ils ne sont pas partagés dans « Écouter avec des amis », puisque les amis ne peuvent pas les ouvrir.
 - L'extension passe en 1.14.1 : recharge-la après la mise à jour.

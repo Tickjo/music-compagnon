@@ -2,7 +2,7 @@
 //!
 //! Port de la logique de l'ancienne extension Discord (`content/deezer.js` + `background.js`), appliquée à l'état
 //! UNIQUE fourni par l'extension du mod (une seule lecture de Deezer pour tous les clients) :
-//! - lecture : mise à jour quand le titre / l'artiste / l'état change, ou quand la position saute (> 5 s : seek,
+//! - lecture : mise à jour quand le titre / l'artiste / l'état change, ou quand la position saute (> 2 s : seek, flèches ← →,
 //!   répétition) pour recaler la barre de progression ;
 //! - pause / arrêt / plus de lecteur : le statut est vidé après 5 s (anti faux positifs) ;
 //! - **correction par rapport à l'ancien code** : une reprise avant ces 5 s annule bien le vidage (avant, le
@@ -20,7 +20,11 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::task::AbortHandle;
 
 pub const CLEAR_DELAY: Duration = Duration::from_secs(5);
-const RESYNC_THRESHOLD_S: f64 = 5.0;
+/// Écart entre la position reçue et la position attendue au-delà duquel on parle d'un saut (les flèches ← → de YouTube font 5 s).
+const RESYNC_THRESHOLD_S: f64 = 2.0;
+/// Vitesse ≠ 1 : la barre de Discord avance en temps réel et prend du retard sur la lecture ; la vraie position est renvoyée à ce rythme
+/// (un peu moins de 5 envois par 20 s, la limite de Discord). Un décalage de quelques secondes entre deux envois est normal.
+const RATE_REFRESH_MS: i64 = 4100;
 
 pub struct Feed {
     presenter: Presenter,
@@ -28,6 +32,8 @@ pub struct Feed {
     show_paused: Arc<AtomicBool>,
     last_key: Option<String>,
     last_pos: Option<(f64, i64, f64)>,
+    /// Date du dernier envoi du statut (pour renvoyer la position quand la vitesse n'est pas 1).
+    sent_at: i64,
     clear_timer: Option<AbortHandle>,
     /// Paroles synchronisées du morceau en cours (variable `{lyric}` du statut) ; `None` = fonctionnalité absente.
     lyrics: Option<LyricsSource>,
@@ -46,7 +52,7 @@ impl Feed {
     }
 
     pub fn with_paused(presenter: Presenter, show_paused: Arc<AtomicBool>) -> Self {
-        Self { presenter, show_paused, last_key: None, last_pos: None, clear_timer: None, lyrics: None, raw: None, wake: None }
+        Self { presenter, show_paused, last_key: None, last_pos: None, sent_at: 0, clear_timer: None, lyrics: None, raw: None, wake: None }
     }
 
     pub fn with_lyrics(mut self, source: LyricsSource) -> Self {
@@ -107,24 +113,30 @@ impl Feed {
             .unwrap_or("Artiste inconnu")
             .to_string();
         let playing = s.get("playing").and_then(Value::as_bool).unwrap_or(false);
-        let cur = s.get("position").and_then(Value::as_f64).unwrap_or(0.0).max(0.0).floor();
+        let exact = s.get("position").and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
+        let cur = exact.floor();
         let total = s.get("duration").and_then(Value::as_f64).unwrap_or(0.0).max(0.0).floor();
         let now = now_ms();
         let rate = crate::state::rate_of(s);
 
         // Saut de position (seek, répétition du même titre) → on renvoie pour recaler la barre Discord.
         let mut resync = false;
+        let mut jump = false;
         if let Some((t, ts, r)) = self.last_pos
             && playing && total > 0.0 {
                 let expected = t + (now - ts) as f64 / 1000.0 * r;
-                if (cur - expected).abs() > RESYNC_THRESHOLD_S {
+                if (exact - expected).abs() > RESYNC_THRESHOLD_S {
                     resync = true;
+                    jump = true;
                 }
             }
-        self.last_pos = Some((cur, now, rate));
+        self.last_pos = Some((exact, now, rate));
+        // Vitesse ≠ 1 : renvoyer la vraie position à intervalle régulier (la barre de Discord, en temps réel, s'en éloigne sinon).
+        if playing && total > 0.0 && (rate - 1.0).abs() > f64::EPSILON && now - self.sent_at >= RATE_REFRESH_MS {
+            resync = true;
+        }
 
         // La vitesse fait partie de la clé : changer de vitesse renvoie tout de suite le statut avec la barre recalée.
-        let exact = s.get("position").and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
         let uses_lyric = self.presenter.uses_lyric();
         let lyrics = if uses_lyric { self.lyric_lines(s) } else { None };
         let lyric = lyrics.as_ref().map(|l| crate::lyrics::lines_at(l, exact + LYRIC_LEAD_S).0).unwrap_or_default();
@@ -144,6 +156,7 @@ impl Feed {
             return;
         }
         self.last_key = Some(key);
+        self.sent_at = now;
         self.cancel_timer();
         let cover = s.get("cover").and_then(Value::as_str).filter(|c| !c.is_empty()).map(str::to_string);
         let url = s.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()).map(str::to_string);
@@ -159,6 +172,7 @@ impl Feed {
             current_time: cur,
             total_duration: total,
             rate,
+            urgent: jump,
             url,
             activity_type: None,
         });
@@ -282,14 +296,44 @@ mod tests {
         tokio::time::advance(Duration::from_secs(4)).await;
         f.on_state(Some(&at(18.0, 2.0)));
         assert!(rx.next().is_none(), "à 2x, +8 s en 4 s n'est pas un saut");
+        // …mais la barre de Discord (temps réel) a pris du retard : la vraie position est renvoyée peu après (toutes les 4,1 s)
+        tokio::time::advance(Duration::from_millis(200)).await;
+        f.on_state(Some(&at(18.4, 2.0)));
+        let d = rx.next().unwrap().unwrap();
+        assert_eq!((d.current_time, d.rate, d.urgent), (18.0, 2.0, false), "renvoi régulier, pas un saut");
         // retour à la vitesse normale : renvoi immédiat avec la barre recalée
         tokio::time::advance(Duration::from_secs(1)).await;
-        f.on_state(Some(&at(20.0, 1.0)));
+        f.on_state(Some(&at(20.4, 1.0)));
         assert_eq!(rx.next().unwrap().unwrap().rate, 1.0);
         // un vrai saut reste détecté
         tokio::time::advance(Duration::from_secs(1)).await;
         f.on_state(Some(&at(120.0, 1.0)));
         assert_eq!(rx.next().unwrap().unwrap().current_time, 120.0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_five_second_arrow_key_skip_is_sent_at_once() {
+        let (p, mut rx) = Presenter::for_test();
+        let mut f = Feed::new(p);
+        f.on_state(Some(&st("T", true, 10.0)));
+        assert!(!rx.next().unwrap().unwrap().urgent);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        f.on_state(Some(&st("T", true, 11.0)));
+        assert!(rx.next().is_none());
+        // flèche → : +5 s en plus de la seconde écoulée
+        tokio::time::advance(Duration::from_secs(1)).await;
+        f.on_state(Some(&st("T", true, 17.0)));
+        let d = rx.next().unwrap().unwrap();
+        assert_eq!(d.current_time, 17.0);
+        assert!(d.urgent, "envoyé sans attendre l'espacement habituel");
+        // flèche ← : −5 s
+        tokio::time::advance(Duration::from_secs(1)).await;
+        f.on_state(Some(&st("T", true, 13.0)));
+        assert!(rx.next().unwrap().unwrap().urgent);
+        // une petite irrégularité de mesure (< 2 s) n'est pas un saut
+        tokio::time::advance(Duration::from_secs(1)).await;
+        f.on_state(Some(&st("T", true, 15.0)));
+        assert!(rx.next().is_none());
     }
 
     #[tokio::test(start_paused = true)]

@@ -1,3 +1,5 @@
+Discord fixes: at ×2 speed the bar shows the real position (re-sent regularly), and fast forward/rewind (5 s arrow keys) updates right away. Android 0.6.1: the tile turns the status on without opening the app and really removes it from Discord when turned off.
+
 Fix: personal MP3s added to a Deezer playlist now show the right title and artist in the app (instead of the previous track's). Extension 1.14.1: reload it.
 
 New: the host of a "Listen with friends" session can hand the role to someone else. Fixes: YouTube ads (no more jump to the start for everyone), YouTube titles and Deezer MP3s, relaunching the running app (comes back to the front). The extension popup (1.14.0, reload it) shows more information and is clickable (go to tab, refresh, reconnect, copy code).

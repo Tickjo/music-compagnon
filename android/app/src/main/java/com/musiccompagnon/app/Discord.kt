@@ -47,6 +47,8 @@ object Discord {
     }
 
     private var activityAttached = false
+    /** Vrai quand le SDK a reçu son Activity (ouverture de l'appli, ou passage éclair par [AttachActivity] depuis la tuile). */
+    val attached: Boolean get() = activityAttached
     private var lastSent: List<String?> = emptyList()
     private var lastSentAt = 0L
     private var app: Context? = null
@@ -135,9 +137,24 @@ object Discord {
     }
 
     fun stop() {
-        if (ready && shown) runCatching { DiscordNative.nativeClear() }
+        if (ready && shown) clearAndFlush()
         shown = false
         ready = false
         main.removeCallbacks(tick)
+    }
+
+    /**
+     * Retire le statut ET laisse le SDK l'envoyer : nativeClear() ne fait que mettre la demande en file, elle part au tour de
+     * boucle suivant (nativeTick). Arrêter la boucle tout de suite après (désactivation depuis la tuile) laissait le statut figé
+     * sur Discord ; on fait donc tourner la boucle quelques instants de plus, même si le reste est déjà arrêté.
+     */
+    private fun clearAndFlush() {
+        runCatching { DiscordNative.nativeClear() }
+        flush(12)
+    }
+
+    private fun flush(left: Int) {
+        runCatching { DiscordNative.nativeTick() }
+        if (left > 0) main.postDelayed({ flush(left - 1) }, 150)
     }
 }

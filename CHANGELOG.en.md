@@ -1,5 +1,10 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.12.2
+- Discord, YouTube at ×2 (or any other speed): the progress bar now shows the **real** position and duration (no longer compressed), and the position is re-sent to Discord every 4.1 s (Discord's limit) to stay reasonably accurate; jumps of a few seconds between two updates are normal.
+- Discord, fast forward / rewind (YouTube's ← → keys, clicking the bar): jumps of 2 s or more are now detected (before: more than 5 s, so the 5 s arrow keys went unnoticed) and sent without waiting for the usual 3.5 s spacing, within Discord's limit of 5 updates per 20 s.
+- Android 0.6.1: turning the status on from the **tile** now starts it right away (an invisible activity gives the Discord SDK the Activity it requires, instead of waiting for you to open the app); turning it off from the tile now really **removes** the status from Discord (the removal request was not sent before the SDK stopped). Not tried on a phone: please confirm.
+
 ## 1.12.1
 - Deezer, personal MP3s (added by hand to a playlist, e.g. downloaded from YouTube): Deezer does not update its Media Session for them, so the app showed the **previous** track's title, artist and cover. Title, artist and album are now read from Deezer's player (file tags), with no stale cover. No Deezer link or search is generated for these files any more (it would lead to another track); they are not shared in "Listen with friends", since friends cannot open them.
 - The extension is now 1.14.1: reload it after updating.

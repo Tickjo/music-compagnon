@@ -32,6 +32,21 @@ pub fn next_send_at(sends: &std::collections::VecDeque<i64>, last: i64, lyric_mo
     if !lyric_mode {
         return last + MIN_GAP_MS;
     }
+    even_spacing(sends, last)
+}
+
+/// Quand un saut de position peut partir : tout de suite tant que la limite de Discord (5 par 20 s) n'est pas atteinte.
+pub fn urgent_send_at(sends: &std::collections::VecDeque<i64>, last: i64) -> i64 {
+    let mut t = last + URGENT_MIN_GAP_MS;
+    if sends.len() >= LYRIC_BURST {
+        t = t.max(sends[sends.len() - LYRIC_BURST] + LYRIC_WINDOW_MS);
+    }
+    t
+}
+/// Écart minimal entre deux envois quand l'un d'eux est un saut de position.
+const URGENT_MIN_GAP_MS: i64 = 300;
+
+fn even_spacing(sends: &std::collections::VecDeque<i64>, last: i64) -> i64 {
     let mut t = last + LYRIC_MIN_GAP_MS;
     if sends.len() >= LYRIC_BURST {
         t = t.max(sends[sends.len() - LYRIC_BURST] + LYRIC_WINDOW_MS);
@@ -62,8 +77,11 @@ pub struct PresenceData {
     pub album_art: Option<String>,
     pub current_time: f64,
     pub total_duration: f64,
-    /// Vitesse de lecture (1 = normale) : à 2x, la barre Discord (qui avance en temps réel) doit être comprimée.
+    /// Vitesse de lecture (1 = normale). La barre Discord avance en temps réel : à une autre vitesse elle se décale de la vraie
+    /// position, qui est donc renvoyée régulièrement (voir `Feed`) plutôt que de comprimer la durée affichée.
     pub rate: f64,
+    /// Saut de position (flèches ← →, clic sur la barre) : à envoyer sans attendre l'espacement habituel (dans la limite de Discord).
+    pub urgent: bool,
     /// Lien du contenu (titre cliquable dans Discord) ; seuls les liens http(s) sont envoyés.
     pub url: Option<String>,
     /// Type d'activité de CETTE plateforme (rempli par le groupe de connexions) ; `None` = valeur par défaut de la connexion.
@@ -314,9 +332,10 @@ pub fn build_activity(d: &PresenceData, elapsed_since_queued: f64, wall_ms: i64,
     }
     if d.is_playing && d.total_duration > 0.0 {
         a["timestamps"] = json!({
-            // Discord compte en temps réel : à la vitesse x, il reste (durée - position) / x secondes.
-            "start": wall_ms - (cur / rate * 1000.0) as i64,
-            "end": wall_ms + ((d.total_duration - cur) / rate * 1000.0) as i64,
+            // Vraie position et vraie durée du média, même en x2 : Discord fait avancer la barre en temps réel, elle prend donc du retard
+            // (ou de l'avance) sur la lecture entre deux envois ; `Feed` renvoie la position régulièrement pour la recaler.
+            "start": wall_ms - (cur * 1000.0) as i64,
+            "end": wall_ms + ((d.total_duration - cur) * 1000.0) as i64,
         });
     }
     a
@@ -358,8 +377,11 @@ async fn run(hub: Arc<Hub>, connector: Connector, activity_type: u8, mut rx: mps
         let op_deadline = if pending.as_ref().is_some_and(|p| matches!(p.op, Op::Clear)) {
             Instant::now()
         } else if pending.is_some() {
-            let lyric_mode = matches!(&pending, Some(Pending { op: Op::Set(d), .. }) if d.lines.uses_lyric());
-            Instant::now() + Duration::from_millis((next_send_at(&sends, last_op_ts, lyric_mode) - now_ms()).max(0) as u64)
+            // Paroles en direct ou vitesse ≠ 1 (position renvoyée régulièrement) : envois espacés régulièrement sous la limite de Discord.
+            let lyric_mode = matches!(&pending, Some(Pending { op: Op::Set(d), .. }) if d.lines.uses_lyric() || (d.rate - 1.0).abs() > f64::EPSILON);
+            let urgent = matches!(&pending, Some(Pending { op: Op::Set(d), .. }) if d.urgent);
+            let at = if urgent { urgent_send_at(&sends, last_op_ts) } else { next_send_at(&sends, last_op_ts, lyric_mode) };
+            Instant::now() + Duration::from_millis((at - now_ms()).max(0) as u64)
         } else {
             far
         };
@@ -455,6 +477,7 @@ mod tests {
             current_time: cur,
             total_duration: total,
             rate: 1.0,
+            urgent: false,
             url: None,
             activity_type: None,
         }
@@ -541,19 +564,29 @@ mod tests {
     }
 
     #[test]
-    fn double_speed_compresses_the_bar() {
-        // 2x : à la position 30 sur 200, il reste 170 / 2 = 85 s en temps réel ; 30 / 2 = 15 s sont déjà « écoulées ».
+    fn double_speed_keeps_the_real_position_and_duration() {
+        // 2x : la barre montre la vraie position (30 sur 200), pas une durée comprimée ; elle est recalée par les renvois réguliers.
         let mut d = data("Titre", true, 30.0, 200.0);
         d.rate = 2.0;
         let a = build_activity(&d, 0.0, 1_000_000, 2);
-        assert_eq!(a["timestamps"]["start"], 1_000_000 - 15_000);
-        assert_eq!(a["timestamps"]["end"], 1_000_000 + 85_000);
-        // 2 s de retard d'envoi = 4 s de lecture : position 34 → 17 s écoulées
+        assert_eq!(a["timestamps"]["start"], 1_000_000 - 30_000);
+        assert_eq!(a["timestamps"]["end"], 1_000_000 + 170_000);
+        // 2 s de retard d'envoi = 4 s de lecture : position 34
         let a = build_activity(&d, 2.0, 1_000_000, 2);
-        assert_eq!(a["timestamps"]["start"], 1_000_000 - 17_000);
+        assert_eq!(a["timestamps"]["start"], 1_000_000 - 34_000);
         // vitesse absurde ou absente : traitée comme 1
         d.rate = 0.0;
         assert_eq!(build_activity(&d, 0.0, 1_000_000, 2)["timestamps"]["start"], 1_000_000 - 30_000);
+    }
+
+    #[test]
+    fn a_jump_is_sent_right_away_within_discords_limit() {
+        let mut sends: std::collections::VecDeque<i64> = [1_000, 9_000, 20_000].into();
+        assert_eq!(urgent_send_at(&sends, 20_000), 20_300, "presque tout de suite, au lieu des 3,5 s habituelles");
+        assert_eq!(next_send_at(&sends, 20_000, false), 23_500);
+        // 5 envois dans les 20 dernières secondes : on attend la fin de la fenêtre (jamais de rafale refusée par Discord)
+        sends = [10_000, 12_000, 14_000, 16_000, 18_000].into();
+        assert_eq!(urgent_send_at(&sends, 18_000), 10_000 + 20_250);
     }
 
     #[test]

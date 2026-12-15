@@ -139,8 +139,21 @@ class MusicTileService : TileService() {
 
     override fun onClick() {
         NowPlaying.init(this)
-        Link.setEnabled(this, !Link.enabled(this))
+        val turnOn = !Link.enabled(this)
+        Link.setEnabled(this, turnOn)
         paint(this)
+        // Le SDK Discord exige une Activity : sans elle (appli pas ouverte depuis le démarrage du téléphone), le statut n'est pas
+        // publié avant que tu ouvres l'appli. On passe donc un instant par une activité invisible qui la lui donne.
+        if (turnOn && DiscordNative.loaded && !Discord.attached) {
+            val intent = Intent(this, AttachActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    startActivityAndCollapse(PendingIntent.getActivity(this, 2, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                } else {
+                    @Suppress("DEPRECATION") startActivityAndCollapse(intent)
+                }
+            } catch (_: Exception) { /* au pire, le statut attendra l'ouverture de l'appli */ }
+        }
     }
 
     private fun paint(context: Context) {
@@ -157,5 +170,16 @@ class MusicTileService : TileService() {
         fun refresh(context: Context) {
             try { requestListeningState(context, ComponentName(context, MusicTileService::class.java)) } catch (_: Exception) {}
         }
+    }
+}
+
+/** Activité invisible lancée par la tuile : elle donne au SDK Discord l'Activity qu'il exige, puis se ferme aussitôt. */
+class AttachActivity : android.app.Activity() {
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        NowPlaying.init(this)
+        Discord.attachActivity(this)
+        // laisse au SDK le temps de s'accrocher avant de fermer
+        window.decorView.postDelayed({ finish() }, 700)
     }
 }

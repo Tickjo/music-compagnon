@@ -29,6 +29,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Invisible : lancée par la tuile pour donner au SDK Discord son Activity, puis se ferme. -->
+        <activity
+            android:name=".AttachActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Lit les lecteurs de musique (Deezer, Spotify) : demande l'accès aux notifications, accordé par l'utilisateur. -->
         <service
             android:name=".MusicListenerService"
