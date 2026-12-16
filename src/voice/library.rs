@@ -174,7 +174,9 @@ pub(crate) mod tests {
         assert!(parse_user_path("www.deezer.com/fr").is_err());
         assert!(parse_user_path("").is_err());
         assert!(parse_user_path("musique/dossier").is_err());
-        assert!(parse_user_path("  \"/home/moi/Musique\"  ").is_ok());
+        // un chemin complet avec guillemets et espaces (collé depuis l'Explorateur) est accepté, sur chaque système
+        let abs = std::env::temp_dir().join("Musique");
+        assert_eq!(parse_user_path(&format!("  \"{}\"  ", abs.display())).unwrap(), abs);
     }
 
     #[test]
