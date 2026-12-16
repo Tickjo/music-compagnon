@@ -34,13 +34,20 @@ fn mins(s: u64) -> String {
     }
 }
 
-fn who_listens(p: &crate::party::Peer) -> String {
+/// Ce que la personne écoute : icône lecture / pause suivie du titre (ou un texte si rien ne joue).
+fn who_listens(ui: &mut egui::Ui, p: &crate::party::Peer) {
     match &p.now {
         Some((t, playing)) => {
             let line = if t.artist.is_empty() { t.title.clone() } else { format!("{} — {}", t.title, t.artist) };
-            format!("{} {}", if *playing { "▶" } else { "⏸" }, line)
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                super::icons::show(ui, if *playing { super::icons::Icon::Play } else { super::icons::Icon::Pause }, 12.0, TEXT_DIM);
+                ui.label(RichText::new(line).color(TEXT_DIM).size(12.5));
+            });
         }
-        None => crate::i18n::tr("n'écoute rien pour l'instant"),
+        None => {
+            ui.label(RichText::new(crate::i18n::tr("n'écoute rien pour l'instant")).color(TEXT_DIM).size(12.5));
+        }
     }
 }
 
@@ -95,7 +102,7 @@ impl GuiApp {
                 }
                 ui.label(name);
                 if p.host {
-                    ui.label(RichText::new(crate::i18n::tr("★ hôte")).color(accent()).size(12.5));
+                    super::icons::label(ui, super::icons::Icon::Star, RichText::new(crate::i18n::tr("hôte")).size(12.5), accent());
                 }
                 if p.id == v.you {
                     ui.label(RichText::new(crate::i18n::tr("(toi)")).color(TEXT_DIM).size(12.5));
@@ -104,7 +111,7 @@ impl GuiApp {
                 if !p.online {
                     ui.label(RichText::new(crate::i18n::tr("· hors ligne")).color(ORANGE).size(12.5));
                 } else if with_kick || !p.host {
-                    ui.label(RichText::new(who_listens(p)).color(TEXT_DIM).size(12.5));
+                    who_listens(ui, p);
                 }
                 if with_kick && v.is_host() && p.id != v.you && ui.small_button(crate::i18n::tr("Exclure")).on_hover_text(crate::i18n::tr("Retire cette personne de la session.")).clicked() {
                     kick = Some(p.id);
@@ -169,7 +176,7 @@ impl GuiApp {
 
     /// Page dédiée.
     pub(super) fn party_tab(&mut self, ui: &mut egui::Ui) {
-        if ui.button(crate::i18n::tr("← Retour")).clicked() {
+        if super::icons::button(ui, super::icons::Icon::Left, &crate::i18n::tr("Retour"), false).clicked() {
             self.tab = Tab::Dashboard;
         }
         ui.add_space(6.0);

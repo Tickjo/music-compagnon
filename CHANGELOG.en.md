@@ -1,5 +1,11 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.13.0
+- Listen with friends: your own line in the participants list showed the old title (the relay does not send you your own updates). It now updates right away.
+- "Everyone" mode: when the track changes, a friend's player takes a while to load the new one. Meanwhile the old track still playing is no longer taken for an action of theirs, so it is no longer republished (the old track no longer comes back in a loop). Not tried with real players: please confirm.
+- **Setup guide**: after the first setup, the tab shows a menu where you pick the step to review (extension, connection, Discord, Minecraft mod, Stream Deck, troubleshooting) instead of redoing the wizard. Each card shows whether the step is done. The first-run wizard remains available at the bottom of the menu.
+- The emojis and symbols of the interface (✔, ⚠, ▶, ⏸, ★, 🌐, ♪, button arrows) are replaced by real icons from the open source **Papicons** set (Association Papillon, MIT license).
+
 ## 1.12.3
 - English: the **keyboard shortcuts** page (groups, actions, error messages) and the **Help and feedback** section (field hints such as "What you think of Music Compagnon…", etc.) are now translated.
 - English **log**: log lines (Log tab, copy, console) follow the app language and switch automatically, including lines already written. Reports sent to the developer stay in French.

@@ -1,1 +1,1 @@
-Traductions anglaises complétées (raccourcis clavier, aide et retours) et journal bilingue qui suit la langue de l'application. Android 0.6.2 : la tuile détecte tout de suite la musique déjà en cours.
+Écoute entre amis : ton titre s'affiche juste et le mode « Tout le monde » ne boucle plus à chaque changement de titre. Le tuto d'installation devient un menu où tu choisis l'étape à revoir. Les emojis sont remplacés par de vraies icônes (Papicons).

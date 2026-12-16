@@ -68,12 +68,16 @@ fn pill_state(i: u8, step: u8) -> u8 {
 
 fn pill(ui: &mut egui::Ui, n: usize, label: &str, state: u8) {
     let (txt, col) = match state {
-        2 => ("✔".to_string(), GREEN),
+        2 => (String::new(), GREEN),
         1 => ((n + 1).to_string(), accent()),
         _ => ((n + 1).to_string(), GREY),
     };
     ui.horizontal(|ui| {
-        ui.label(RichText::new(txt).size(18.0).strong().color(col));
+        if state == 2 {
+            super::icons::show(ui, super::icons::Icon::Check, 18.0, col);
+        } else {
+            ui.label(RichText::new(txt).size(18.0).strong().color(col));
+        }
         ui.label(RichText::new(label).size(15.0).color(if state == 1 { Color32::WHITE } else { TEXT_DIM }));
     });
 }
@@ -116,34 +120,18 @@ impl GuiApp {
         view.status.decks > 0 || crate::streamdeck_pack::plugins_dir().is_some_and(|p| crate::streamdeck_pack::is_installed(&p))
     }
 
-    /// Applique ce que demande un clic. `wizard` : assistant de première installation (l'écran est enregistré) ; sinon onglet du tuto.
-    pub(super) fn apply_act(&mut self, act: Act, wizard: bool) {
+    /// Applique ce que demande un clic de l'assistant de première installation (l'écran est enregistré).
+    pub(super) fn apply_act(&mut self, act: Act) {
         match act {
             Act::Goto(n) => {
-                if wizard {
-                    self.wiz_sub = None;
-                    self.set_setup_step(n.min(LAST_STEP));
-                } else {
-                    self.tuto_sub = None;
-                    self.tuto_step = n.min(LAST_STEP);
-                }
+                self.wiz_sub = None;
+                self.set_setup_step(n.min(LAST_STEP));
             }
-            Act::Sub(sub) => {
-                if wizard {
-                    self.wiz_sub = sub;
-                } else {
-                    self.tuto_sub = sub;
-                }
-            }
+            Act::Sub(sub) => self.wiz_sub = sub,
             Act::Finish => {
-                if wizard {
-                    self.set_setup_step(SETUP_DONE);
-                    self.wiz_sub = None;
-                    self.tab = super::Tab::Dashboard;
-                } else {
-                    self.tuto_step = SCREEN_EXTENSION;
-                    self.tuto_sub = None;
-                }
+                self.set_setup_step(SETUP_DONE);
+                self.wiz_sub = None;
+                self.tab = super::Tab::Dashboard;
             }
         }
     }
@@ -176,14 +164,14 @@ impl GuiApp {
         self.flow_banners(ui, view);
         let sub = self.wiz_sub;
         if let Some(act) = self.flow_screen(ui, view, step, sub) {
-            self.apply_act(act, true);
+            self.apply_act(act);
         }
     }
 
     /// Avertissements communs (pont réseau en erreur, services arrêtés).
     pub(super) fn flow_banners(&mut self, ui: &mut egui::Ui, view: &View) {
         if let Some(err) = &view.bridge_error {
-            ui.label(RichText::new(format!("⚠ {err}")).color(RED));
+            super::icons::label(ui, super::icons::Icon::Warn, RichText::new(err.to_string()), RED);
             if ui.button(crate::i18n::tr("Réessayer")).clicked() {
                 self.mgr.reapply();
             }
@@ -205,7 +193,7 @@ impl GuiApp {
         let step = self.mgr.settings().setup_step.min(LAST_STEP);
         let sub = self.wiz_sub;
         if let Some(act) = self.flow_nav(ui, view, step, sub) {
-            self.apply_act(act, true);
+            self.apply_act(act);
         }
     }
 
@@ -213,10 +201,15 @@ impl GuiApp {
     pub(super) fn flow_nav(&mut self, ui: &mut egui::Ui, view: &View, step: u8, sub: Option<Sub>) -> Option<Act> {
         let mut act = None;
         let primary = |t: &str| egui::Button::new(RichText::new(t).strong().color(Color32::WHITE)).fill(accent().gamma_multiply(0.8)).min_size(Vec2::new(150.0, 36.0));
+        let next = |ui: &egui::Ui| {
+            egui::Button::new((RichText::new(crate::i18n::tr("Suivant")).strong().color(Color32::WHITE), super::icons::image(ui.ctx(), super::icons::Icon::Right, 15.0, Color32::WHITE)))
+                .fill(accent().gamma_multiply(0.8))
+                .min_size(Vec2::new(150.0, 36.0))
+        };
         let any = self.mod_done(view) || self.deck_done(view);
         ui.horizontal(|ui| match (step, sub) {
             (SCREEN_OPTIONS, Some(_)) => {
-                if ui.button(crate::i18n::tr("← Retour")).clicked() {
+                if super::icons::button(ui, super::icons::Icon::Left, &crate::i18n::tr("Retour"), false).clicked() {
                     act = Some(Act::Sub(None));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -226,18 +219,18 @@ impl GuiApp {
                 });
             }
             _ => {
-                if step > SCREEN_EXTENSION && ui.button(crate::i18n::tr("← Précédent")).clicked() {
+                if step > SCREEN_EXTENSION && super::icons::button(ui, super::icons::Icon::Left, &crate::i18n::tr("Précédent"), false).clicked() {
                     act = Some(Act::Goto(step - 1));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| match step {
                     SCREEN_EXTENSION | SCREEN_LINK => {
-                        if ui.add(primary(crate::i18n::ts("Suivant →"))).clicked() {
+                        if ui.add(next(ui)).clicked() {
                             act = Some(Act::Goto(step + 1));
                         }
                     }
                     SCREEN_OPTIONS => {
                         // « Ignorer » : le setup est terminé, les options restent activables plus tard
-                        if ui.add(primary(if any { "Suivant →" } else { crate::i18n::ts("Ignorer") })).clicked() {
+                        if ui.add(if any { next(ui) } else { primary(crate::i18n::ts("Ignorer")) }).clicked() {
                             act = Some(Act::Goto(SCREEN_END));
                         }
                         ui.label(RichText::new(crate::i18n::tr("activable plus tard")).color(TEXT_DIM).size(13.0));
@@ -284,7 +277,7 @@ impl GuiApp {
         }
     }
 
-    fn screen_extension(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn screen_extension(&mut self, ui: &mut egui::Ui) {
         let planned = extension_pack::planned_extension_dir(self.mgr.dir());
         let shown = self.wiz_ext_path.clone().unwrap_or(planned);
         card(ui, |ui| {
@@ -335,7 +328,7 @@ impl GuiApp {
         });
     }
 
-    fn screen_link(&mut self, ui: &mut egui::Ui, view: &View) {
+    pub(super) fn screen_link(&mut self, ui: &mut egui::Ui, view: &View) {
         card(ui, |ui| {
             heading(ui, crate::i18n::ts("Connecter l'extension à Music Compagnon"));
             ui.add_space(6.0);
@@ -380,7 +373,12 @@ impl GuiApp {
                     .show(&mut cols[i], |ui| {
                         ui.set_min_height(170.0);
                         ui.set_width(ui.available_width());
-                        ui.label(RichText::new(if *done { format!("✔ {name}") } else { name.to_string() }).size(19.0).strong().color(if *done { GREEN } else { Color32::WHITE }));
+                        ui.horizontal(|ui| {
+                            if *done {
+                                super::icons::show(ui, super::icons::Icon::Check, 19.0, GREEN);
+                            }
+                            ui.label(RichText::new(*name).size(19.0).strong().color(if *done { GREEN } else { Color32::WHITE }));
+                        });
                         ui.add_space(6.0);
                         ui.add(egui::Label::new(RichText::new(*text).color(Color32::from_gray(215))).wrap());
                     })
@@ -397,7 +395,7 @@ impl GuiApp {
         act
     }
 
-    fn screen_mod(&mut self, ui: &mut egui::Ui, view: &View) {
+    pub(super) fn screen_mod(&mut self, ui: &mut egui::Ui, view: &View) {
         card(ui, |ui| {
             heading(ui, crate::i18n::ts("Mod Minecraft (facultatif)"));
             ui.add_space(4.0);
@@ -427,7 +425,7 @@ impl GuiApp {
         });
     }
 
-    fn screen_deck(&mut self, ui: &mut egui::Ui, view: &View) {
+    pub(super) fn screen_deck(&mut self, ui: &mut egui::Ui, view: &View) {
         card(ui, |ui| {
             heading(ui, crate::i18n::ts("Stream Deck (facultatif)"));
             ui.add_space(4.0);

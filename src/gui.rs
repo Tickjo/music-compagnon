@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 mod covers;
+mod icons;
 mod party_ui;
 mod fonts;
 pub(crate) mod overlay;
@@ -127,8 +128,7 @@ pub struct GuiApp {
     wiz_ext_path: Option<std::path::PathBuf>,
     wiz_mod_dl: bool,
     /// Onglet « Tuto d'installation » : mêmes écrans, avancement local.
-    tuto_step: u8,
-    tuto_sub: Option<wizard::Sub>,
+    tuto_page: Option<tuto::TutoPage>,
     tuto_imgs: wizard::TutoImages,
 }
 
@@ -210,8 +210,7 @@ impl GuiApp {
             wiz_sub: None,
             wiz_ext_path: None,
             wiz_mod_dl: false,
-            tuto_step: 0,
-            tuto_sub: None,
+            tuto_page: None,
             tuto_imgs: wizard::TutoImages::load(&cc.egui_ctx),
         }
     }
@@ -744,7 +743,7 @@ impl GuiApp {
                 None => {
                     let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
                     ui.painter().rect(rect, CornerRadius::same(10), Color32::from_rgb(44, 44, 62), Stroke::NONE, StrokeKind::Inside);
-                    ui.painter().text(rect.center(), Align2::CENTER_CENTER, "♪", FontId::proportional(48.0), TEXT_DIM);
+                    icons::image(ui.ctx(), icons::Icon::Music, 44.0, TEXT_DIM).paint_at(ui, egui::Rect::from_center_size(rect.center(), Vec2::splat(44.0)));
                 }
             }
             ui.vertical(|ui| {
@@ -1058,7 +1057,7 @@ impl GuiApp {
     pub(super) fn language_picker(&mut self, ui: &mut egui::Ui) {
         let current = crate::i18n::get();
         ui.horizontal(|ui| {
-            ui.label("🌐");
+            icons::show(ui, icons::Icon::Globe, 18.0, TEXT_DIM);
             for l in crate::i18n::Lang::ALL {
                 if ui.selectable_label(current == l, l.label()).clicked() && current != l {
                     crate::i18n::set(l);
@@ -1616,7 +1615,13 @@ impl GuiApp {
                                 }
                             });
                             match status.get(&a.id) {
-                                Some(HotkeyState::Failed(why)) => ui.label(RichText::new(format!("⚠ {}", crate::i18n::tr(why))).small().color(RED)),
+                                Some(HotkeyState::Failed(why)) => {
+                                    ui.horizontal(|ui| {
+                                        icons::show(ui, icons::Icon::Warn, 13.0, RED);
+                                        ui.label(RichText::new(crate::i18n::tr(why)).small().color(RED));
+                                    })
+                                    .response
+                                }
                                 _ => ui.label(""),
                             };
                             ui.end_row();

@@ -1,1 +1,1 @@
-English translations completed (keyboard shortcuts, help and feedback) and a bilingual log that follows the app language. Android 0.6.2: the tile now detects music that is already playing right away.
+Listen with friends: your title now shows correctly and "Everyone" mode no longer loops on every track change. The setup guide becomes a menu where you pick the step to review. Emojis are replaced by real icons (Papicons).

@@ -301,6 +301,37 @@ pub struct FollowMemory {
     quiet_until: Option<Instant>,
     last_seek: Option<Instant>,
     last_toggle: Option<Instant>,
+    /// Dernier titre de la session vu ici (pour repérer un changement de titre).
+    seen_session: Option<Track>,
+    /// Titre que la session vient de quitter, et jusqu'à quand : tant que mon lecteur le joue encore (chargement du nouveau titre,
+    /// parfois long), ce n'est PAS une action de ma part et il ne doit pas être republié (sinon l'ancien titre revient en boucle).
+    leaving: Option<(Track, Instant)>,
+}
+
+/// Combien de temps après un changement de titre de la session l'ancien titre est ignoré s'il joue encore ici.
+const LEAVING_FOR: Duration = Duration::from_secs(25);
+
+impl FollowMemory {
+    /// À appeler à chaque tour avec le titre de la session et celui joué ici.
+    fn session_tick(&mut self, session: Option<&Track>, local: Option<&Track>, now: Instant) {
+        if let Some(t) = session {
+            if let Some(old) = self.seen_session.as_ref().filter(|o| !same_track(o, t)) {
+                self.leaving = Some((old.clone(), now + LEAVING_FOR));
+            }
+            self.seen_session = Some(t.clone());
+            if local.is_some_and(|l| same_track(l, t)) {
+                self.leaving = None; // arrivé sur le nouveau titre
+            }
+        }
+        if self.leaving.as_ref().is_some_and(|(_, until)| now >= *until) {
+            self.leaving = None;
+        }
+    }
+
+    /// Mon lecteur joue-t-il encore le titre que la session vient de quitter ?
+    fn is_leaving(&self, local: &Track) -> bool {
+        self.leaving.as_ref().is_some_and(|(t, _)| same_track(t, local))
+    }
 }
 
 /// Titre à lancer soi-même : son nom, et une adresse à ouvrir (page du titre, ou recherche sur sa plateforme) si on en connaît une.
@@ -950,6 +981,15 @@ impl Party {
         });
         if changed {
             *last_now = Some((cur.clone(), playing, now));
+            // le relais ne me renvoie pas mes propres « now » : je mets à jour ma ligne ici (sinon elle garde l'ancien titre)
+            {
+                let mut g = lock(&self.inner);
+                let you = g.you;
+                if let Some(p) = g.peers.iter_mut().find(|p| p.id == you) {
+                    p.now = cur.clone().map(|t| (t, playing));
+                }
+            }
+            self.changed();
             let _ = sink.send(Message::text(json!({"t": "now", "track": cur.as_ref().map(Track::to_json), "playing": playing}).to_string())).await;
         }
         if you != 0 && you == host && mode == Mode::Host {
@@ -965,7 +1005,8 @@ impl Party {
                 // tous contrôlent : mes actions (pause, saut, nouveau titre) deviennent celles de la session…
                 match &local {
                     Some(l) => {
-                        if should_publish_as_member(last_sync.as_ref().map(|(l, at)| (l, *at)), l, remote.as_ref(), mem.quiet_until, now) {
+                        mem.session_tick(remote.as_ref().map(|r| &r.track), Some(&l.track), now);
+                        if !mem.is_leaving(&l.track) && should_publish_as_member(last_sync.as_ref().map(|(l, at)| (l, *at)), l, remote.as_ref(), mem.quiet_until, now) {
                             let _ = sink.send(Message::text(json!({"t": "sync", "track": l.track.to_json(), "playing": l.playing, "pos": l.pos}).to_string())).await;
                             // la session, c'est maintenant ce que je viens de publier (le relais me renverra la même chose)
                             remote = Some(Remote { track: l.track.clone(), playing: l.playing, pos: l.pos, received: now });
@@ -973,7 +1014,10 @@ impl Party {
                         }
                         *last_sync = Some((l.clone(), now));
                     }
-                    None => *last_sync = None,
+                    None => {
+                        mem.session_tick(remote.as_ref().map(|r| &r.track), None, now);
+                        *last_sync = None;
+                    }
                 }
             } else {
                 *last_sync = None;
@@ -1228,6 +1272,30 @@ mod tests {
         // un autre titre lancé par l'utilisateur
         let other = Local { track: track("Autre", "Art", "7", "deezer"), playing: true, pos: 0.0 };
         assert!(should_publish_as_member(Some((&l(true, 10.0), at(9))), &other, Some(&session(true, 11.0)), None, at(10)));
+    }
+
+    #[test]
+    fn the_track_the_session_just_left_is_not_republished_while_the_new_one_loads() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let old = track("Ancien", "A", "1", "deezer");
+        let new = track("Nouveau", "A", "2", "deezer");
+        let mut mem = FollowMemory::default();
+        mem.session_tick(Some(&old), Some(&old), at(0));
+        assert!(!mem.is_leaving(&old));
+        // la session passe au nouveau titre ; mon lecteur joue encore l'ancien (chargement lent)
+        mem.session_tick(Some(&new), Some(&old), at(1));
+        assert!(mem.is_leaving(&old), "même 10 s plus tard, quand le silence après commande est fini");
+        mem.session_tick(Some(&new), Some(&old), at(12));
+        assert!(mem.is_leaving(&old));
+        // mon lecteur arrive sur le nouveau titre : fini
+        mem.session_tick(Some(&new), Some(&new), at(13));
+        assert!(!mem.is_leaving(&old));
+        // un titre quitté mais jamais atteint finit par être de nouveau pris pour une action de l'utilisateur
+        mem.session_tick(Some(&old), Some(&new), at(20));
+        assert!(mem.is_leaving(&new));
+        mem.session_tick(Some(&old), Some(&new), at(60));
+        assert!(!mem.is_leaving(&new));
     }
 
     #[test]

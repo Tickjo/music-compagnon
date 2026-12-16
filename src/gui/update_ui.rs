@@ -170,11 +170,11 @@ impl GuiApp {
                 }
                 match &status {
                     Status::Checking => ui.label(RichText::new(crate::i18n::tr("Recherche…")).color(TEXT_DIM)),
-                    Status::UpToDate => ui.label(RichText::new(crate::i18n::tr("✔ À jour")).color(GREEN)),
+                    Status::UpToDate => ui.horizontal(|ui| super::icons::label(ui, super::icons::Icon::Check, RichText::new(crate::i18n::tr("À jour")), GREEN)).response,
                     Status::Available(m) => ui.label(RichText::new(crate::i18n::tr(&format!("Version {} disponible (voir le bandeau en haut)", m.version))).color(accent())),
                     Status::Downloading => ui.label(RichText::new(crate::i18n::tr("Téléchargement…")).color(TEXT_DIM)),
                     Status::Installed(v) => ui.label(RichText::new(crate::i18n::tr(&format!("Version {v} prête : redémarrage nécessaire"))).color(GREEN)),
-                    Status::Error(e) => ui.label(RichText::new(format!("⚠ {e}")).color(RED)),
+                    Status::Error(e) => ui.horizontal(|ui| super::icons::label(ui, super::icons::Icon::Warn, RichText::new(e.to_string()), RED)).response,
                     Status::Idle => ui.label(""),
                 };
             });

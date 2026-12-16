@@ -1,5 +1,11 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.13.0
+- « Écouter avec des amis » : ta propre ligne dans la liste des participants affichait l'ancien titre (le relais ne te renvoie pas tes propres mises à jour). Elle se met maintenant à jour tout de suite.
+- Mode « Tout le monde » : quand le titre change, le lecteur d'un ami met un moment à charger le nouveau. Pendant ce temps, l'ancien titre qui joue encore n'est plus pris pour une action de sa part, donc il n'est plus republié (l'ancien titre ne revient plus en boucle). Non essayé avec de vrais lecteurs : à confirmer chez toi.
+- **Tuto d'installation** : après le premier setup, l'onglet affiche un menu où tu choisis l'étape à revoir (extension, connexion, Discord, mod Minecraft, Stream Deck, dépannage) au lieu de refaire l'assistant. Chaque carte indique si l'étape est faite. L'assistant de première installation reste disponible en bas du menu.
+- Les emojis et symboles de l'interface (✔, ⚠, ▶, ⏸, ★, 🌐, ♪, flèches des boutons) sont remplacés par de vraies icônes du jeu open source **Papicons** (Association Papillon, licence MIT).
+
 ## 1.12.3
 - Anglais : la page des **raccourcis clavier** (groupes, actions, messages d'erreur) et la section **Aide et retours** (textes d'aide des champs « Ce que tu penses de Music Compagnon… », etc.) sont maintenant traduites.
 - **Journal** en anglais : les lignes du journal (onglet Journal, copie, console) suivent la langue de l'application et changent automatiquement, y compris pour les lignes déjà écrites. Les rapports envoyés au développeur restent en français.

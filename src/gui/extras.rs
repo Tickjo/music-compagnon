@@ -178,7 +178,7 @@ impl GuiApp {
 
     /// Page « Notes de version » : toutes les versions, de la plus récente à la plus ancienne, avec le détail des changements.
     pub(super) fn versions_tab(&mut self, ui: &mut egui::Ui) {
-        if ui.button(crate::i18n::tr("← Retour")).clicked() {
+        if super::icons::button(ui, super::icons::Icon::Left, &crate::i18n::tr("Retour"), false).clicked() {
             self.tab = super::Tab::Settings;
         }
         ui.add_space(6.0);
