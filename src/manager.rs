@@ -100,6 +100,8 @@ pub struct Manager {
     pub spotify: Arc<crate::spotify_api::Link>,
     /// « Écouter avec des amis » (client du serveur relais).
     pub party: Arc<crate::party::Party>,
+    /// Bot vocal Discord (fichiers audio locaux de l'utilisateur uniquement).
+    pub voice: crate::voice::Voice,
 }
 
 impl Manager {
@@ -128,6 +130,7 @@ impl Manager {
         let spotify = crate::spotify_api::Link::new(hub.clone(), dir.clone(), crate::spotify_api::Endpoints::default());
         let lyrics_store = crate::lyrics::Store::new(&hub, &dir);
         let party = crate::party::Party::new(hub.clone(), rt.clone(), dir.clone());
+        let voice = crate::voice::Voice::new(rt.clone(), dir.clone());
         let me = Arc::new(Self {
             rt,
             updater: crate::update::Updater::new(),
@@ -152,7 +155,9 @@ impl Manager {
             stream_style: Default::default(),
             spotify,
             party,
+            voice,
         });
+        me.voice.start();
         // Historique d'écoute : suit la lecture toutes les secondes (même fenêtre cachée) tant que l'option est active.
         let weak = Arc::downgrade(&me);
         me.rt.spawn(async move {
@@ -658,6 +663,7 @@ impl Manager {
     /// Arrêt propre : coupe tout (statut Discord vidé, connexions fermées, port libéré).
     pub async fn shutdown(self: &Arc<Self>) {
         self.running.store(false, Ordering::SeqCst);
+        self.voice.shutdown().await;
         self.clone().apply().await;
         tokio::time::sleep(std::time::Duration::from_millis(400)).await; // laisse partir l'effacement Discord
     }

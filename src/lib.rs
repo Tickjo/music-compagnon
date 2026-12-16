@@ -30,6 +30,7 @@ pub mod stream;
 pub mod startlog;
 pub mod update;
 pub mod visualizer;
+pub mod voice;
 pub mod state;
 
 use tokio::time::Instant;

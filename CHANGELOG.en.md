@@ -1,5 +1,12 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.14.0
+- **Discord voice bot** (new tab): the bot joins a voice channel on your server and plays **your own audio files** (mp3, flac, ogg, wav, m4a, aac), with play, pause, resume, previous / next track, stop, volume, shuffle and repeat. It never streams Deezer, Spotify or YouTube (their terms of use forbid it).
+- The bot runs inside the app, with no server to host: you create your own Discord application, paste the bot token (encrypted on the computer with Windows, never written in the settings or the log) and the Client ID. A step-by-step guide is on the page.
+- Discord account sign-in through OAuth2 (PKCE, no secret, only the “identify” and “guilds” permissions): the app only offers servers where you are a member **and** the bot is present, then the voice channels where the bot really has the rights (view, connect, speak), with the reason when it does not.
+- Playlists: folders (subfolders included) and single files, added by path or drag and drop. Deleted or unreadable files are skipped, and playback stops with a message if the whole queue fails.
+- Edge cases handled: bot removed from the channel, deleted channel, lost voice connection (automatic reconnection then a clean stop), bot stopped, refused token, leaving the channel after a period without playback (adjustable).
+
 ## 1.13.0
 - Listen with friends: your own line in the participants list showed the old title (the relay does not send you your own updates). It now updates right away.
 - "Everyone" mode: when the track changes, a friend's player takes a while to load the new one. Meanwhile the old track still playing is no longer taken for an action of theirs, so it is no longer republished (the old track no longer comes back in a loop). Not tried with real players: please confirm.

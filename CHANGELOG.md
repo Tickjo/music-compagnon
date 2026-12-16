@@ -1,5 +1,12 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.14.0
+- **Bot vocal Discord** (nouvel onglet) : le bot rejoint un salon vocal de ton serveur et y joue **tes propres fichiers audio** (mp3, flac, ogg, wav, m4a, aac), avec lecture, pause, reprise, titre précédent / suivant, arrêt, volume, aléatoire et répétition. Il ne diffuse jamais Deezer, Spotify ni YouTube (leurs conditions d'utilisation l'interdisent).
+- Le bot tourne dans l'application, sans serveur à héberger : tu crées ta propre application Discord, tu colles le jeton du bot (chiffré sur l'ordinateur avec Windows, jamais écrit dans les réglages ni le journal) et le « Client ID ». Un guide pas à pas est dans la page.
+- Connexion du compte Discord par OAuth2 (PKCE, sans secret, autorisations « identify » et « guilds » seulement) : l'application propose uniquement les serveurs où tu es membre **et** où le bot est présent, puis les salons vocaux où le bot a bien les droits (voir, se connecter, parler), avec la raison quand ce n'est pas le cas.
+- Playlists : dossiers (sous-dossiers inclus) et fichiers isolés, ajoutés par chemin ou par glisser-déposer. Les fichiers supprimés ou illisibles sont sautés, et la lecture s'arrête avec un message si toute la file échoue.
+- Cas limites gérés : retrait du bot du salon, salon supprimé, perte de connexion vocale (reconnexion automatique puis abandon propre), bot arrêté, jeton refusé, quitter le salon après un temps sans lecture (réglable).
+
 ## 1.13.0
 - « Écouter avec des amis » : ta propre ligne dans la liste des participants affichait l'ancien titre (le relais ne te renvoie pas tes propres mises à jour). Elle se met maintenant à jour tout de suite.
 - Mode « Tout le monde » : quand le titre change, le lecteur d'un ami met un moment à charger le nouveau. Pendant ce temps, l'ancien titre qui joue encore n'est plus pris pour une action de sa part, donc il n'est plus republié (l'ancien titre ne revient plus en boucle). Non essayé avec de vrais lecteurs : à confirmer chez toi.

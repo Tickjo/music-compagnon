@@ -42,7 +42,7 @@ impl Default for Endpoints {
 
 // ---------- PKCE ----------
 
-fn b64url(bytes: &[u8]) -> String {
+pub(crate) fn b64url(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for c in bytes.chunks(3) {
@@ -66,7 +66,7 @@ pub fn pkce_challenge(verifier: &str) -> String {
     b64url(&Sha256::digest(verifier.as_bytes()))
 }
 
-fn urlenc(s: &str) -> String {
+pub(crate) fn urlenc(s: &str) -> String {
     let mut o = String::new();
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
@@ -78,7 +78,7 @@ fn urlenc(s: &str) -> String {
     o
 }
 
-fn form(pairs: &[(&str, &str)]) -> String {
+pub(crate) fn form(pairs: &[(&str, &str)]) -> String {
     pairs.iter().map(|(k, v)| format!("{}={}", urlenc(k), urlenc(v))).collect::<Vec<_>>().join("&")
 }
 
@@ -114,7 +114,7 @@ impl std::fmt::Debug for Tokens {
     }
 }
 
-fn now_secs() -> u64 {
+pub(crate) fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -185,6 +185,11 @@ pub async fn refresh_tokens(ep: &Endpoints, client_id: &str, t: &Tokens) -> Resu
 
 /// Lit la requête de retour (`GET /callback?code=…&state=…`) : le code si l'état correspond, sinon l'erreur lisible.
 pub fn parse_callback(request_line: &str, expected_state: &str) -> Result<String, String> {
+    parse_callback_for(request_line, expected_state, "Spotify")
+}
+
+/// Comme [`parse_callback`], pour un autre service (nom utilisé dans les messages d'erreur).
+pub fn parse_callback_for(request_line: &str, expected_state: &str, service: &str) -> Result<String, String> {
     let target = request_line.split(' ').nth(1).unwrap_or("");
     let Some(query) = target.strip_prefix("/callback?") else { return Err("adresse inattendue".into()) };
     let mut code = None;
@@ -203,13 +208,18 @@ pub fn parse_callback(request_line: &str, expected_state: &str) -> Result<String
         return Err("réponse non reconnue (état différent) : recommence la connexion".into());
     }
     if let Some(e) = error {
-        return Err(if e == "access_denied" { "connexion refusée dans Spotify".into() } else { format!("Spotify a répondu : {}", e.chars().take(40).collect::<String>()) });
+        return Err(if e == "access_denied" { format!("connexion refusée dans {service}") } else { format!("{service} a répondu : {}", e.chars().take(40).collect::<String>()) });
     }
     code.filter(|c| !c.is_empty() && c.len() < 2048 && c.bytes().all(|b| b.is_ascii_graphic())).ok_or_else(|| "pas de code dans la réponse".into())
 }
 
 /// Attend le retour du navigateur sur 127.0.0.1 (une seule réponse acceptée, 3 minutes maximum).
 pub async fn wait_for_code(listener: TcpListener, expected_state: &str) -> Result<String, String> {
+    wait_for_code_from(listener, expected_state, "Spotify").await
+}
+
+/// Comme [`wait_for_code`], pour un autre service (nom utilisé dans la page de retour et les messages).
+pub async fn wait_for_code_from(listener: TcpListener, expected_state: &str, service: &str) -> Result<String, String> {
     let work = async {
         loop {
             let (mut s, _) = listener.accept().await.map_err(|e| e.to_string())?;
@@ -221,10 +231,10 @@ pub async fn wait_for_code(listener: TcpListener, expected_state: &str) -> Resul
                 let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
                 continue; // favicon, sondes : on continue d'attendre
             }
-            let res = parse_callback(line, expected_state);
+            let res = parse_callback_for(line, expected_state, service);
             let (title, msg) = match &res {
-                Ok(_) => ("Connecté", "Music Compagnon est connecté à Spotify. Tu peux fermer cet onglet."),
-                Err(_) => ("Échec", "La connexion à Spotify a échoué. Reviens dans Music Compagnon pour réessayer."),
+                Ok(_) => ("Connecté", format!("Music Compagnon est connecté à {service}. Tu peux fermer cet onglet.")),
+                Err(_) => ("Échec", format!("La connexion à {service} a échoué. Reviens dans Music Compagnon pour réessayer.")),
             };
             let body = format!("<!doctype html><meta charset=utf-8><title>{title}</title><body style=\"font-family:sans-serif;background:#111;color:#eee;text-align:center;padding-top:20vh\"><h1>{title}</h1><p>{msg}</p>");
             let head = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n", body.len());
@@ -234,12 +244,17 @@ pub async fn wait_for_code(listener: TcpListener, expected_state: &str) -> Resul
             return res;
         }
     };
-    tokio::time::timeout(Duration::from_secs(180), work).await.map_err(|_| "délai dépassé : aucune réponse de Spotify".to_string())?
+    tokio::time::timeout(Duration::from_secs(180), work).await.map_err(|_| format!("délai dépassé : aucune réponse de {service}"))?
 }
 
 /// Ouvre la page de connexion dans le navigateur par défaut (uniquement une adresse Spotify en https).
 pub fn open_in_browser(url: &str) -> std::io::Result<()> {
-    if !url.starts_with("https://accounts.spotify.com/") && !url.starts_with("http://127.0.0.1:") {
+    open_url(url, "https://accounts.spotify.com/")
+}
+
+/// Ouvre une adresse dans le navigateur : uniquement `https_prefix` (https) ou la boucle locale.
+pub fn open_url(url: &str, https_prefix: &str) -> std::io::Result<()> {
+    if !url.starts_with(https_prefix) && !url.starts_with("http://127.0.0.1:") {
         return Err(std::io::Error::other("adresse refusée"));
     }
     #[cfg(windows)]

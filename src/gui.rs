@@ -14,6 +14,7 @@ use std::time::Duration;
 mod covers;
 mod icons;
 mod party_ui;
+mod voice_ui;
 mod fonts;
 pub(crate) mod overlay;
 mod playlists;
@@ -69,6 +70,8 @@ pub enum Tab {
     Versions,
     /// « Écouter avec des amis » (ouvert depuis le tableau de bord ou la barre latérale).
     Party,
+    /// Bot vocal Discord (fichiers audio locaux).
+    Voice,
     Tuto,
     Log,
 }
@@ -146,6 +149,10 @@ impl GuiApp {
         });
         // Stream Deck : une demande (playlists, déplacer, volume) redessine la fenêtre principale ET l'overlay tout de suite.
         mgr.party.set_on_change({
+            let ctx = cc.egui_ctx.clone();
+            Arc::new(move || ctx.request_repaint())
+        });
+        mgr.voice.set_on_change({
             let ctx = cc.egui_ctx.clone();
             Arc::new(move || ctx.request_repaint())
         });
@@ -541,6 +548,7 @@ impl eframe::App for GuiApp {
                 Tab::History => self.history_tab(ui),
                 Tab::Versions => self.versions_tab(ui),
                 Tab::Party => self.party_tab(ui),
+                Tab::Voice => self.voice_tab(ui),
                 Tab::Settings => self.settings(ui, &view),
                 Tab::Tuto => self.tuto(ui, &view),
                 Tab::Log => self.log(ui),
@@ -588,6 +596,7 @@ impl GuiApp {
             (Tab::Dashboard, crate::i18n::ts("Tableau de bord")),
             (Tab::Features, crate::i18n::ts("Fonctionnalités")),
             (Tab::Party, crate::i18n::ts("Écouter avec des amis")),
+            (Tab::Voice, crate::i18n::ts("Bot vocal Discord")),
             (Tab::History, crate::i18n::ts("Historique")),
             (Tab::Settings, crate::i18n::ts("Paramètres")),
             (Tab::Tuto, crate::i18n::ts("Tuto d'installation")),

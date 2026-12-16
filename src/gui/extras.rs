@@ -61,6 +61,8 @@ pub struct Extras {
     diag: Option<Arc<Mutex<Option<Vec<DiagRow>>>>>,
     /// Saisies de la page « Écouter avec des amis ».
     pub(super) party: super::party_ui::PartyForm,
+    /// Saisies de la page « Bot vocal Discord ».
+    pub(super) voice: super::voice_ui::VoiceForm,
 }
 
 impl Extras {
