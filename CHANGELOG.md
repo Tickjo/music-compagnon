@@ -1,5 +1,8 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.14.1
+- Bot vocal Discord : le bouton « Se connecter avec Discord » ouvrait l'Explorateur de fichiers au lieu du navigateur (l'adresse d'autorisation est longue). Les adresses s'ouvrent maintenant par la méthode de Windows prévue pour les liens, aussi pour la connexion Spotify.
+
 ## 1.14.0
 - **Bot vocal Discord** (nouvel onglet) : le bot rejoint un salon vocal de ton serveur et y joue **tes propres fichiers audio** (mp3, flac, ogg, wav, m4a, aac), avec lecture, pause, reprise, titre précédent / suivant, arrêt, volume, aléatoire et répétition. Il ne diffuse jamais Deezer, Spotify ni YouTube (leurs conditions d'utilisation l'interdisent).
 - Le bot tourne dans l'application, sans serveur à héberger : tu crées ta propre application Discord, tu colles le jeton du bot (chiffré sur l'ordinateur avec Windows, jamais écrit dans les réglages ni le journal) et le « Client ID ». Un guide pas à pas est dans la page.

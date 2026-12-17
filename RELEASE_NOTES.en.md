@@ -1,1 +1,1 @@
-New: the Discord voice bot. It plays your own audio files (mp3, flac, ogg, wav, m4a, aac) in a voice channel on your server, with play, pause, next / previous track, stop, volume, shuffle and repeat, all from the app. Sign in your Discord account with OAuth2 to pick the server and the channel; the bot token is encrypted on your computer. It never streams Deezer, Spotify or YouTube.
+Fix: “Sign in with Discord” now opens the browser (it opened File Explorer). The Discord voice bot plays your audio files in a voice channel on your server.

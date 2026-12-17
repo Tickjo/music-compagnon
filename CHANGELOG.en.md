@@ -1,5 +1,8 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.14.1
+- Discord voice bot: the “Sign in with Discord” button opened File Explorer instead of the browser (the authorization link is long). Links now open through the Windows method meant for links, Spotify sign-in included.
+
 ## 1.14.0
 - **Discord voice bot** (new tab): the bot joins a voice channel on your server and plays **your own audio files** (mp3, flac, ogg, wav, m4a, aac), with play, pause, resume, previous / next track, stop, volume, shuffle and repeat. It never streams Deezer, Spotify or YouTube (their terms of use forbid it).
 - The bot runs inside the app, with no server to host: you create your own Discord application, paste the bot token (encrypted on the computer with Windows, never written in the settings or the log) and the Client ID. A step-by-step guide is on the page.

@@ -257,13 +257,29 @@ pub fn open_url(url: &str, https_prefix: &str) -> std::io::Result<()> {
     if !url.starts_with(https_prefix) && !url.starts_with("http://127.0.0.1:") {
         return Err(std::io::Error::other("adresse refusée"));
     }
+    // Windows : `explorer <adresse>` ouvre parfois un dossier au lieu du navigateur dès que l'adresse est longue ou contient « & » ou « % »
+    // (c'est le cas de l'adresse d'autorisation Discord). `url.dll,FileProtocolHandler` ouvre toujours le navigateur par défaut,
+    // et l'adresse lui est passée telle quelle (pas d'interprétation par un shell).
     #[cfg(windows)]
-    let prog = "explorer";
+    let cmd = {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler").arg(url);
+        c
+    };
     #[cfg(target_os = "macos")]
-    let prog = "open";
+    let cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(url);
+        c
+    };
     #[cfg(not(any(windows, target_os = "macos")))]
-    let prog = "xdg-open";
-    std::process::Command::new(prog).arg(url).spawn().map(|_| ())
+    let cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    let mut cmd = cmd;
+    cmd.spawn().map(|_| ())
 }
 
 // ---------- lecture en cours ----------
