@@ -344,7 +344,9 @@ impl GuiApp {
                 if ui.add_enabled(active || v.conn != ConnStatus::Idle, egui::Button::new(crate::i18n::tr("Arrêter et quitter le salon"))).clicked() {
                     self.mgr.voice.stop();
                 }
-                self.voice_playlists_menu(ui, v);
+                if ui.button(crate::i18n::tr("Playlists")).on_hover_text(crate::i18n::tr("Choisir une playlist à jouer dans le salon vocal")).clicked() {
+                    self.overlay.playlists().open_for_bot(ui.ctx());
+                }
             });
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::tr("Volume"));
@@ -377,27 +379,4 @@ impl GuiApp {
         });
     }
 
-    /// Bouton « Playlists » : liste des dossiers (et des fichiers isolés) à lancer dans le salon.
-    fn voice_playlists_menu(&mut self, ui: &mut egui::Ui, v: &VoiceView) {
-        ui.menu_button(crate::i18n::tr("Playlists"), |ui| {
-            if v.playlists.is_empty() && v.single_files == 0 {
-                ui.label(RichText::new(crate::i18n::tr("Aucune playlist : ajoute un dossier dans la page du bot vocal.")).color(TEXT_DIM));
-                if ui.button(crate::i18n::tr("Ouvrir la page du bot vocal")).clicked() {
-                    self.tab = Tab::Voice;
-                    ui.close();
-                }
-                return;
-            }
-            for (i, p) in v.playlists.iter().enumerate() {
-                if ui.add_enabled(p.tracks > 0, egui::Button::new(format!("{}  ({} {})", p.name, p.tracks, crate::i18n::tr("titres")))).clicked() {
-                    self.mgr.voice.play_playlist(i, 0);
-                    ui.close();
-                }
-            }
-            if v.single_files > 0 && ui.button(format!("{}  ({})", crate::i18n::tr("Fichiers isolés"), v.single_files)).clicked() {
-                self.mgr.voice.play_files(0);
-                ui.close();
-            }
-        });
-    }
 }

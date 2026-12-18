@@ -652,6 +652,10 @@ impl Hub {
         }
         if let Some(o) = src.state.as_object_mut() {
             o.insert("coverWeb".into(), json!(url));
+            // un fichier sans pochette intégrée affiche aussi celle trouvée en ligne
+            if o.get("cover").and_then(Value::as_str).is_none_or(str::is_empty) {
+                o.insert("cover".into(), json!(url));
+            }
         }
         self.reselect(&mut g, Some(Platform::Local));
     }

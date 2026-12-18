@@ -1,1 +1,1 @@
-New “Local files” platform: the app plays your own audio files (folders remembered, cover, artist and lyrics read from the files) and the Discord status, overlay and lyrics follow. The Playlists menu has a “Local files” tab. Discord voice bot: setup moved to the setup guide, Playlists button, player on the dashboard and a much gentler volume.
+Local files: no dedicated page anymore (everything is on the dashboard), “Shuffle” fixed in the Playlists menu, the voice bot's Playlists button opens the standard menu, and missing covers / lyrics of files are looked up online.

@@ -3,7 +3,6 @@
 
 use super::icons::{self, Icon};
 use super::*;
-use crate::local::LocalView;
 use crate::voice::queue::Repeat;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -16,11 +15,6 @@ pub struct LocalForm {
     error: Arc<Mutex<Option<String>>>,
     /// Une tâche (sélecteur Windows ou parcours d'un gros dossier) est en cours.
     busy: Arc<AtomicBool>,
-}
-
-fn clock(secs: f64) -> String {
-    let s = secs.max(0.0) as u64;
-    format!("{}:{:02}", s / 60, s % 60)
 }
 
 fn note(ui: &mut egui::Ui, text: &str) {
@@ -136,54 +130,24 @@ impl GuiApp {
         });
     }
 
-    /// Lecteur : titre en cours, commandes, volume, aléatoire, répétition, playlists.
-    pub(super) fn local_player_card(&mut self, ui: &mut egui::Ui, v: &LocalView) {
+    /// Carte du tableau de bord quand la plateforme « Fichier local » est activée : dossiers de musique (choisis une fois, mémorisés)
+    /// et réglages du lecteur. Le lecteur lui-même (titre, commandes, volume) est la carte « En cours de lecture ».
+    pub(super) fn local_dashboard_card(&mut self, ui: &mut egui::Ui) {
+        let v = self.mgr.local.view();
+        if self.mgr.library.is_empty() {
+            card(ui, |ui| {
+                icons::label(ui, Icon::Music, RichText::new(crate::i18n::tr("Fichier local : choisis tes dossiers de musique")).strong(), ORANGE);
+                note(ui, "Ils sont mémorisés pour les prochaines fois. Pochette, artiste, album et paroles sont lus dans tes fichiers, ou cherchés en ligne.");
+            });
+            ui.add_space(6.0);
+        }
+        self.local_library_card(ui, "Fichier local : mes dossiers de musique");
+        ui.add_space(6.0);
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Lecteur")).color(TEXT_DIM));
-            let has = !v.title.is_empty();
-            if !has {
-                note(ui, "Rien en lecture : lance une playlist ci-dessus.");
-            } else {
-                ui.label(RichText::new(&v.title).size(17.0).strong());
-                let sub = [v.artist.as_str(), v.album.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-                if !sub.is_empty() {
-                    ui.label(RichText::new(sub).color(TEXT_DIM));
-                }
-                let frac = if v.duration > 0.0 { (v.position / v.duration) as f32 } else { 0.0 };
-                let text = if v.duration > 0.0 { format!("{} / {}", clock(v.position), clock(v.duration)) } else { clock(v.position) };
-                ui.add(egui::ProgressBar::new(frac.clamp(0.0, 1.0)).text(text).desired_width(ui.available_width().min(420.0)));
-                if v.queue_len > 0 {
-                    let list = if v.playlist.is_empty() { String::new() } else { format!(" · {}", v.playlist) };
-                    ui.label(RichText::new(format!("{} / {}{}", v.queue_number, v.queue_len, list)).size(12.5).color(TEXT_DIM));
-                }
-            }
+            ui.label(RichText::new(crate::i18n::tr("Fichier local : lecteur")).color(TEXT_DIM));
             if let Some(e) = &v.error {
                 ui.label(RichText::new(crate::i18n::tr(e)).size(12.5).color(Color32::from_rgb(0xE8, 0x9A, 0x6A)));
             }
-            ui.horizontal(|ui| {
-                ui.add_enabled_ui(has, |ui| {
-                    if icons::button(ui, Icon::Left, &crate::i18n::tr("Précédent"), false).clicked() {
-                        self.mgr.local.prev();
-                    }
-                    let (icon, label) = if v.playing { (Icon::Pause, "Pause") } else { (Icon::Play, "Reprendre") };
-                    if icons::button(ui, icon, &crate::i18n::tr(label), false).clicked() {
-                        self.mgr.local.toggle();
-                    }
-                    if icons::button(ui, Icon::Right, &crate::i18n::tr("Suivant"), true).clicked() {
-                        self.mgr.local.next();
-                    }
-                    if ui.button(crate::i18n::tr("Arrêter")).clicked() {
-                        self.mgr.local.stop();
-                    }
-                });
-            });
-            ui.horizontal(|ui| {
-                ui.label(crate::i18n::tr("Volume"));
-                let mut vol = v.settings.volume * 100.0;
-                if ui.add(egui::Slider::new(&mut vol, 0.0..=100.0).suffix(" %")).changed() {
-                    self.mgr.local.set_volume(vol / 100.0);
-                }
-            });
             ui.horizontal(|ui| {
                 if ui.selectable_label(v.settings.shuffle, crate::i18n::tr("Aléatoire")).clicked() {
                     self.mgr.local.set_shuffle(!v.settings.shuffle);
@@ -197,51 +161,14 @@ impl GuiApp {
                     self.mgr.local.set_repeat(v.settings.repeat.cycle());
                 }
             });
-        });
-    }
-
-    /// Carte du tableau de bord : tant qu'aucun dossier n'est choisi, la plateforme « Fichier local » le demande.
-    pub(super) fn local_prompt_card(&mut self, ui: &mut egui::Ui) {
-        card(ui, |ui| {
-            icons::label(ui, Icon::Music, RichText::new(crate::i18n::tr("Fichier local : choisis tes dossiers de musique")).strong(), ORANGE);
-            note(ui, "Ils sont mémorisés pour les prochaines fois. Pochette, artiste, album et paroles sont lus dans tes fichiers.");
-        });
-        ui.add_space(6.0);
-        self.local_library_card(ui, "Mes dossiers de musique");
-        ui.add_space(6.0);
-    }
-
-    pub(super) fn local_tab(&mut self, ui: &mut egui::Ui) {
-        if icons::button(ui, Icon::Left, &crate::i18n::tr("Retour"), false).clicked() {
-            self.tab = Tab::Dashboard;
-        }
-        ui.add_space(6.0);
-        title(ui, crate::i18n::ts("Fichier local"));
-        ui.label(RichText::new(crate::i18n::tr("Lis tes propres fichiers audio (mp3, flac, ogg, wav, m4a, aac) avec le lecteur de l'application : le statut Discord, l'overlay, les paroles et les raccourcis suivent, comme pour les autres plateformes.")).color(TEXT_DIM));
-        ui.add_space(8.0);
-        let v = self.mgr.local.view();
-        if !self.mgr.platform_enabled(Platform::Local) {
-            card(ui, |ui| {
-                icons::label(ui, Icon::Warn, RichText::new(crate::i18n::tr("La plateforme « Fichier local » n'est pas activée")).strong(), ORANGE);
-                if ui.button(crate::i18n::tr("Activer « Fichier local »")).clicked() {
-                    self.mgr.set_platform_enabled(Platform::Local, true);
-                }
-            });
-            ui.add_space(6.0);
-        }
-        self.local_library_card(ui, "1. Mes dossiers de musique");
-        ui.add_space(6.0);
-        self.local_player_card(ui, &v);
-        ui.add_space(6.0);
-        card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("2. Options")).color(TEXT_DIM));
             let mut on = v.settings.online_cover;
-            if ui.checkbox(&mut on, crate::i18n::tr("Chercher la pochette en ligne pour le statut Discord")).changed() {
+            if ui.checkbox(&mut on, crate::i18n::tr("Chercher les pochettes en ligne (fichiers sans image, et statut Discord)")).changed() {
                 self.mgr.local.set_online_cover(on);
             }
-            note(ui, "Discord n'accepte pas les images de ton ordinateur : l'artiste et le titre sont envoyés à iTunes (Apple) pour trouver une pochette en ligne. Désactivé, le statut Discord garde l'image par défaut ; l'application affiche toujours la pochette du fichier.");
+            note(ui, "Si le fichier n'a pas de pochette, ou pour le statut Discord (qui n'accepte pas les images de ton ordinateur), l'artiste et le titre sont envoyés à iTunes puis Deezer pour trouver une pochette. Les paroles manquantes sont cherchées sur lrclib.net. Désactivé, seules les informations du fichier sont utilisées.");
             ui.add_space(4.0);
             note(ui, "Dans Discord, le statut s'affiche sous le nom de l'application Discord utilisée. Pour y voir « Fichier local », crée ton application sur discord.com/developers, nomme-la « Fichier local », puis colle son identifiant dans Paramètres → Identifiants Discord.");
         });
+        ui.add_space(6.0);
     }
 }

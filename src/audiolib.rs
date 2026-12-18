@@ -85,7 +85,33 @@ const MAX_COVER_BYTES: usize = 8 * 1024 * 1024;
 const MAX_LYRICS_BYTES: usize = 256 * 1024;
 
 /// Lit les balises d'un fichier. Ne plante jamais : un fichier illisible donne seulement le nom du fichier comme titre.
+/// Sans balises, un nom de fichier « Artiste - Titre » donne l'artiste et le titre (utile pour chercher les paroles et la pochette),
+/// et un numéro de piste devant le titre (« 03 - Titre ») est retiré.
 pub fn read_tags(p: &Path) -> Tags {
+    let mut t = read_raw_tags(p);
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    if t.artist.is_empty() && t.title == stem {
+        guess_from_name(&mut t);
+    }
+    t
+}
+
+fn guess_from_name(t: &mut Tags) {
+    let name = t.title.clone();
+    let Some((left, right)) = name.split_once(" - ") else { return };
+    let (left, right) = (left.trim(), right.trim());
+    if left.is_empty() || right.is_empty() {
+        return;
+    }
+    if left.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        t.title = right.to_string();
+    } else {
+        t.artist = left.chars().take(200).collect();
+        t.title = right.chars().take(200).collect();
+    }
+}
+
+fn read_raw_tags(p: &Path) -> Tags {
     use symphonia::core::formats::FormatOptions;
     use symphonia::core::io::MediaSourceStream;
     use symphonia::core::meta::{MetadataOptions, StandardTagKey, StandardVisualKey};
@@ -539,5 +565,25 @@ pub(crate) mod tests {
         old.migrate_from(&[m1.to_string_lossy().into_owned(), m1.to_string_lossy().into_owned()], &[single.to_string_lossy().into_owned()]);
         old.rescan();
         assert_eq!((old.playlists().len(), old.single_files()), (1, 1));
+    }
+
+    #[test]
+    fn artist_and_title_are_guessed_from_the_file_name_only_without_tags() {
+        let d = tmp_dir("guess");
+        let a = d.join("Queen - Bohemian Rhapsody.wav");
+        write_wav(&a, 1, None);
+        let t = read_tags(&a);
+        assert_eq!((t.artist.as_str(), t.title.as_str()), ("Queen", "Bohemian Rhapsody"));
+        let b = d.join("03 - Chanson.wav");
+        write_wav(&b, 1, None);
+        let t = read_tags(&b);
+        assert_eq!((t.artist.as_str(), t.title.as_str()), ("", "Chanson"));
+        let c = d.join("Nom - Fichier.wav");
+        write_wav(&c, 1, Some(("Vrai titre", "Vrai artiste")));
+        let t = read_tags(&c);
+        assert_eq!((t.artist.as_str(), t.title.as_str()), ("Vrai artiste", "Vrai titre"), "les balises priment sur le nom du fichier");
+        let e = d.join("sans tiret.wav");
+        write_wav(&e, 1, None);
+        assert_eq!(read_tags(&e).title, "sans tiret");
     }
 }

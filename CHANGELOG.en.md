@@ -1,5 +1,11 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.15.1
+- **Local files**: the dedicated page is gone. The player stays the “Now playing” card of the dashboard, and adding folders, shuffle, repeat and options are in a dashboard card (shown when the platform is enabled).
+- **Local files**: the “Shuffle” button of the Playlists menu did not work properly (it always started on the first track). It now shuffles the playlist and starts on a random track; a plain click on a track keeps the shuffle setting.
+- **Discord voice bot**: the “Playlists” button opens the standard Playlists menu, limited to local files; a click starts the music in the voice channel (so does “Shuffle”).
+- **Covers and lyrics of files**: without tags, a file name like “Artist - Title” gives the artist and title (a leading track number is removed), which improves the lyrics lookup (lrclib). If the file has no cover, one is looked up online (iTunes then Deezer) and shown in the app and the Discord status; can be turned off.
+
 ## 1.15.0
 - **New “Local files” platform**: the app plays your own audio files (mp3, flac, ogg, wav, m4a, aac) with a built-in player. The Discord status, overlay, lyrics, shortcuts and Stream Deck follow like for the other platforms. Real playback on Windows only.
 - You pick one or more folders (Windows picker, drag and drop or path); they are remembered. Each folder becomes a playlist, subfolders included. New “Local files” page (player, volume, shuffle, repeat) and a folder-choice card on the dashboard until you have one.

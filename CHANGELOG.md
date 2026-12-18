@@ -1,5 +1,11 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.15.1
+- **Fichier local** : la page dédiée disparaît. Le lecteur reste la carte « En cours de lecture » du tableau de bord, et l'ajout des dossiers, l'aléatoire, la répétition et les options se font dans une carte du tableau de bord (visible quand la plateforme est activée).
+- **Fichier local** : le bouton « Aléatoire » du menu Playlists fonctionnait mal (il démarrait toujours sur le premier titre). Il mélange maintenant la playlist et démarre sur un titre pris au hasard ; un clic simple sur un titre garde le réglage d'aléatoire.
+- **Bot vocal Discord** : le bouton « Playlists » ouvre le menu Playlists standard, réservé aux fichiers locaux ; un clic lance la musique dans le salon vocal (le bouton « Aléatoire » aussi).
+- **Pochettes et paroles des fichiers** : sans balises, un nom de fichier « Artiste - Titre » donne l'artiste et le titre (un numéro de piste devant est retiré), ce qui améliore la recherche des paroles (lrclib). Si le fichier n'a pas de pochette, elle est cherchée en ligne (iTunes puis Deezer) et affichée dans l'application et dans le statut Discord ; option désactivable.
+
 ## 1.15.0
 - **Nouvelle plateforme « Fichier local »** : l'appli lit tes propres fichiers audio (mp3, flac, ogg, wav, m4a, aac) avec un lecteur intégré. Le statut Discord, l'overlay, les paroles, les raccourcis et le Stream Deck suivent comme pour les autres plateformes. Lecture réelle sous Windows uniquement.
 - Tu choisis un ou plusieurs dossiers (sélecteur Windows, glisser-déposer ou chemin) ; ils sont mémorisés. Chaque dossier devient une playlist, sous-dossiers inclus. Nouvelle page « Fichier local » (lecteur, volume, aléatoire, répétition) et carte de choix des dossiers sur le tableau de bord tant qu'il n'y en a pas.

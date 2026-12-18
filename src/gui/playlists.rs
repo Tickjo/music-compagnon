@@ -47,6 +47,8 @@ pub struct Playlists {
     mgr: Arc<Manager>,
     covers: CoverSet,
     open: AtomicBool,
+    /// Ouverte depuis le bot vocal : un clic lance la musique dans le salon vocal (au lieu du lecteur intégré), et seul « Fichier local » est proposé.
+    bot: AtomicBool,
     /// La fenêtre a été mise à sa taille depuis son ouverture.
     placed: AtomicBool,
     /// À remettre au premier plan à la prochaine image (ouverture ou nouveau clic sur « Playlists »).
@@ -160,7 +162,7 @@ impl G<'_> {
 
 impl Playlists {
     pub fn new(mgr: Arc<Manager>, covers: CoverSet) -> Arc<Self> {
-        Arc::new(Self { mgr, covers, open: AtomicBool::new(false), placed: AtomicBool::new(false), raise: AtomicBool::new(false), family: Mutex::new(FontFamily::Proportional), st: Mutex::default() })
+        Arc::new(Self { mgr, covers, open: AtomicBool::new(false), bot: AtomicBool::new(false), placed: AtomicBool::new(false), raise: AtomicBool::new(false), family: Mutex::new(FontFamily::Proportional), st: Mutex::default() })
     }
 
     pub fn is_open(&self) -> bool {
@@ -168,6 +170,17 @@ impl Playlists {
     }
 
     pub fn open(&self, ctx: &egui::Context) {
+        self.bot.store(false, Ordering::SeqCst);
+        self.show(ctx);
+    }
+
+    /// Même fenêtre, mais pour le bot vocal Discord : les playlists locales se lancent dans le salon vocal.
+    pub fn open_for_bot(&self, ctx: &egui::Context) {
+        self.bot.store(true, Ordering::SeqCst);
+        self.show(ctx);
+    }
+
+    fn show(&self, ctx: &egui::Context) {
         // déjà ouverte : on ne la recentre pas (elle a pu être déplacée), on la remet seulement au premier plan
         if !self.open.swap(true, Ordering::SeqCst) {
             self.placed.store(false, Ordering::SeqCst);
@@ -267,24 +280,29 @@ impl Playlists {
         }
         g.close(PW - 17.0, 17.0, 8.0, a(if r.hovered() { TEXT } else { MUTED }, 1.0));
         closed |= r.clicked();
-        // source : Deezer ou fichiers locaux (menus séparés)
+        // source : Deezer ou fichiers locaux (menus séparés) ; ouverte depuis le bot vocal, seulement les fichiers locaux
+        let bot = self.bot.load(Ordering::SeqCst);
         let local_on = view.active.contains(&Platform::Local);
-        let local_mode = st.local_source.unwrap_or(!deezer && local_on);
-        for (i, (label, is_local)) in [(crate::i18n::ts("Deezer"), false), (crate::i18n::ts("Fichier local"), true)].into_iter().enumerate() {
-            let (x, w) = (70.0 + i as f32 * 60.0, if is_local { 74.0 } else { 54.0 });
-            let x = if is_local { 70.0 + 60.0 } else { x };
-            let r = hit(ui, if is_local { "src-local" } else { "src-deezer" }, x, 8.0, w, 18.0);
-            let on = local_mode == is_local;
-            g.rrect(x, 8.0, w, 18.0, 9.0, if on { a(pal.accent, 1.0) } else if r.hovered() { a(pal.border, 1.0) } else { a(pal.panel_hi, 1.0) });
-            g.text_c(x + w / 2.0, 13.0, label, if on { a(pal.on_accent, 1.0) } else { a(MUTED, 1.0) });
-            if r.clicked() && !on {
-                st.local_source = Some(is_local);
-                st.pl_scroll = 0.0;
-                st.tr_scroll = 0.0;
+        let local_mode = bot || st.local_source.unwrap_or(!deezer && local_on);
+        if bot {
+            g.text(70.0, 13.0, crate::i18n::ts("Bot vocal Discord"), a(pal.accent_hi, 1.0));
+        } else {
+            for (i, (label, is_local)) in [(crate::i18n::ts("Deezer"), false), (crate::i18n::ts("Fichier local"), true)].into_iter().enumerate() {
+                let (x, w) = (70.0 + i as f32 * 60.0, if is_local { 74.0 } else { 54.0 });
+                let x = if is_local { 70.0 + 60.0 } else { x };
+                let r = hit(ui, if is_local { "src-local" } else { "src-deezer" }, x, 8.0, w, 18.0);
+                let on = local_mode == is_local;
+                g.rrect(x, 8.0, w, 18.0, 9.0, if on { a(pal.accent, 1.0) } else if r.hovered() { a(pal.border, 1.0) } else { a(pal.panel_hi, 1.0) });
+                g.text_c(x + w / 2.0, 13.0, label, if on { a(pal.on_accent, 1.0) } else { a(MUTED, 1.0) });
+                if r.clicked() && !on {
+                    st.local_source = Some(is_local);
+                    st.pl_scroll = 0.0;
+                    st.tr_scroll = 0.0;
+                }
             }
         }
         if local_mode {
-            return closed | self.ui_local(ui, &g, &mut st, local_on);
+            return closed | self.ui_local(ui, &g, &mut st, local_on, bot);
         }
         // réessayer
         let r = hit(ui, "retry", PW - 100.0, 8.0, 66.0, 18.0);
@@ -479,7 +497,7 @@ impl Playlists {
     }
 
     /// Playlists locales : mêmes colonnes que Deezer (dossiers à gauche, titres à droite). Un clic sur un titre lance le lecteur intégré.
-    fn ui_local(&self, ui: &mut egui::Ui, g: &G, st: &mut St, local_on: bool) -> bool {
+    fn ui_local(&self, ui: &mut egui::Ui, g: &G, st: &mut St, local_on: bool, bot: bool) -> bool {
         let pal = theme::get();
         let k = g.k;
         #[allow(deprecated)]
@@ -517,7 +535,7 @@ impl Playlists {
         }
         if entries.is_empty() {
             g.text_c(lx + LEFT_W / 2.0, list_top + 30.0, crate::i18n::ts("Aucun dossier"), a(MUTED, 1.0));
-            g.text_c(lx + LEFT_W / 2.0, list_top + 44.0, crate::i18n::ts("Ajoute-en dans l'onglet « Fichier local »"), a(MUTED, 1.0));
+            g.text_c(lx + LEFT_W / 2.0, list_top + 44.0, crate::i18n::ts("Ajoute-en sur le tableau de bord"), a(MUTED, 1.0));
         } else {
             if wheel != 0.0 && pointer.is_some_and(|p| g.r(lx, list_top, LEFT_W, list_h).contains(p)) {
                 st.pl_scroll -= wheel / (ROW_PL * k);
@@ -586,30 +604,35 @@ impl Playlists {
                     }
                     scrollbar(g, rx + rw - 5.0, list_top + 2.0, list_h - 4.0, first, tracks.len(), rows);
                     if let Some(t) = play {
-                        self.start_local(sel, t, false, local_on);
+                        self.start_local(sel, t, false, local_on, bot);
                     }
                 }
             }
         }
         if shuffle && let Some(sel) = st.local_sel {
-            self.start_local(sel, 0, true, local_on);
+            self.start_local(sel, 0, true, local_on, bot);
         }
         false
     }
 
-    /// Lance une playlist locale. La plateforme « Fichier local » est activée au passage si elle ne l'était pas.
-    fn start_local(&self, index: usize, track: usize, shuffle: bool, local_on: bool) {
+    /// Lance une playlist locale : dans le lecteur intégré (la plateforme « Fichier local » est activée au passage si besoin) ou, quand la
+    /// fenêtre vient du bot vocal, dans le salon vocal. `shuffle` : aléatoire, en démarrant sur un titre au hasard.
+    fn start_local(&self, index: usize, track: usize, shuffle: bool, local_on: bool, bot: bool) {
+        let files = index == self.mgr.library.files_index();
+        if bot {
+            let n = self.mgr.library.tracks(index).len();
+            if shuffle && !self.mgr.voice.view().settings.shuffle {
+                self.mgr.voice.toggle_shuffle();
+            }
+            let start = if shuffle { crate::local::random_start(n) } else { track };
+            if files { self.mgr.voice.play_files(start) } else { self.mgr.voice.play_playlist(index, start) }
+            return;
+        }
         if !local_on {
             self.mgr.set_platform_enabled(Platform::Local, true);
         }
-        if shuffle {
-            self.mgr.local.set_shuffle(true);
-        }
-        if index == self.mgr.library.files_index() {
-            self.mgr.local.play_files(track);
-        } else {
-            self.mgr.local.play_playlist(index, track);
-        }
+        let mode = shuffle.then_some(true);
+        if files { self.mgr.local.play_files_with(track, mode) } else { self.mgr.local.play_playlist_with(index, track, mode) }
     }
 }
 

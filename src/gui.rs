@@ -73,8 +73,6 @@ pub enum Tab {
     Party,
     /// Bot vocal Discord (fichiers audio locaux).
     Voice,
-    /// Plateforme « Fichier local » : dossiers de musique et lecteur intégré.
-    Local,
     Tuto,
     Log,
 }
@@ -560,7 +558,6 @@ impl eframe::App for GuiApp {
                 Tab::Versions => self.versions_tab(ui),
                 Tab::Party => self.party_tab(ui),
                 Tab::Voice => self.voice_tab(ui),
-                Tab::Local => self.local_tab(ui),
                 Tab::Settings => self.settings(ui, &view),
                 Tab::Tuto => self.tuto(ui, &view),
                 Tab::Log => self.log(ui),
@@ -610,10 +607,6 @@ impl GuiApp {
             (Tab::Party, crate::i18n::ts("Écouter avec des amis")),
             (Tab::Voice, crate::i18n::ts("Bot vocal Discord")),
         ];
-        // La page « Fichier local » n'apparaît dans la barre que si la plateforme est activée (elle reste ouverte tant qu'on y est).
-        if view.active.contains(&Platform::Local) || self.tab == Tab::Local {
-            tabs.push((Tab::Local, crate::i18n::ts("Fichier local")));
-        }
         tabs.extend([
             (Tab::History, crate::i18n::ts("Historique")),
             (Tab::Settings, crate::i18n::ts("Paramètres")),
@@ -705,9 +698,9 @@ impl GuiApp {
             self.voice_player_card(ui, &voice, "Bot vocal Discord");
             ui.add_space(6.0);
         }
-        // « Fichier local » sans dossier : on demande lesquels, puis ils sont mémorisés.
-        if view.active.contains(&Platform::Local) && self.mgr.library.is_empty() {
-            self.local_prompt_card(ui);
+        // « Fichier local » : dossiers de musique (demandés tant qu'il n'y en a pas, puis mémorisés) et réglages du lecteur
+        if view.active.contains(&Platform::Local) {
+            self.local_dashboard_card(ui);
         }
         self.party_dashboard_card(ui);
     }

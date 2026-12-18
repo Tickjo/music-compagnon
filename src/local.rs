@@ -202,7 +202,8 @@ pub struct LocalView {
 }
 
 enum Cmd {
-    Play { entries: Vec<Entry>, start: usize, name: String },
+    /// `shuffle` : règle l'aléatoire (et le mémorise) avant de lancer ; `None` garde le réglage actuel.
+    Play { entries: Vec<Entry>, start: usize, name: String, shuffle: Option<bool> },
     Toggle,
     Pause,
     Resume,
@@ -337,14 +338,25 @@ impl Local {
     }
 
     pub fn play_playlist(&self, index: usize, start: usize) {
-        let entries = self.shared.library.tracks(index).iter().map(|p| audiolib::entry_from_path(p)).collect();
-        let name = self.shared.library.playlists().get(index).map(|p| p.name.clone()).unwrap_or_default();
-        self.send(Cmd::Play { entries, start, name });
+        self.play_playlist_with(index, start, None);
     }
 
     pub fn play_files(&self, start: usize) {
-        let entries = self.shared.library.tracks(self.shared.library.files_index()).iter().map(|p| audiolib::entry_from_path(p)).collect();
-        self.send(Cmd::Play { entries, start, name: String::new() });
+        self.play_files_with(start, None);
+    }
+
+    /// Lance une playlist ; `shuffle: Some(true)` la mélange et démarre sur un titre pris au hasard (sinon le premier serait toujours le même).
+    pub fn play_playlist_with(&self, index: usize, start: usize, shuffle: Option<bool>) {
+        let entries: Vec<Entry> = self.shared.library.tracks(index).iter().map(|p| audiolib::entry_from_path(p)).collect();
+        let name = self.shared.library.playlists().get(index).map(|p| p.name.clone()).unwrap_or_default();
+        let start = if shuffle == Some(true) { random_start(entries.len()) } else { start };
+        self.send(Cmd::Play { entries, start, name, shuffle });
+    }
+
+    pub fn play_files_with(&self, start: usize, shuffle: Option<bool>) {
+        let entries: Vec<Entry> = self.shared.library.tracks(self.shared.library.files_index()).iter().map(|p| audiolib::entry_from_path(p)).collect();
+        let start = if shuffle == Some(true) { random_start(entries.len()) } else { start };
+        self.send(Cmd::Play { entries, start, name: String::new(), shuffle });
     }
 
     pub fn toggle(&self) {
@@ -383,6 +395,12 @@ impl Local {
 }
 
 // ---------- thread du lecteur ----------
+
+/// Titre de départ au hasard pour une file mélangée.
+pub fn random_start(n: usize) -> usize {
+    use rand::Rng;
+    if n <= 1 { 0 } else { rand::thread_rng().gen_range(0..n) }
+}
 
 const HEARTBEAT: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_millis(250);
@@ -466,7 +484,11 @@ fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
                 out.stop();
                 return;
             }
-            Ok(Cmd::Play { entries, start, name: n }) => {
+            Ok(Cmd::Play { entries, start, name: n, shuffle }) => {
+                if let Some(on) = shuffle {
+                    settings.shuffle = on;
+                    save_settings(&sh.dir, &settings);
+                }
                 if entries.is_empty() {
                     error = Some("aucun fichier audio dans cette playlist".into());
                 } else {
@@ -655,20 +677,30 @@ fn spawn_cover_lookup(sh: &Shared, cur: &Current) {
     });
 }
 
-/// Pochette trouvée sur iTunes Search (adresse https `mzstatic.com`), ou `None`.
+/// Pochette trouvée en ligne (adresse https d'un hébergeur autorisé), ou `None` : iTunes d'abord, puis Deezer.
 async fn itunes_cover(artist: &str, title: &str) -> Option<String> {
-    let term = format!("{artist} {title}");
     let client = reqwest::Client::builder().timeout(Duration::from_secs(6)).redirect(reqwest::redirect::Policy::none()).build().ok()?;
-    let url = reqwest::Url::parse_with_params("https://itunes.apple.com/search", &[("term", term.as_str()), ("media", "music"), ("entity", "song"), ("limit", "1")]).ok()?;
+    if let Some(u) = fetch_cover_json(&client, "https://itunes.apple.com/search", &[("term", format!("{artist} {title}").trim()), ("media", "music"), ("entity", "song"), ("limit", "1")], |v| {
+        v["results"][0]["artworkUrl100"].as_str().map(|a| a.replace("100x100bb", "600x600bb"))
+    })
+    .await
+    {
+        return Some(u);
+    }
+    // Deezer : recherche publique, sans compte
+    let q = if artist.is_empty() { title.to_string() } else { format!("artist:\"{artist}\" track:\"{title}\"") };
+    fetch_cover_json(&client, "https://api.deezer.com/search", &[("q", q.as_str()), ("limit", "1")], |v| v["data"][0]["album"]["cover_xl"].as_str().map(str::to_string)).await
+}
+
+async fn fetch_cover_json(client: &reqwest::Client, base: &str, params: &[(&str, &str)], pick: impl Fn(&Value) -> Option<String>) -> Option<String> {
+    let url = reqwest::Url::parse_with_params(base, params).ok()?;
     let resp = client.get(url).send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
     let body = resp.bytes().await.ok().filter(|b| b.len() < 256 * 1024)?;
     let v: Value = serde_json::from_slice(&body).ok()?;
-    let art = v["results"][0]["artworkUrl100"].as_str()?;
-    let big = art.replace("100x100bb", "600x600bb");
-    crate::cover::allowed(&big).then_some(big)
+    pick(&v).filter(|u| crate::cover::allowed(u))
 }
 
 #[cfg(test)]
@@ -919,5 +951,39 @@ mod tests {
         let _ = first;
         assert!(!crate::cover::allowed("https://is1-ssl.mzzstatic.com/x.jpg"));
         assert!(crate::cover::allowed("https://is1-ssl.mzstatic.com/image/x/600x600bb.jpg"));
+    }
+
+    #[test]
+    fn an_online_cover_fills_a_missing_cover_and_is_checked() {
+        let (r, _rt) = rig("webcover", &[("a.wav", 20, Some(("Titre", "Artiste")))]);
+        r.local.play_playlist(0, 0);
+        wait("titre", || title(&r) == "Titre");
+        assert!(state(&r).unwrap().get("cover").is_none(), "pas de pochette dans le fichier");
+        r.hub.local_cover_web("Artiste", "Titre", "https://evil.example/x.jpg");
+        r.hub.local_cover_web("Autre", "Titre", "https://cdn-images.dzcdn.net/images/cover/x/1000x1000.jpg");
+        assert!(state(&r).unwrap().get("coverWeb").is_none(), "adresse refusée, ou autre morceau");
+        r.hub.local_cover_web("Artiste", "Titre", "https://cdn-images.dzcdn.net/images/cover/x/1000x1000.jpg");
+        let s = state(&r).unwrap();
+        assert_eq!(s["coverWeb"], s["cover"]);
+        assert!(s["cover"].as_str().unwrap().contains("dzcdn.net"));
+    }
+
+    #[test]
+    fn shuffle_starts_on_a_random_track_remembers_the_choice_and_plain_play_keeps_it() {
+        assert_eq!(random_start(0), 0);
+        assert_eq!(random_start(1), 0);
+        let seen: std::collections::HashSet<usize> = (0..200).map(|_| random_start(5)).collect();
+        assert_eq!(seen.len(), 5, "tous les titres peuvent sortir en premier");
+        let (r, _rt) = rig("shuf", &[("a.wav", 20, None), ("b.wav", 20, None), ("c.wav", 20, None), ("d.wav", 20, None)]);
+        r.local.play_playlist_with(0, 0, Some(true));
+        wait("aléatoire mémorisé", || load_settings(&r.dir).shuffle);
+        assert!(r.local.view().settings.shuffle);
+        wait("lecture", || state(&r).is_some());
+        // un clic simple sur un titre garde le réglage (aléatoire toujours actif)
+        r.local.play_playlist(0, 1);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(load_settings(&r.dir).shuffle);
+        r.local.play_playlist_with(0, 0, Some(false));
+        wait("aléatoire coupé", || !load_settings(&r.dir).shuffle);
     }
 }
