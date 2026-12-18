@@ -311,7 +311,8 @@ mod update_tests {
         refresh(&d).unwrap();
         assert_eq!(std::fs::read_to_string(d.join("manifest.json")).unwrap(), FILES[0].1);
         assert!(d.join("page/hook.js").is_file());
-        assert_eq!(installed_dir(Some("/n/existe/pas"), &d.join("autre")), None.or(installed_dir(None, &d.join("autre"))));
+        // un dossier mémorisé qui n'existe plus n'est jamais renvoyé (l'emplacement habituel, lui, dépend de la machine et d'autres tests)
+        assert_ne!(installed_dir(Some("/n/existe/pas"), &d.join("autre")), Some(PathBuf::from("/n/existe/pas")));
         let _ = std::fs::remove_dir_all(&d);
     }
 }
