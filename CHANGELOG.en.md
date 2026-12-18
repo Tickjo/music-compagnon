@@ -1,5 +1,14 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.15.0
+- **New “Local files” platform**: the app plays your own audio files (mp3, flac, ogg, wav, m4a, aac) with a built-in player. The Discord status, overlay, lyrics, shortcuts and Stream Deck follow like for the other platforms. Real playback on Windows only.
+- You pick one or more folders (Windows picker, drag and drop or path); they are remembered. Each folder becomes a playlist, subfolders included. New “Local files” page (player, volume, shuffle, repeat) and a folder-choice card on the dashboard until you have one.
+- Cover, artist, album and lyrics are read from the file (embedded lyrics or a `.lrc` file with the same name, otherwise looked up online). For the Discord status, which does not accept images from your computer, the cover can be looked up on iTunes (artist and title sent to Apple): can be turned off.
+- Playlists menu: two separate tabs, “Deezer” and “Local files”.
+- Audio library shared between the voice bot and “Local files”: your folders are added only once (the bot's are picked up automatically).
+- **Discord voice bot**: setup (bot and account) moves into the setup guide; “Refresh servers” sits in the server/channel step; “Playlists” button; the bot's player also shows on the dashboard.
+- **Discord voice bot**: much gentler volume (quadratic curve and lower gain: about 10 dB less at 100 %, 22 dB at 50 %).
+
 ## 1.14.1
 - Discord voice bot: the “Sign in with Discord” button opened File Explorer instead of the browser (the authorization link is long). Links now open through the Windows method meant for links, Spotify sign-in included.
 

@@ -37,6 +37,10 @@ struct St {
     error: Option<String>,
     pl_scroll: f32,
     tr_scroll: f32,
+    /// Source affichée : `None` = choix automatique (Deezer si actif, sinon « Fichier local »).
+    local_source: Option<bool>,
+    /// Playlist locale choisie (indice dans la bibliothèque).
+    local_sel: Option<usize>,
 }
 
 pub struct Playlists {
@@ -263,6 +267,25 @@ impl Playlists {
         }
         g.close(PW - 17.0, 17.0, 8.0, a(if r.hovered() { TEXT } else { MUTED }, 1.0));
         closed |= r.clicked();
+        // source : Deezer ou fichiers locaux (menus séparés)
+        let local_on = view.active.contains(&Platform::Local);
+        let local_mode = st.local_source.unwrap_or(!deezer && local_on);
+        for (i, (label, is_local)) in [(crate::i18n::ts("Deezer"), false), (crate::i18n::ts("Fichier local"), true)].into_iter().enumerate() {
+            let (x, w) = (70.0 + i as f32 * 60.0, if is_local { 74.0 } else { 54.0 });
+            let x = if is_local { 70.0 + 60.0 } else { x };
+            let r = hit(ui, if is_local { "src-local" } else { "src-deezer" }, x, 8.0, w, 18.0);
+            let on = local_mode == is_local;
+            g.rrect(x, 8.0, w, 18.0, 9.0, if on { a(pal.accent, 1.0) } else if r.hovered() { a(pal.border, 1.0) } else { a(pal.panel_hi, 1.0) });
+            g.text_c(x + w / 2.0, 13.0, label, if on { a(pal.on_accent, 1.0) } else { a(MUTED, 1.0) });
+            if r.clicked() && !on {
+                st.local_source = Some(is_local);
+                st.pl_scroll = 0.0;
+                st.tr_scroll = 0.0;
+            }
+        }
+        if local_mode {
+            return closed | self.ui_local(ui, &g, &mut st, local_on);
+        }
         // réessayer
         let r = hit(ui, "retry", PW - 100.0, 8.0, 66.0, 18.0);
         g.rrect(PW - 100.0, 8.0, 66.0, 18.0, 9.0, if !supported { a(pal.panel_hi, 0.5) } else if r.hovered() { a(pal.border, 1.0) } else { a(pal.panel_hi, 1.0) });
@@ -453,6 +476,140 @@ impl Playlists {
                 st.error = None;
             }
         closed
+    }
+
+    /// Playlists locales : mêmes colonnes que Deezer (dossiers à gauche, titres à droite). Un clic sur un titre lance le lecteur intégré.
+    fn ui_local(&self, ui: &mut egui::Ui, g: &G, st: &mut St, local_on: bool) -> bool {
+        let pal = theme::get();
+        let k = g.k;
+        #[allow(deprecated)]
+        let hit = |ui: &mut egui::Ui, id: &str, x: f32, y: f32, w: f32, h: f32| ui.interact(g.r(x, y, w, h), egui::Id::new(("pl-local", id)), Sense::click());
+        let lists = self.mgr.library.playlists();
+        let lv = self.mgr.local.view();
+        let (list_top, list_bot) = (36.0, PH - 10.0);
+        let list_h = list_bot - list_top;
+        let ctx = ui.ctx().clone();
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        let wheel = ctx.input(|i| i.smooth_scroll_delta.y);
+        let panel = a(pal.panel, 1.0);
+        let accent = pal.accent;
+        let mut shuffle = false;
+
+        // aléatoire : lance la playlist choisie en ordre mélangé
+        let can_shuffle = st.local_sel.is_some_and(|i| lists.get(i).is_some_and(|p| p.tracks > 0 && !p.missing));
+        let r = hit(ui, "shuffle", PW - 186.0, 8.0, 80.0, 18.0);
+        g.rrect(PW - 186.0, 8.0, 80.0, 18.0, 9.0, if can_shuffle { if r.hovered() { a(pal.accent_hi, 1.0) } else { a(pal.accent, 1.0) } } else { a(pal.panel_hi, 0.5) });
+        g.text_c(PW - 146.0, 13.0, crate::i18n::ts("Aléatoire"), if can_shuffle { a(pal.on_accent, 1.0) } else { a(MUTED, 0.5) });
+        shuffle |= can_shuffle && r.clicked();
+        if let Some(e) = lv.error.as_ref() {
+            let t = g.fit(e, PW - 360.0);
+            g.text(200.0, 13.0, &t, ERROR);
+        }
+
+        // ── colonne de gauche : dossiers ────────────────────────────────────────────────────────────────────────────────
+        let lx = 12.0;
+        g.rrect(lx, list_top, LEFT_W, list_h, 6.0, panel);
+        let rows = (list_h / ROW_PL).floor().max(1.0) as usize;
+        let mut entries: Vec<(usize, String, usize, bool)> = lists.iter().enumerate().map(|(i, p)| (i, p.name.clone(), p.tracks, p.missing)).collect();
+        let files = self.mgr.library.single_files();
+        if files > 0 {
+            entries.push((self.mgr.library.files_index(), crate::i18n::ts("Fichiers isolés").to_string(), files, false));
+        }
+        if entries.is_empty() {
+            g.text_c(lx + LEFT_W / 2.0, list_top + 30.0, crate::i18n::ts("Aucun dossier"), a(MUTED, 1.0));
+            g.text_c(lx + LEFT_W / 2.0, list_top + 44.0, crate::i18n::ts("Ajoute-en dans l'onglet « Fichier local »"), a(MUTED, 1.0));
+        } else {
+            if wheel != 0.0 && pointer.is_some_and(|p| g.r(lx, list_top, LEFT_W, list_h).contains(p)) {
+                st.pl_scroll -= wheel / (ROW_PL * k);
+            }
+            st.pl_scroll = st.pl_scroll.clamp(0.0, entries.len().saturating_sub(rows) as f32);
+            let first = st.pl_scroll.floor() as usize;
+            for i in 0..rows {
+                let Some((idx, name, count, missing)) = entries.get(first + i) else { break };
+                let ry = list_top + 2.0 + i as f32 * ROW_PL;
+                let r = hit(ui, &format!("pl{i}"), lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0);
+                if st.local_sel == Some(*idx) {
+                    g.rrect(lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0, 4.0, a(accent, 0.35));
+                } else if r.hovered() {
+                    g.rrect(lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0, 4.0, Color32::from_white_alpha(0x30));
+                }
+                g.rrect(lx + 5.0, ry + 1.0, 22.0, 22.0, 3.0, a(pal.panel_hi, 1.0));
+                g.note(lx + 16.0, ry + 12.0, 9.0, a(MUTED, 1.0));
+                g.text(lx + 32.0, ry + 3.0, &g.fit(name, LEFT_W - 40.0), if *missing { ERROR } else { a(TEXT, 1.0) });
+                let sub = if *missing { crate::i18n::ts("Dossier introuvable").to_string() } else { crate::i18n::tr(&format!("{count} titres")).to_string() };
+                g.text(lx + 32.0, ry + 13.0, &sub, if *missing { ERROR } else { a(MUTED, 1.0) });
+                if r.clicked() {
+                    st.local_sel = Some(*idx);
+                    st.tr_scroll = 0.0;
+                }
+            }
+            scrollbar(g, lx + LEFT_W - 3.0, list_top + 2.0, list_h - 4.0, first, entries.len(), rows);
+        }
+
+        // ── colonne de droite : titres ──────────────────────────────────────────────────────────────────────────────────
+        let rx = 12.0 + LEFT_W + 10.0;
+        let rw = PW - 12.0 - LEFT_W - 10.0 - 12.0;
+        g.rrect(rx, list_top, rw, list_h, 6.0, panel);
+        match st.local_sel {
+            None => g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, crate::i18n::ts("Choisis une playlist"), a(MUTED, 1.0)),
+            Some(sel) => {
+                let tracks = self.mgr.library.tracks(sel);
+                if tracks.is_empty() {
+                    g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, crate::i18n::ts("Cette playlist est vide"), a(MUTED, 1.0));
+                } else {
+                    let rows = (list_h / ROW_TR).floor().max(1.0) as usize;
+                    if wheel != 0.0 && pointer.is_some_and(|p| g.r(rx, list_top, rw, list_h).contains(p)) {
+                        st.tr_scroll -= wheel / (ROW_TR * k);
+                    }
+                    st.tr_scroll = st.tr_scroll.clamp(0.0, tracks.len().saturating_sub(rows) as f32);
+                    let first = st.tr_scroll.floor() as usize;
+                    let mut play: Option<usize> = None;
+                    for i in 0..rows {
+                        let Some(path) = tracks.get(first + i) else { break };
+                        let ry = list_top + 2.0 + i as f32 * ROW_TR;
+                        let r = hit(ui, &format!("tr{i}"), rx + 2.0, ry, rw - 10.0, ROW_TR - 2.0);
+                        let name = crate::audiolib::entry_from_path(path).title;
+                        let current = lv.active && !lv.title.is_empty() && lv.title.eq_ignore_ascii_case(&name);
+                        if current {
+                            g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, a(accent, 0.30));
+                        } else if r.hovered() {
+                            g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, Color32::from_white_alpha(0x30));
+                        }
+                        g.rrect(rx + 5.0, ry + 1.0, 20.0, 20.0, 3.0, a(pal.panel_hi, 1.0));
+                        g.note(rx + 15.0, ry + 11.0, 8.0, a(if current { pal.accent_hi } else { MUTED }, 1.0));
+                        let ext = path.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
+                        g.text(rx + 30.0, ry + 2.0, &g.fit(&name, rw - 70.0), if current { a(pal.accent_hi, 1.0) } else { a(TEXT, 1.0) });
+                        g.text(rx + 30.0, ry + 12.0, &ext, a(MUTED, 1.0));
+                        if r.clicked() {
+                            play = Some(first + i);
+                        }
+                    }
+                    scrollbar(g, rx + rw - 5.0, list_top + 2.0, list_h - 4.0, first, tracks.len(), rows);
+                    if let Some(t) = play {
+                        self.start_local(sel, t, false, local_on);
+                    }
+                }
+            }
+        }
+        if shuffle && let Some(sel) = st.local_sel {
+            self.start_local(sel, 0, true, local_on);
+        }
+        false
+    }
+
+    /// Lance une playlist locale. La plateforme « Fichier local » est activée au passage si elle ne l'était pas.
+    fn start_local(&self, index: usize, track: usize, shuffle: bool, local_on: bool) {
+        if !local_on {
+            self.mgr.set_platform_enabled(Platform::Local, true);
+        }
+        if shuffle {
+            self.mgr.local.set_shuffle(true);
+        }
+        if index == self.mgr.library.files_index() {
+            self.mgr.local.play_files(track);
+        } else {
+            self.mgr.local.play_playlist(index, track);
+        }
     }
 }
 

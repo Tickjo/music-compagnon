@@ -101,6 +101,8 @@ pub type FeatureHandler = std::sync::Arc<dyn Fn(&str, Option<bool>) -> Result<()
 enum Origin {
     Extension,
     Api,
+    /// Lecteur intégré (plateforme « Fichier local »).
+    Local,
 }
 
 /// Fonction qui exécute une commande de lecture auprès de l'API Spotify officielle (identifiant du résultat, commande).
@@ -187,6 +189,9 @@ struct Inner {
     /// Spotify officiel (compte) : source de la plateforme Spotify à la place de la page web, et destinataire de ses commandes.
     spotify_api: bool,
     api_sink: Option<ApiSink>,
+    /// Lecteur intégré (plateforme « Fichier local ») : source de cette plateforme et destinataire de ses commandes.
+    local: bool,
+    local_sink: Option<ApiSink>,
     ui_requests: std::collections::VecDeque<UiRequest>,
     volume_flash: Option<std::time::Instant>,
     waker: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
@@ -340,7 +345,7 @@ impl Hub {
     }
 
     fn platforms_msg(g: &Inner) -> String {
-        json!({ "type": "platforms", "platforms": g.active.iter().map(|p| p.id()).collect::<Vec<_>>() }).to_string()
+        json!({ "type": "platforms", "platforms": g.active.iter().filter(|p| **p != Platform::Local).map(|p| p.id()).collect::<Vec<_>>() }).to_string()
     }
 
     /// Suivi de l'écoute en groupe pour le menu de l'extension (message `{"type":"party",…}` déjà construit).
@@ -612,6 +617,56 @@ impl Hub {
         }
     }
 
+    /// Lecteur intégré : un état (`None` = rien en lecture) venant de la plateforme « Fichier local ».
+    pub fn from_local(&self, state: Option<Value>) {
+        let mut msg = json!({ "type": "state", "provider": "local", "state": state });
+        if let Some(s) = msg["state"].as_object_mut() {
+            s.insert("provider".into(), json!("local"));
+        }
+        self.ingest(msg, Origin::Local);
+    }
+
+    /// Résultat d'une commande exécutée par le lecteur intégré.
+    pub fn local_result(&self, id: &str, res: Result<(), String>) {
+        let msg = match res {
+            Ok(()) => json!({ "type": "result", "id": id, "ok": true }),
+            Err(e) => json!({ "type": "result", "id": id, "ok": false, "error": e }),
+        };
+        self.ingest(msg, Origin::Local);
+    }
+
+    /// Pochette web trouvée pour le titre en cours du lecteur intégré (utilisable par Discord, contrairement à l'image du fichier).
+    /// Ignorée si le titre a changé entre-temps ou si l'adresse n'est pas autorisée.
+    pub fn local_cover_web(&self, artist: &str, title: &str, url: &str) {
+        if !crate::cover::allowed(url) {
+            return;
+        }
+        let mut g = self.inner.relock();
+        if !g.local {
+            return;
+        }
+        let Some(src) = g.srcs.get_mut(&Platform::Local) else { return };
+        let same = src.state.get("title").and_then(Value::as_str) == Some(title) && src.state.get("artist").and_then(Value::as_str) == Some(artist);
+        if !same {
+            return;
+        }
+        if let Some(o) = src.state.as_object_mut() {
+            o.insert("coverWeb".into(), json!(url));
+        }
+        self.reselect(&mut g, Some(Platform::Local));
+    }
+
+    /// Active / désactive le lecteur intégré comme source de la plateforme « Fichier local ». Désactivé : son état est oublié.
+    pub fn set_local(&self, on: bool, sink: Option<ApiSink>) {
+        let mut g = self.inner.relock();
+        let changed = g.local != on;
+        g.local = on;
+        g.local_sink = if on { sink } else { None };
+        if changed && g.srcs.remove(&Platform::Local).is_some() {
+            self.reselect(&mut g, Some(Platform::Local));
+        }
+    }
+
     pub fn spotify_api_on(&self) -> bool {
         self.inner.relock().spotify_api
     }
@@ -624,6 +679,7 @@ impl Hub {
         let mut g = self.inner.relock();
         let allowed = match origin {
             Origin::Api => g.flags().running && g.spotify_api,
+            Origin::Local => g.flags().running && g.local,
             Origin::Extension => g.flags().deezer_on(),
         };
         if !allowed {
@@ -638,6 +694,10 @@ impl Hub {
             };
             // Plateforme désactivée : ignorée (jamais mélangée, jamais affichée).
             if !g.active.contains(&p) {
+                return;
+            }
+            // « Fichier local » : seul le lecteur intégré en est la source (jamais une extension), et il ne parle que pour lui.
+            if (p == Platform::Local) != (origin == Origin::Local) {
                 return;
             }
             // Spotify officiel actif : seule l'API fait foi ; la page web ne s'y mêle pas (et inversement).
@@ -802,14 +862,23 @@ impl Hub {
     /// sont propres à Deezer (actif ou non, quelle que soit la source du moment) ; les autres commandes vont à la SOURCE en cours.
     /// Les commandes de cette plateforme partent-elles vers l'API Spotify (et non vers l'extension) ?
     fn via_api(g: &Inner, provider: Platform) -> bool {
-        provider == Platform::Spotify && g.spotify_api && g.api_sink.is_some()
+        (provider == Platform::Spotify && g.spotify_api && g.api_sink.is_some()) || (provider == Platform::Local && g.local && g.local_sink.is_some())
+    }
+
+    /// Fonction qui exécute les commandes de cette plateforme quand elle ne passe pas par une extension.
+    fn sink_for(g: &Inner, provider: Platform) -> Option<&ApiSink> {
+        match provider {
+            Platform::Spotify => g.api_sink.as_ref(),
+            Platform::Local => g.local_sink.as_ref(),
+            _ => None,
+        }
     }
 
     /// Envoie une commande déjà validée et routée : à l'API Spotify ou à toutes les extensions.
     fn deliver(g: &Inner, cmd: &Value) {
         let provider = cmd.get("provider").and_then(Value::as_str).and_then(Platform::from_id);
         if provider.is_some_and(|p| Self::via_api(g, p)) {
-            if let (Some(sink), Some(id)) = (&g.api_sink, cmd.get("id").and_then(Value::as_str)) {
+            if let (Some(sink), Some(id)) = (provider.and_then(|p| Self::sink_for(g, p)), cmd.get("id").and_then(Value::as_str)) {
                 sink(id, cmd);
             }
             return;

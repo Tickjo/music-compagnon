@@ -30,6 +30,8 @@ pub mod stream;
 pub mod startlog;
 pub mod update;
 pub mod visualizer;
+pub mod audiolib;
+pub mod local;
 pub mod voice;
 pub mod state;
 

@@ -19,6 +19,9 @@ pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1504423968210161734";
 pub const DEFAULT_DISCORD_CLIENT_ID_SPOTIFY: &str = "1572584915520716850";
 pub const DEFAULT_DISCORD_CLIENT_ID_YOUTUBE: &str = "1572724079423787198";
 pub const DEFAULT_DISCORD_CLIENT_ID_TWITCH: &str = "1572724280112980119";
+/// « Fichier local » : pas d'application Discord dédiée au projet ; l'identifiant de Deezer sert de repli (le statut affiche alors
+/// « Deezer »). L'utilisateur peut y mettre sa propre application (nom libre) dans les réglages Discord.
+pub const DEFAULT_DISCORD_CLIENT_ID_LOCAL: &str = DEFAULT_DISCORD_CLIENT_ID;
 
 pub fn config_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("MUSIC_OVERLAY_HOME").filter(|v| !v.is_empty()) {
@@ -58,10 +61,12 @@ pub enum Platform {
     Spotify,
     Youtube,
     Twitch,
+    /// Fichiers audio de l'ordinateur, lus par le lecteur intégré (voir `crate::local`).
+    Local,
 }
 
 impl Platform {
-    pub const ALL: [Platform; 4] = [Platform::Deezer, Platform::Spotify, Platform::Youtube, Platform::Twitch];
+    pub const ALL: [Platform; 5] = [Platform::Deezer, Platform::Spotify, Platform::Youtube, Platform::Twitch, Platform::Local];
 
     /// Identifiant échangé avec l'extension et le mod (champ `provider` des états).
     pub fn id(self) -> &'static str {
@@ -70,6 +75,7 @@ impl Platform {
             Platform::Spotify => "spotify",
             Platform::Youtube => "youtube",
             Platform::Twitch => "twitch",
+            Platform::Local => "local",
         }
     }
 
@@ -83,6 +89,7 @@ impl Platform {
             Platform::Spotify => "Spotify",
             Platform::Youtube => "YouTube",
             Platform::Twitch => "Twitch",
+            Platform::Local => crate::i18n::ts("Fichier local"),
         }
     }
 
@@ -93,6 +100,7 @@ impl Platform {
             Platform::Spotify => DEFAULT_DISCORD_CLIENT_ID_SPOTIFY,
             Platform::Youtube => DEFAULT_DISCORD_CLIENT_ID_YOUTUBE,
             Platform::Twitch => DEFAULT_DISCORD_CLIENT_ID_TWITCH,
+            Platform::Local => DEFAULT_DISCORD_CLIENT_ID_LOCAL,
         }
     }
 
@@ -103,6 +111,7 @@ impl Platform {
             Platform::Spotify => "open.spotify.com",
             Platform::Youtube => "youtube.com",
             Platform::Twitch => "twitch.tv",
+            Platform::Local => "",
         }
     }
 
@@ -112,6 +121,7 @@ impl Platform {
             Some("spotify") => Platform::Spotify,
             Some("youtube") => Platform::Youtube,
             Some("twitch") => Platform::Twitch,
+            Some("local") => Platform::Local,
             _ => Platform::Deezer,
         }
     }
@@ -149,6 +159,7 @@ pub struct Settings {
     pub discord_client_id_spotify: String,
     pub discord_client_id_youtube: String,
     pub discord_client_id_twitch: String,
+    pub discord_client_id_local: String,
     /// Type d'activité Discord : 2 = « Listening ». Voir le README (l'ancienne bibliothèque ignorait ce champ ;
     /// mettre 0 pour retrouver « Playing »).
     pub discord_activity_type: u8,
@@ -191,6 +202,8 @@ pub struct Settings {
     pub taskbar: TaskbarConfig,
     pub youtube_enabled: bool,
     pub twitch_enabled: bool,
+    /// Plateforme « Fichier local » : le lecteur intégré joue les dossiers choisis.
+    pub local_enabled: bool,
     /// Overlay pour les streams : page web locale utilisable comme source navigateur dans OBS.
     pub stream_enabled: bool,
     /// Port de cette page (127.0.0.1 uniquement).
@@ -230,6 +243,7 @@ impl Settings {
                 Platform::Spotify => &mut self.discord_client_id_spotify,
                 Platform::Youtube => &mut self.discord_client_id_youtube,
                 Platform::Twitch => &mut self.discord_client_id_twitch,
+                Platform::Local => &mut self.discord_client_id_local,
             };
             *id = id.trim().to_string();
             if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
@@ -681,6 +695,7 @@ impl Settings {
             Platform::Spotify => &self.discord_client_id_spotify,
             Platform::Youtube => &self.discord_client_id_youtube,
             Platform::Twitch => &self.discord_client_id_twitch,
+            Platform::Local => &self.discord_client_id_local,
         }
     }
 
@@ -691,6 +706,7 @@ impl Settings {
             Platform::Spotify => self.spotify_enabled,
             Platform::Youtube => self.youtube_enabled,
             Platform::Twitch => self.twitch_enabled,
+            Platform::Local => self.local_enabled,
         }
     }
 
@@ -719,6 +735,7 @@ impl Default for Settings {
             discord_client_id_spotify: DEFAULT_DISCORD_CLIENT_ID_SPOTIFY.into(),
             discord_client_id_youtube: DEFAULT_DISCORD_CLIENT_ID_YOUTUBE.into(),
             discord_client_id_twitch: DEFAULT_DISCORD_CLIENT_ID_TWITCH.into(),
+            discord_client_id_local: DEFAULT_DISCORD_CLIENT_ID_LOCAL.into(),
             discord_activity_type: 2,
             discord_activity_types: Default::default(),
             discord_show_paused: true,
@@ -742,6 +759,7 @@ impl Default for Settings {
             taskbar: TaskbarConfig::default(),
             youtube_enabled: false,
             twitch_enabled: false,
+            local_enabled: false,
             stream_enabled: false,
             stream_port: crate::stream::DEFAULT_PORT,
             stream_style: StreamStyle::default(),

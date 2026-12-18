@@ -1,1 +1,1 @@
-Fix: “Sign in with Discord” now opens the browser (it opened File Explorer). The Discord voice bot plays your audio files in a voice channel on your server.
+New “Local files” platform: the app plays your own audio files (folders remembered, cover, artist and lyrics read from the files) and the Discord status, overlay and lyrics follow. The Playlists menu has a “Local files” tab. Discord voice bot: setup moved to the setup guide, Playlists button, player on the dashboard and a much gentler volume.

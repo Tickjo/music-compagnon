@@ -9,7 +9,7 @@
 
 pub mod api;
 pub mod engine;
-pub mod library;
+use crate::audiolib as library;
 pub mod oauth;
 pub mod queue;
 pub mod secrets;
@@ -36,6 +36,14 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 
 const BOT_TOKEN: &str = "bot-token";
+
+/// Gain réel appliqué au son pour une position de curseur (0 à 1). Les fichiers audio sont masterisés fort et Discord ne baisse pas
+/// le niveau : à gain 1 (ou même 0,05) le bot est écrasant. Courbe quadratique plafonnée à 0,3 (environ −10 dB à 100 %, −22 dB à 50 %,
+/// −34 dB à 25 %), pour que tout le curseur soit utile à volume d'écoute normal.
+pub fn gain(slider: f32) -> f32 {
+    let s = if slider.is_finite() { slider.clamp(0.0, 1.0) } else { 0.0 };
+    0.3 * s * s
+}
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub enum BotStatus {
@@ -88,14 +96,7 @@ pub struct NowPlaying {
     pub total: usize,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct PlaylistInfo {
-    pub name: String,
-    pub path: String,
-    pub tracks: usize,
-    /// Le dossier n'existe plus.
-    pub missing: bool,
-}
+pub use crate::audiolib::PlaylistInfo;
 
 /// Tout ce que l'interface affiche (copie instantanée).
 #[derive(Clone, Debug, Default)]
@@ -172,7 +173,7 @@ struct Inner {
     view: Mutex<VoiceView>,
     settings: Mutex<VoiceSettings>,
     /// Pistes de chaque dossier (même ordre que `settings.folders`) et fichiers isolés.
-    library: Mutex<Vec<Vec<PathBuf>>>,
+    library: Arc<crate::audiolib::Library>,
     session: tokio::sync::Mutex<Session>,
     on_change: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     bot_gen: AtomicU64,
@@ -191,12 +192,19 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Voice {
-    pub fn new(rt: Handle, dir: PathBuf) -> Voice {
-        Self::with_endpoints(rt, dir, api::Endpoints::default())
+    pub fn new(rt: Handle, dir: PathBuf, library: Arc<crate::audiolib::Library>) -> Voice {
+        Self::with_endpoints(rt, dir, api::Endpoints::default(), library)
     }
 
-    pub fn with_endpoints(rt: Handle, dir: PathBuf, ep: api::Endpoints) -> Voice {
-        let settings = settings::load(&dir);
+    pub fn with_endpoints(rt: Handle, dir: PathBuf, ep: api::Endpoints, library: Arc<crate::audiolib::Library>) -> Voice {
+        let mut settings = settings::load(&dir);
+        // Anciennes versions : les dossiers étaient dans les réglages du bot ; ils passent dans la bibliothèque commune.
+        if !settings.folders.is_empty() || !settings.files.is_empty() {
+            library.migrate_from(&settings.folders, &settings.files);
+            settings.folders.clear();
+            settings.files.clear();
+            let _ = settings::save(&dir, &settings);
+        }
         let store = SecretStore::new(&dir);
         let inner = Arc::new(Inner {
             rt,
@@ -205,7 +213,7 @@ impl Voice {
             ep,
             view: Mutex::new(VoiceView::default()),
             settings: Mutex::new(settings),
-            library: Mutex::new(vec![]),
+            library,
             session: tokio::sync::Mutex::new(Session::default()),
             on_change: Mutex::new(None),
             bot_gen: AtomicU64::new(0),
@@ -232,6 +240,8 @@ impl Voice {
     /// Copie de l'état pour l'affichage (la position de lecture est calculée à l'instant).
     pub fn view(&self) -> VoiceView {
         let mut v = lock(&self.inner.view).clone();
+        v.playlists = self.inner.library.playlists();
+        v.single_files = self.inner.library.single_files();
         if v.now.state != PlayState::Stopped {
             let pos = lock(&self.inner.clock).position();
             v.now.position = v.now.duration.map_or(pos, |d| pos.min(d));
@@ -405,52 +415,21 @@ impl Voice {
 
     // ----- bibliothèque -----
 
-    /// Ajoute un dossier (playlist) ou un fichier audio saisi ou déposé.
+    /// Ajoute un dossier (playlist) ou un fichier saisi ou déposé (bibliothèque commune avec « Fichier local »).
     pub fn add_path(&self, raw: &str) -> Result<(), String> {
-        let p = library::parse_user_path(raw).map_err(String::from)?;
-        let meta = std::fs::symlink_metadata(&p).map_err(|_| "ce chemin n'existe pas".to_string())?;
-        let s = p.to_string_lossy().into_owned();
-        let i = &self.inner;
-        if meta.is_dir() {
-            if library::scan_folder(&p).is_empty() {
-                return Err("aucun fichier audio (mp3, flac, ogg, wav, m4a, aac) dans ce dossier".into());
-            }
-            if lock(&i.settings).folders.len() >= settings::MAX_FOLDERS {
-                return Err("trop de dossiers : retire-en un d'abord".into());
-            }
-            i.update_settings(|st| {
-                if !st.folders.contains(&s) {
-                    st.folders.push(s.clone());
-                }
-            });
-        } else if library::is_playable_file(&p) {
-            if lock(&i.settings).files.len() >= settings::MAX_FILES {
-                return Err("trop de fichiers isolés : retire-en un d'abord".into());
-            }
-            i.update_settings(|st| {
-                if !st.files.contains(&s) {
-                    st.files.push(s.clone());
-                }
-            });
-        } else {
-            return Err("ce n'est pas un fichier audio reconnu (mp3, flac, ogg, wav, m4a, aac)".into());
-        }
-        i.rescan_library();
+        self.inner.library.add_path(raw)?;
+        self.inner.notify();
         Ok(())
     }
 
     pub fn remove_folder(&self, index: usize) {
-        self.inner.update_settings(|s| {
-            if index < s.folders.len() {
-                s.folders.remove(index);
-            }
-        });
-        self.inner.rescan_library();
+        self.inner.library.remove_folder(index);
+        self.inner.notify();
     }
 
     pub fn clear_files(&self) {
-        self.inner.update_settings(|s| s.files.clear());
-        self.inner.rescan_library();
+        self.inner.library.clear_files();
+        self.inner.notify();
     }
 
     pub fn rescan(&self) {
@@ -462,8 +441,8 @@ impl Voice {
     /// Lance la playlist `index` (un dossier) à partir de son titre `start`.
     pub fn play_playlist(&self, index: usize, start: usize) {
         let entries = {
-            let lib = lock(&self.inner.library);
-            lib.get(index).map(|t| t.iter().map(|p| library::entry_from_path(p)).collect::<Vec<_>>())
+            let tracks = self.inner.library.tracks(index);
+            (!tracks.is_empty()).then(|| tracks.iter().map(|p| library::entry_from_path(p)).collect::<Vec<_>>())
         };
         match entries {
             Some(e) if !e.is_empty() => self.inner.spawn(move |i| async move { i.start_queue(e, start).await }),
@@ -474,8 +453,8 @@ impl Voice {
     /// Lance les fichiers isolés choisis.
     pub fn play_files(&self, start: usize) {
         let entries: Vec<Entry> = {
-            let lib = lock(&self.inner.library);
-            lib.last().map(|t| t.iter().map(|p| library::entry_from_path(p)).collect()).unwrap_or_default()
+            let lib = &self.inner.library;
+            lib.tracks(lib.files_index()).iter().map(|p| library::entry_from_path(p)).collect()
         };
         if entries.is_empty() {
             return self.inner.set_message(Some("aucun fichier isolé à lire".into()));
@@ -505,7 +484,7 @@ impl Voice {
         self.inner.update_settings(|s| s.volume = v);
         self.inner.spawn(move |i| async move {
             if let Some(h) = &i.session.lock().await.handle {
-                let _ = h.set_volume(v);
+                let _ = h.set_volume(gain(v));
             }
         });
     }
@@ -581,7 +560,6 @@ impl Inner {
         let mut v = lock(&self.view);
         v.shuffle = s.shuffle;
         v.repeat = s.repeat;
-        v.single_files = s.files.len();
         v.settings = s;
     }
 
@@ -600,24 +578,8 @@ impl Inner {
 
     fn rescan_library(self: &Arc<Self>) {
         self.spawn(|i| async move {
-            let (folders, files) = {
-                let s = lock(&i.settings);
-                (s.folders.clone(), s.files.clone())
-            };
-            let scanned = tokio::task::spawn_blocking(move || {
-                let mut lists: Vec<Vec<PathBuf>> = folders.iter().map(|f| library::scan_folder(std::path::Path::new(f))).collect();
-                lists.push(files.iter().map(PathBuf::from).filter(|p| library::is_playable_file(p)).collect());
-                (folders, lists)
-            })
-            .await;
-            let Ok((folders, lists)) = scanned else { return };
-            let infos = folders
-                .iter()
-                .zip(&lists)
-                .map(|(f, l)| PlaylistInfo { name: library::playlist_name(std::path::Path::new(f)), path: f.clone(), tracks: l.len(), missing: !std::path::Path::new(f).is_dir() })
-                .collect();
-            *lock(&i.library) = lists;
-            lock(&i.view).playlists = infos;
+            let lib = i.library.clone();
+            let _ = tokio::task::spawn_blocking(move || lib.rescan()).await;
             i.notify();
         });
     }
@@ -978,7 +940,7 @@ impl Inner {
             let input: songbird::input::Input = songbird::input::File::new(meta.path.clone()).into();
             let handle = call.lock().await.play_only_input(input);
             let vol = lock(&self.settings).volume;
-            let _ = handle.set_volume(vol);
+            let _ = handle.set_volume(gain(vol));
             sess.generation += 1;
             let generation = sess.generation;
             let end = TrackEnd { inner: Arc::downgrade(self), generation };
@@ -1229,7 +1191,7 @@ impl EventHandler for TrackEnd {
 
 #[cfg(test)]
 mod tests {
-    use super::library::tests::{tmp_dir, write_wav};
+    use crate::audiolib::tests::{tmp_dir, write_wav};
     use super::testutil::{mock, Route};
     use super::*;
 
@@ -1240,11 +1202,27 @@ mod tests {
 
     fn voice(name: &str) -> (Voice, PathBuf) {
         let dir = tmp_dir(name);
-        (Voice::new(Handle::current(), dir.clone()), dir)
+        (Voice::new(Handle::current(), dir.clone(), crate::audiolib::Library::load(&dir)), dir)
     }
 
     async fn settle() {
         tokio::time::sleep(Duration::from_millis(400)).await;
+    }
+
+    #[test]
+    fn the_volume_curve_is_gentle_monotonic_and_capped() {
+        assert_eq!(gain(0.0), 0.0);
+        assert!(gain(1.0) <= 0.3 + f32::EPSILON);
+        assert!(gain(0.05) < 0.001, "5 % doit être presque inaudible : {}", gain(0.05));
+        assert!(gain(0.5) < 0.1 && gain(0.5) > gain(0.25));
+        let mut last = -1.0;
+        for i in 0..=100 {
+            let g = gain(i as f32 / 100.0);
+            assert!(g >= last);
+            last = g;
+        }
+        assert_eq!(gain(f32::NAN), 0.0);
+        assert_eq!(gain(9.0), gain(1.0));
     }
 
     #[test]
@@ -1289,7 +1267,7 @@ mod tests {
         assert!(v.invite_url().unwrap().contains("permissions=3146752"));
         let json = std::fs::read_to_string(dir.join("voice.json")).unwrap();
         assert!(json.contains("12345678901234567") && !json.to_lowercase().contains("token"));
-        let again = Voice::new(Handle::current(), dir);
+        let again = Voice::new(Handle::current(), dir.clone(), crate::audiolib::Library::load(&dir));
         assert_eq!(again.view().settings.client_id, "12345678901234567", "le réglage survit au redémarrage");
     }
 
@@ -1353,7 +1331,7 @@ mod tests {
         let me = r#"{"id":"123456789012345678","username":"bot"}"#;
         let m = mock(vec![Route::get("/users/@me", 200, me)]).await;
         let dir = tmp_dir("token");
-        let v = Voice::with_endpoints(Handle::current(), dir.clone(), api::Endpoints { api: m.base.clone(), authorize: format!("{}/authorize", m.base) });
+        let v = Voice::with_endpoints(Handle::current(), dir.clone(), api::Endpoints { api: m.base.clone(), authorize: format!("{}/authorize", m.base) }, crate::audiolib::Library::load(&dir));
         v.save_bot_token("pas un jeton");
         settle().await;
         assert!(matches!(v.view().bot, BotStatus::NoToken));
@@ -1406,7 +1384,7 @@ mod tests {
         v.cycle_repeat();
         v.set_idle_minutes(0);
         settle().await;
-        let again = Voice::new(Handle::current(), dir).view();
+        let again = Voice::new(Handle::current(), dir.clone(), crate::audiolib::Library::load(&dir)).view();
         assert_eq!(again.settings.volume, 0.25);
         assert!(again.shuffle);
         assert_ne!(again.repeat, Repeat::Off);

@@ -1,5 +1,14 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.15.0
+- **Nouvelle plateforme « Fichier local »** : l'appli lit tes propres fichiers audio (mp3, flac, ogg, wav, m4a, aac) avec un lecteur intégré. Le statut Discord, l'overlay, les paroles, les raccourcis et le Stream Deck suivent comme pour les autres plateformes. Lecture réelle sous Windows uniquement.
+- Tu choisis un ou plusieurs dossiers (sélecteur Windows, glisser-déposer ou chemin) ; ils sont mémorisés. Chaque dossier devient une playlist, sous-dossiers inclus. Nouvelle page « Fichier local » (lecteur, volume, aléatoire, répétition) et carte de choix des dossiers sur le tableau de bord tant qu'il n'y en a pas.
+- Pochette, artiste, album et paroles sont lus dans le fichier (paroles intégrées ou fichier `.lrc` du même nom, sinon cherchées en ligne). Pour le statut Discord, qui n'accepte pas les images de l'ordinateur, la pochette peut être cherchée sur iTunes (artiste et titre envoyés à Apple) : option désactivable.
+- Menu Playlists : deux onglets séparés, « Deezer » et « Fichier local ».
+- Bibliothèque audio partagée entre le bot vocal et « Fichier local » : tes dossiers ne sont ajoutés qu'une fois (reprise automatique de ceux du bot).
+- **Bot vocal Discord** : l'installation (bot et compte) passe dans le tuto d'installation ; « Actualiser les serveurs » est dans l'étape serveur/salon ; bouton « Playlists » ; le lecteur du bot s'affiche aussi sur le tableau de bord.
+- **Bot vocal Discord** : volume bien plus doux (courbe quadratique et gain réduit : environ 10 dB de moins à 100 %, 22 dB à 50 %).
+
 ## 1.14.1
 - Bot vocal Discord : le bouton « Se connecter avec Discord » ouvrait l'Explorateur de fichiers au lieu du navigateur (l'adresse d'autorisation est longue). Les adresses s'ouvrent maintenant par la méthode de Windows prévue pour les liens, aussi pour la connexion Spotify.
 

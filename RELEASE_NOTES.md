@@ -1,1 +1,1 @@
-Correction : « Se connecter avec Discord » ouvre bien le navigateur (il ouvrait l'Explorateur de fichiers). Le bot vocal Discord joue tes fichiers audio dans un salon vocal de ton serveur.
+Nouvelle plateforme « Fichier local » : l'appli lit tes propres fichiers audio (dossiers mémorisés, pochette, artiste et paroles lus dans les fichiers) et le statut Discord, l'overlay et les paroles suivent. Le menu Playlists a un onglet « Fichier local ». Bot vocal Discord : réglages déplacés dans le tuto, bouton Playlists, lecteur sur le tableau de bord et volume beaucoup plus doux.

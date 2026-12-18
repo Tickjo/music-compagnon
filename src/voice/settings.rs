@@ -5,9 +5,6 @@ use super::queue::Repeat;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-pub const MAX_FOLDERS: usize = 50;
-pub const MAX_FILES: usize = 500;
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VoiceSettings {
@@ -17,8 +14,10 @@ pub struct VoiceSettings {
     pub client_id: String,
     pub guild_id: String,
     pub channel_id: String,
-    /// Dossiers (une playlist chacun) et fichiers isolés, en chemins complets.
+    /// Anciennes versions : dossiers et fichiers du bot (repris par la bibliothèque commune, voir `audiolib::Library`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
     /// 0.0 – 1.0.
     pub volume: f32,
@@ -52,8 +51,8 @@ impl VoiceSettings {
             v.retain(|p| !p.is_empty() && p.len() < 1024 && seen.insert(p.clone()));
             v.truncate(max);
         };
-        dedup(&mut self.folders, MAX_FOLDERS);
-        dedup(&mut self.files, MAX_FILES);
+        dedup(&mut self.folders, crate::audiolib::MAX_FOLDERS);
+        dedup(&mut self.files, crate::audiolib::MAX_SINGLE_FILES);
         self.volume = if self.volume.is_finite() { self.volume.clamp(0.0, 1.0) } else { 0.5 };
         self.idle_leave_minutes = self.idle_leave_minutes.clamp(1, 120);
         self
@@ -96,7 +95,7 @@ mod tests {
         assert_eq!(s.volume, 0.5);
         assert_eq!(s.idle_leave_minutes, 1);
         let s = VoiceSettings { volume: 9.0, idle_leave_minutes: 9999, folders: (0..80).map(|i| format!("/d{i}")).collect(), ..Default::default() }.sanitized();
-        assert_eq!((s.volume, s.idle_leave_minutes, s.folders.len()), (1.0, 120, MAX_FOLDERS));
+        assert_eq!((s.volume, s.idle_leave_minutes, s.folders.len()), (1.0, 120, crate::audiolib::MAX_FOLDERS));
     }
 
     #[test]

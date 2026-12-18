@@ -15,6 +15,7 @@ mod covers;
 mod icons;
 mod party_ui;
 mod voice_ui;
+mod local_ui;
 mod fonts;
 pub(crate) mod overlay;
 mod playlists;
@@ -72,6 +73,8 @@ pub enum Tab {
     Party,
     /// Bot vocal Discord (fichiers audio locaux).
     Voice,
+    /// Plateforme « Fichier local » : dossiers de musique et lecteur intégré.
+    Local,
     Tuto,
     Log,
 }
@@ -184,7 +187,7 @@ impl GuiApp {
         let taskbar = taskbar::Taskbar::new(mgr.clone(), covers.set(), overlay.clone());
         let s = mgr.settings();
         let b = mgr.bridge_cfg();
-        let client_id_edits = [Platform::Spotify, Platform::Youtube, Platform::Twitch].into_iter().map(|p| (p, s.discord_override(p).to_string())).collect();
+        let client_id_edits = [Platform::Spotify, Platform::Youtube, Platform::Twitch, Platform::Local].into_iter().map(|p| (p, s.discord_override(p).to_string())).collect();
         Self {
             spotify_id_edit: mgr.settings().spotify_client_id,
             mgr,
@@ -376,12 +379,20 @@ fn brave_chip(v: &View) -> Chip {
 
 /// Pastille de la plateforme musicale choisie (Deezer, Spotify, YouTube ou Twitch).
 fn player_chip(v: &View) -> Chip {
+    if v.platform == Platform::Local {
+        // lecteur intégré : ne dépend ni de Brave ni de l'extension
+        return if v.state.is_some() {
+            Chip { color: GREEN, label: crate::i18n::ts("Lecteur intégré"), detail: crate::i18n::ts("Fichier local en lecture") }
+        } else {
+            Chip { color: ORANGE, label: crate::i18n::ts("Rien en lecture"), detail: crate::i18n::ts("Lance un dossier dans « Fichier local »") }
+        };
+    }
     if !v.flags.deezer_on() {
         off_chip(v)
     } else if v.state.is_some() {
-        Chip { color: GREEN, label: crate::i18n::ts("Lecteur détecté"), detail: match v.platform { Platform::Deezer => crate::i18n::ts("Deezer Web est ouvert"), Platform::Spotify => crate::i18n::ts("Spotify Web est ouvert"), Platform::Youtube => crate::i18n::ts("YouTube est ouvert"), Platform::Twitch => crate::i18n::ts("Twitch est ouvert") } }
+        Chip { color: GREEN, label: crate::i18n::ts("Lecteur détecté"), detail: match v.platform { Platform::Deezer => crate::i18n::ts("Deezer Web est ouvert"), Platform::Spotify => crate::i18n::ts("Spotify Web est ouvert"), Platform::Youtube => crate::i18n::ts("YouTube est ouvert"), Platform::Twitch => crate::i18n::ts("Twitch est ouvert"), Platform::Local => crate::i18n::ts("Fichier local") } }
     } else if v.status.extensions > 0 {
-        Chip { color: ORANGE, label: crate::i18n::ts("Aucun lecteur"), detail: match v.platform { Platform::Deezer => crate::i18n::ts("Ouvre deezer.com dans Brave"), Platform::Spotify => crate::i18n::ts("Ouvre open.spotify.com dans Brave"), Platform::Youtube => crate::i18n::ts("Ouvre youtube.com dans Brave"), Platform::Twitch => crate::i18n::ts("Ouvre twitch.tv dans Brave") } }
+        Chip { color: ORANGE, label: crate::i18n::ts("Aucun lecteur"), detail: match v.platform { Platform::Deezer => crate::i18n::ts("Ouvre deezer.com dans Brave"), Platform::Spotify => crate::i18n::ts("Ouvre open.spotify.com dans Brave"), Platform::Youtube => crate::i18n::ts("Ouvre youtube.com dans Brave"), Platform::Twitch => crate::i18n::ts("Ouvre twitch.tv dans Brave"), Platform::Local => crate::i18n::ts("Fichier local") } }
     } else {
         Chip { color: ORANGE, label: crate::i18n::ts("En attente"), detail: crate::i18n::ts("Pas de communication avec Brave") }
     }
@@ -549,6 +560,7 @@ impl eframe::App for GuiApp {
                 Tab::Versions => self.versions_tab(ui),
                 Tab::Party => self.party_tab(ui),
                 Tab::Voice => self.voice_tab(ui),
+                Tab::Local => self.local_tab(ui),
                 Tab::Settings => self.settings(ui, &view),
                 Tab::Tuto => self.tuto(ui, &view),
                 Tab::Log => self.log(ui),
@@ -592,16 +604,23 @@ impl GuiApp {
             });
         });
         ui.add_space(14.0);
-        for (tab, label) in [
+        let mut tabs = vec![
             (Tab::Dashboard, crate::i18n::ts("Tableau de bord")),
             (Tab::Features, crate::i18n::ts("Fonctionnalités")),
             (Tab::Party, crate::i18n::ts("Écouter avec des amis")),
             (Tab::Voice, crate::i18n::ts("Bot vocal Discord")),
+        ];
+        // La page « Fichier local » n'apparaît dans la barre que si la plateforme est activée (elle reste ouverte tant qu'on y est).
+        if view.active.contains(&Platform::Local) || self.tab == Tab::Local {
+            tabs.push((Tab::Local, crate::i18n::ts("Fichier local")));
+        }
+        tabs.extend([
             (Tab::History, crate::i18n::ts("Historique")),
             (Tab::Settings, crate::i18n::ts("Paramètres")),
             (Tab::Tuto, crate::i18n::ts("Tuto d'installation")),
             (Tab::Log, crate::i18n::ts("Journal")),
-        ] {
+        ]);
+        for (tab, label) in tabs {
             let selected = self.tab == tab;
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
             // Fond et barre d'accent animés : survol (fondu) et sélection (la barre grandit).
@@ -680,6 +699,16 @@ impl GuiApp {
         ui.add_space(6.0);
         card(ui, |ui| self.now_playing(ui, view));
         ui.add_space(6.0);
+        // Bot vocal activé : son lecteur est aussi sur le tableau de bord.
+        let voice = self.mgr.voice.view();
+        if voice.settings.enabled && !matches!(voice.bot, crate::voice::BotStatus::NoToken | crate::voice::BotStatus::Off) {
+            self.voice_player_card(ui, &voice, "Bot vocal Discord");
+            ui.add_space(6.0);
+        }
+        // « Fichier local » sans dossier : on demande lesquels, puis ils sont mémorisés.
+        if view.active.contains(&Platform::Local) && self.mgr.library.is_empty() {
+            self.local_prompt_card(ui);
+        }
         self.party_dashboard_card(ui);
     }
 
@@ -707,15 +736,19 @@ impl GuiApp {
             if refused {
                 ui.label(RichText::new(crate::i18n::tr("Au moins une plateforme doit rester activée.")).size(12.5).color(Color32::from_rgb(0xE8, 0x9A, 0x6A)));
             }
-            let sites: Vec<&str> = view.active.iter().map(|p| p.site()).collect();
-            ui.label(
-                RichText::new(crate::i18n::tr(&format!(
-                    "Plusieurs plateformes peuvent être actives ensemble : l'overlay, la barre des tâches, Discord et Minecraft suivent celle qui joue (la dernière lancée). Ouvre {} dans Brave (extension installée). Les changements sont immédiats.",
-                    sites.join(" / ")
-                )))
-                .size(12.5)
-                .color(TEXT_DIM),
-            );
+            let sites: Vec<&str> = view.active.iter().map(|p| p.site()).filter(|s| !s.is_empty()).collect();
+            if sites.is_empty() {
+                ui.label(RichText::new(crate::i18n::tr("« Fichier local » lit tes fichiers audio avec le lecteur de l'application : ni Brave ni extension n'est nécessaire.")).size(12.5).color(TEXT_DIM));
+            } else {
+                ui.label(
+                    RichText::new(crate::i18n::tr(&format!(
+                        "Plusieurs plateformes peuvent être actives ensemble : l'overlay, la barre des tâches, Discord et Minecraft suivent celle qui joue (la dernière lancée). Ouvre {} dans Brave (extension installée). Les changements sont immédiats.",
+                        sites.join(" / ")
+                    )))
+                    .size(12.5)
+                    .color(TEXT_DIM),
+                );
+            }
         });
     }
 
@@ -724,9 +757,17 @@ impl GuiApp {
         let Some(st) = view.state.as_ref() else {
             ui.add_space(8.0);
             ui.label(RichText::new(crate::i18n::tr("Aucune musique détectée")).size(18.0));
-            ui.label(
-                RichText::new(crate::i18n::tr(&format!("Lance une musique sur {} dans Brave.", view.platform.label()))).color(TEXT_DIM),
-            );
+            if view.platform == Platform::Local {
+                ui.label(RichText::new(crate::i18n::tr("Lance une playlist de « Fichier local » pour commencer.")).color(TEXT_DIM));
+            } else {
+                ui.label(RichText::new(crate::i18n::tr(&format!("Lance une musique sur {} dans Brave.", view.platform.label()))).color(TEXT_DIM));
+            }
+            if view.active.contains(&Platform::Local) {
+                ui.add_space(6.0);
+                if ui.button(crate::i18n::tr("Playlists")).on_hover_text(crate::i18n::tr("Playlists locales : choisis un dossier à lancer")).clicked() {
+                    self.overlay.playlists().open(ui.ctx());
+                }
+            }
             return;
         };
         let title = st.get("title").and_then(|v| v.as_str()).unwrap_or("—").to_string();
@@ -784,7 +825,7 @@ impl GuiApp {
                     if ui.button(crate::i18n::tr("Suivant")).clicked() {
                         result = Some(hub.command_from_gui(serde_json::json!({ "action": "next" })));
                     }
-                    if ui.button(crate::i18n::tr("Playlists")).on_hover_text(crate::i18n::tr("Playlists Deezer : lire une playlist ou un titre")).clicked() {
+                    if ui.button(crate::i18n::tr("Playlists")).on_hover_text(crate::i18n::tr("Playlists (Deezer ou fichiers locaux) : lire une playlist ou un titre")).clicked() {
                         self.overlay.playlists().open(ui.ctx());
                     }
                 });

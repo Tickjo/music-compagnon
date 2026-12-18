@@ -214,7 +214,8 @@ impl GuiApp {
         card(ui, |ui| {
             ui.label(RichText::new(crate::i18n::tr("Ta plateforme musicale")).color(TEXT_DIM));
             ui.horizontal_wrapped(|ui| {
-                for p in Platform::ALL {
+                // le lecteur de fichiers locaux n'a pas de morceau à partager avec des amis
+                for p in Platform::ALL.into_iter().filter(|p| *p != Platform::Local) {
                     let on = v.identity.platform == p.id();
                     let b = egui::Button::new(RichText::new(p.label()).strong().color(if on { Color32::WHITE } else { TEXT_DIM }))
                         .fill(if on { accent().gamma_multiply(0.7) } else { Color32::from_black_alpha(60) })

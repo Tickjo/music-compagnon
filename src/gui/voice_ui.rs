@@ -50,15 +50,23 @@ impl GuiApp {
         });
         ui.add_space(6.0);
 
-        self.voice_setup_card(ui, &v);
-        ui.add_space(6.0);
-        self.voice_account_card(ui, &v);
-        ui.add_space(6.0);
+        let ready = matches!(v.bot, BotStatus::Ready(_)) && matches!(v.account, AccountStatus::In(_));
+        if !ready {
+            card(ui, |ui| {
+                icons::label(ui, Icon::Warn, RichText::new(crate::i18n::tr("Configuration à terminer")).strong(), ORANGE);
+                note(ui, "Il faut ton bot Discord (jeton) et ton compte Discord connectés. L'installation se fait pas à pas dans le tuto.");
+                if ui.button(crate::i18n::tr("Ouvrir le tuto du bot vocal")).clicked() {
+                    self.tab = Tab::Tuto;
+                    self.tuto_page = Some(super::tuto::TutoPage::VoiceBot);
+                }
+            });
+            ui.add_space(6.0);
+        }
         self.voice_target_card(ui, &v);
         ui.add_space(6.0);
         self.voice_library_card(ui, &v);
         ui.add_space(6.0);
-        self.voice_player_card(ui, &v);
+        self.voice_player_card(ui, &v, "3. Lecteur");
         if let Some(m) = &v.message {
             ui.add_space(6.0);
             ui.label(RichText::new(crate::i18n::tr(m)).color(Color32::from_rgb(0xE8, 0x9A, 0x6A)));
@@ -69,7 +77,7 @@ impl GuiApp {
     }
 
     /// 1. Application Discord : identifiant public + jeton du bot (chiffré sur cet ordinateur).
-    fn voice_setup_card(&mut self, ui: &mut egui::Ui, v: &VoiceView) {
+    pub(super) fn voice_setup_card(&mut self, ui: &mut egui::Ui, v: &VoiceView) {
         card(ui, |ui| {
             ui.label(RichText::new(crate::i18n::tr("1. Ton bot Discord")).color(TEXT_DIM));
             ui.collapsing(crate::i18n::tr("Comment le créer ? (une seule fois)"), |ui| {
@@ -138,7 +146,7 @@ impl GuiApp {
     }
 
     /// 2. Compte Discord de l'utilisateur (OAuth2) : sert uniquement à lister ses serveurs.
-    fn voice_account_card(&mut self, ui: &mut egui::Ui, v: &VoiceView) {
+    pub(super) fn voice_account_card(&mut self, ui: &mut egui::Ui, v: &VoiceView) {
         card(ui, |ui| {
             ui.label(RichText::new(crate::i18n::tr("2. Ton compte Discord")).color(TEXT_DIM));
             match &v.account {
@@ -158,9 +166,6 @@ impl GuiApp {
                     }
                 }
                 AccountStatus::In(_) => {
-                    if ui.button(crate::i18n::tr("Actualiser les serveurs")).clicked() {
-                        self.mgr.voice.refresh_servers();
-                    }
                     if ui.button(crate::i18n::tr("Se déconnecter")).clicked() {
                         self.mgr.voice.logout();
                     }
@@ -178,9 +183,19 @@ impl GuiApp {
     /// 3. Serveur et salon vocal.
     fn voice_target_card(&mut self, ui: &mut egui::Ui, v: &VoiceView) {
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("3. Serveur et salon vocal")).color(TEXT_DIM));
+            ui.label(RichText::new(crate::i18n::tr("1. Serveur et salon vocal")).color(TEXT_DIM));
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!v.servers_loading, egui::Button::new(crate::i18n::tr("Actualiser les serveurs"))).clicked() {
+                    self.mgr.voice.refresh_servers();
+                }
+                if v.servers_loading {
+                    ui.add(egui::Spinner::new());
+                }
+            });
             if v.servers.is_empty() {
-                note(ui, if v.servers_loading { "Chargement des serveurs…" } else { "Aucun serveur à proposer : connecte le bot et ton compte, et invite le bot sur un serveur dont tu es membre." });
+                if !v.servers_loading {
+                    note(ui, "Aucun serveur à proposer : connecte le bot et ton compte, et invite le bot sur un serveur dont tu es membre.");
+                }
                 return;
             }
             let guild_name = v.servers.iter().find(|s| s.id == v.settings.guild_id).map(|s| s.name.clone()).unwrap_or_else(|| crate::i18n::tr("Choisir un serveur"));
@@ -228,7 +243,7 @@ impl GuiApp {
             self.extras.voice.path_error = self.mgr.voice.add_path(&p.to_string_lossy()).err();
         }
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("4. Tes fichiers audio")).color(TEXT_DIM));
+            ui.label(RichText::new(crate::i18n::tr("2. Tes fichiers audio")).color(TEXT_DIM));
             ui.horizontal(|ui| {
                 let resp = ui.add(egui::TextEdit::singleline(&mut self.extras.voice.path).hint_text(crate::i18n::tr("Dossier ou fichier (ou glisse-le ici)")).desired_width(320.0).char_limit(400));
                 let submit = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -280,9 +295,9 @@ impl GuiApp {
     }
 
     /// 5. Lecteur : titre en cours, commandes, volume, aléatoire, répétition.
-    fn voice_player_card(&mut self, ui: &mut egui::Ui, v: &VoiceView) {
+    pub(super) fn voice_player_card(&mut self, ui: &mut egui::Ui, v: &VoiceView, heading: &str) {
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("5. Lecteur")).color(TEXT_DIM));
+            ui.label(RichText::new(crate::i18n::tr(heading)).color(TEXT_DIM));
             match &v.conn {
                 ConnStatus::Idle => chip(ui, GREY, crate::i18n::tr("Pas dans un salon")),
                 ConnStatus::Joining => chip(ui, ORANGE, crate::i18n::tr("Arrivée dans le salon…")),
@@ -329,6 +344,7 @@ impl GuiApp {
                 if ui.add_enabled(active || v.conn != ConnStatus::Idle, egui::Button::new(crate::i18n::tr("Arrêter et quitter le salon"))).clicked() {
                     self.mgr.voice.stop();
                 }
+                self.voice_playlists_menu(ui, v);
             });
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::tr("Volume"));
@@ -358,6 +374,30 @@ impl GuiApp {
                 }
                 ui.label(crate::i18n::tr("sans lecture"));
             });
+        });
+    }
+
+    /// Bouton « Playlists » : liste des dossiers (et des fichiers isolés) à lancer dans le salon.
+    fn voice_playlists_menu(&mut self, ui: &mut egui::Ui, v: &VoiceView) {
+        ui.menu_button(crate::i18n::tr("Playlists"), |ui| {
+            if v.playlists.is_empty() && v.single_files == 0 {
+                ui.label(RichText::new(crate::i18n::tr("Aucune playlist : ajoute un dossier dans la page du bot vocal.")).color(TEXT_DIM));
+                if ui.button(crate::i18n::tr("Ouvrir la page du bot vocal")).clicked() {
+                    self.tab = Tab::Voice;
+                    ui.close();
+                }
+                return;
+            }
+            for (i, p) in v.playlists.iter().enumerate() {
+                if ui.add_enabled(p.tracks > 0, egui::Button::new(format!("{}  ({} {})", p.name, p.tracks, crate::i18n::tr("titres")))).clicked() {
+                    self.mgr.voice.play_playlist(i, 0);
+                    ui.close();
+                }
+            }
+            if v.single_files > 0 && ui.button(format!("{}  ({})", crate::i18n::tr("Fichiers isolés"), v.single_files)).clicked() {
+                self.mgr.voice.play_files(0);
+                ui.close();
+            }
         });
     }
 }

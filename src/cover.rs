@@ -68,7 +68,7 @@ pub fn allowed(url: &str) -> bool {
         return false;
     }
     let Some(h) = u.host_str() else { return false };
-    ["dzcdn.net", "deezer.com", "scdn.co", "spotifycdn.com", "ytimg.com", "ggpht.com", "googleusercontent.com", "jtvnw.net"].iter().any(|d| h == *d || h.ends_with(&format!(".{d}")))
+    ["dzcdn.net", "deezer.com", "scdn.co", "spotifycdn.com", "ytimg.com", "ggpht.com", "googleusercontent.com", "jtvnw.net", "mzstatic.com"].iter().any(|d| h == *d || h.ends_with(&format!(".{d}")))
 }
 
 /// Lien affichable dans Discord (titre cliquable) : https uniquement, et seulement les sites des plateformes prises en charge
@@ -83,6 +83,9 @@ pub fn link_allowed(url: &str) -> bool {
 }
 
 pub async fn fetch(url: &str) -> Result<Cover, String> {
+    if let Some(bytes) = local_get(url) {
+        return decode(&bytes);
+    }
     if !allowed(url) {
         return Err("domaine de pochette non autorisé".into());
     }
@@ -107,6 +110,37 @@ pub async fn fetch(url: &str) -> Result<Cover, String> {
 }
 
 const MAX_COVER_BYTES: usize = 5 * 1024 * 1024;
+
+/// Pochettes des fichiers locaux : elles restent en mémoire de l'application (jamais envoyées ailleurs) et sont désignées par une
+/// adresse interne `mc-local://N`. Cette adresse n'est volontairement pas `allowed` : Discord, OBS, le mod et le Stream Deck la refusent.
+const LOCAL_SCHEME: &str = "mc-local://";
+const LOCAL_MAX: usize = 16;
+
+fn local_store() -> &'static std::sync::Mutex<(u64, Vec<(u64, std::sync::Arc<Vec<u8>>)>)> {
+    static S: std::sync::OnceLock<std::sync::Mutex<(u64, Vec<(u64, std::sync::Arc<Vec<u8>>)>)>> = std::sync::OnceLock::new();
+    S.get_or_init(|| std::sync::Mutex::new((0, Vec::new())))
+}
+
+/// Garde l'image (au plus 16 en mémoire, la plus ancienne part la première) et renvoie son adresse interne.
+pub fn register_local(bytes: Vec<u8>) -> String {
+    let mut g = local_store().lock().unwrap_or_else(|e| e.into_inner());
+    g.0 += 1;
+    let id = g.0;
+    g.1.push((id, std::sync::Arc::new(bytes)));
+    if g.1.len() > LOCAL_MAX {
+        g.1.remove(0);
+    }
+    format!("{LOCAL_SCHEME}{id}")
+}
+
+pub fn is_local(url: &str) -> bool {
+    url.starts_with(LOCAL_SCHEME)
+}
+
+fn local_get(url: &str) -> Option<std::sync::Arc<Vec<u8>>> {
+    let id: u64 = url.strip_prefix(LOCAL_SCHEME)?.parse().ok()?;
+    local_store().lock().unwrap_or_else(|e| e.into_inner()).1.iter().find(|(i, _)| *i == id).map(|(_, b)| b.clone())
+}
 
 /// Décode et réduit l'image (320 px max). Dimensions et mémoire bornées : une image piégée (petit fichier, énorme une fois
 /// décompressé) est refusée au lieu de saturer la mémoire.

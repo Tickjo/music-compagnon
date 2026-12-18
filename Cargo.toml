@@ -3,7 +3,7 @@ members = ["relay"]
 
 [package]
 name = "music-compagnon"
-version = "1.14.1"
+version = "1.15.0"
 edition = "2024"
 
 [dependencies]
@@ -42,6 +42,10 @@ tokio-tungstenite = { version = "0.30.0", features = ["native-tls"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["native-tls"] }
 tray-icon = { version = "0.26.1", default-features = false }
 tauri-winrt-notification = "0.8"
+# Lecteur intégré de la plateforme « Fichier local » (sortie son Windows ; les formats sont décodés par symphonia)
+rodio = { version = "0.20", default-features = false, features = ["symphonia-flac", "symphonia-mp3", "symphonia-isomp4", "symphonia-aac", "symphonia-vorbis", "symphonia-wav"] }
+# Sélecteur de dossiers de Windows (plateforme « Fichier local »)
+rfd = { version = "0.15", default-features = false }
 # Capture du son joué par l'ordinateur (boucle WASAPI) pour le visualiseur audio
 cpal = { version = "0.15", default-features = false }
 # API Windows directes (registre, UI Automation) : plus aucun processus reg.exe / PowerShell lancé en cachette

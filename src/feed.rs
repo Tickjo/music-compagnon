@@ -158,7 +158,8 @@ impl Feed {
         self.last_key = Some(key);
         self.sent_at = now;
         self.cancel_timer();
-        let cover = s.get("cover").and_then(Value::as_str).filter(|c| !c.is_empty()).map(str::to_string);
+        // un fichier local peut fournir une pochette trouvée en ligne (`coverWeb`) : seule une adresse web est utilisable par Discord
+        let cover = ["coverWeb", "cover"].iter().filter_map(|k| s.get(*k).and_then(Value::as_str)).find(|c| !c.is_empty() && !crate::cover::is_local(c)).map(str::to_string);
         let url = s.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()).map(str::to_string);
         self.presenter.set(PresenceData {
             track: title,

@@ -35,6 +35,8 @@ pub(super) enum TutoPage {
     Mod,
     Deck,
     Discord,
+    /// Installation du bot vocal Discord (application Discord, jeton, compte).
+    VoiceBot,
     Help,
 }
 
@@ -60,6 +62,7 @@ impl GuiApp {
                 step_head(ui, "i", "Discord", Some(view.status.discord));
                 line(ui, crate::i18n::ts("Lance l'application Discord sur ton PC (pas la version web), puis dans Paramètres → Confidentialité de l'activité, active « Partager mon activité détectée ». Lance une musique : ton statut se met à jour en quelques secondes."));
             }),
+            TutoPage::VoiceBot => self.tuto_voice_bot(ui),
             TutoPage::Help => card(ui, |ui| {
                 step_head(ui, "?", crate::i18n::ts("Ça ne marche pas ?"), None);
                 line(ui, crate::i18n::ts("• « Port déjà utilisé » : une autre instance de Music Compagnon est ouverte. Ferme-la puis clique sur « Réessayer »."));
@@ -78,6 +81,7 @@ impl GuiApp {
             (TutoPage::Extension, crate::i18n::ts("Installer l'extension"), crate::i18n::ts("Charger l'extension dans ton navigateur."), None),
             (TutoPage::Link, crate::i18n::ts("Connecter l'extension"), crate::i18n::ts("Relier l'extension à l'appli avec le jeton."), Some(view.status.extensions > 0)),
             (TutoPage::Discord, "Discord", crate::i18n::ts("Afficher ta musique dans ton statut Discord."), Some(view.status.discord)),
+            (TutoPage::VoiceBot, crate::i18n::ts("Bot vocal Discord"), crate::i18n::ts("Créer ton bot et connecter ton compte Discord (facultatif)."), Some(self.voice_setup_done())),
             (TutoPage::Mod, crate::i18n::ts("Mod Minecraft"), crate::i18n::ts("Voir et contrôler la musique en jeu (facultatif)."), Some(self.mod_done(view))),
             (TutoPage::Deck, "Stream Deck", crate::i18n::ts("Touches de contrôle sur ton Stream Deck (facultatif)."), Some(self.deck_done(view))),
             (TutoPage::Help, crate::i18n::ts("Ça ne marche pas ?"), crate::i18n::ts("Les problèmes les plus courants."), None),
@@ -115,6 +119,28 @@ impl GuiApp {
         if ui.button(crate::i18n::tr("Relancer l'assistant de première installation")).clicked() {
             self.wiz_sub = None;
             self.mgr.update_overlay(|s| s.setup_step = 0);
+        }
+    }
+}
+
+impl GuiApp {
+    /// Bot Discord enregistré et compte connecté : l'installation du bot vocal est terminée.
+    fn voice_setup_done(&self) -> bool {
+        let v = self.mgr.voice.view();
+        matches!(v.bot, crate::voice::BotStatus::Ready(_)) && matches!(v.account, crate::voice::AccountStatus::In(_))
+    }
+
+    /// Installation du bot vocal : application Discord + jeton (1), compte Discord (2).
+    fn tuto_voice_bot(&mut self, ui: &mut egui::Ui) {
+        dim(ui, crate::i18n::ts("Le bot joue tes propres fichiers audio dans un salon vocal de ton serveur. À faire une seule fois ; ensuite tout se passe dans la page « Bot vocal Discord »."));
+        ui.add_space(6.0);
+        let v = self.mgr.voice.view();
+        self.voice_setup_card(ui, &v);
+        ui.add_space(6.0);
+        self.voice_account_card(ui, &v);
+        ui.add_space(6.0);
+        if self.voice_setup_done() && ui.button(crate::i18n::tr("Choisir le serveur et le salon")).clicked() {
+            self.tab = super::Tab::Voice;
         }
     }
 }

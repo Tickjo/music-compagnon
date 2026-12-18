@@ -102,6 +102,10 @@ pub struct Manager {
     pub party: Arc<crate::party::Party>,
     /// Bot vocal Discord (fichiers audio locaux de l'utilisateur uniquement).
     pub voice: crate::voice::Voice,
+    /// Bibliothèque de fichiers audio partagée (bot vocal et plateforme « Fichier local »).
+    pub library: Arc<crate::audiolib::Library>,
+    /// Lecteur intégré de la plateforme « Fichier local ».
+    pub local: Arc<crate::local::Local>,
 }
 
 impl Manager {
@@ -130,7 +134,9 @@ impl Manager {
         let spotify = crate::spotify_api::Link::new(hub.clone(), dir.clone(), crate::spotify_api::Endpoints::default());
         let lyrics_store = crate::lyrics::Store::new(&hub, &dir);
         let party = crate::party::Party::new(hub.clone(), rt.clone(), dir.clone());
-        let voice = crate::voice::Voice::new(rt.clone(), dir.clone());
+        let library = crate::audiolib::Library::load(&dir);
+        let local = crate::local::Local::new(hub.clone(), lyrics_store.clone(), library.clone(), dir.clone(), rt.clone());
+        let voice = crate::voice::Voice::new(rt.clone(), dir.clone(), library.clone());
         let me = Arc::new(Self {
             rt,
             updater: crate::update::Updater::new(),
@@ -156,6 +162,8 @@ impl Manager {
             spotify,
             party,
             voice,
+            library,
+            local,
         });
         me.voice.start();
         // Historique d'écoute : suit la lecture toutes les secondes (même fenêtre cachée) tant que l'option est active.
@@ -235,6 +243,7 @@ impl Manager {
             ("windows", s.launch_with_windows),
             ("youtube", s.youtube_enabled),
             ("twitch", s.twitch_enabled),
+            ("local", s.local_enabled),
             ("stream", s.stream_enabled),
         ] {
             m.insert(k.to_string(), serde_json::Value::Bool(v));
@@ -439,6 +448,7 @@ impl Manager {
             s.spotify_enabled = p == crate::config::Platform::Spotify;
             s.youtube_enabled = p == crate::config::Platform::Youtube;
             s.twitch_enabled = p == crate::config::Platform::Twitch;
+            s.local_enabled = p == crate::config::Platform::Local;
             s.platform = p;
         });
     }
@@ -457,6 +467,7 @@ impl Manager {
                 Platform::Spotify => s.spotify_enabled = on,
                 Platform::Youtube => s.youtube_enabled = on,
                 Platform::Twitch => s.twitch_enabled = on,
+                Platform::Local => s.local_enabled = on,
             }
             if on && !s.platform_allowed(s.platform) {
                 s.platform = p;
@@ -606,6 +617,7 @@ impl Manager {
             Platform::Spotify => s.discord_client_id_spotify = id,
             Platform::Youtube => s.discord_client_id_youtube = id,
             Platform::Twitch => s.discord_client_id_twitch = id,
+            Platform::Local => s.discord_client_id_local = id,
         });
     }
 
@@ -663,6 +675,7 @@ impl Manager {
     /// Arrêt propre : coupe tout (statut Discord vidé, connexions fermées, port libéré).
     pub async fn shutdown(self: &Arc<Self>) {
         self.running.store(false, Ordering::SeqCst);
+        self.local.shutdown();
         self.voice.shutdown().await;
         self.clone().apply().await;
         tokio::time::sleep(std::time::Duration::from_millis(400)).await; // laisse partir l'effacement Discord
@@ -752,6 +765,9 @@ impl Manager {
                 None => discord::start(hub.clone(), id.to_string(), atype),
             });
         }
+
+        // Lecteur intégré : branché sur le hub seulement quand la plateforme « Fichier local » est activée.
+        self.local.enable(flags.running && s.local_enabled);
 
         // Spotify officiel : actif seulement si l'option est cochée ET qu'un compte est relié ; sinon la page web reste la source.
         let want_api = flags.running && s.spotify_official && self.spotify.has_account() && crate::spotify_api::valid_client_id(&s.spotify_client_id);
