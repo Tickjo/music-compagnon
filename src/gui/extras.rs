@@ -63,7 +63,6 @@ pub struct Extras {
     pub(super) party: super::party_ui::PartyForm,
     /// Saisies de la page « Bot vocal Discord ».
     pub(super) voice: super::voice_ui::VoiceForm,
-    pub(super) local: super::local_ui::LocalForm,
 }
 
 impl Extras {
@@ -299,9 +298,6 @@ impl GuiApp {
 
     /// Ligne « Paroles » sous les boutons du lecteur : version affichée, autre version, paroles en grand.
     pub(super) fn lyrics_row(&mut self, ui: &mut egui::Ui, st: &serde_json::Value) {
-        if !self.mgr.settings().lyrics_enabled {
-            return;
-        }
         let Some((key, _)) = crate::lyrics::track_key(st) else { return };
         let info = self.mgr.lyrics_store.info(&key);
         ui.horizontal(|ui| {

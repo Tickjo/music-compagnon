@@ -86,6 +86,8 @@ pub struct PresenceData {
     pub url: Option<String>,
     /// Type d'activité de CETTE plateforme (rempli par le groupe de connexions) ; `None` = valeur par défaut de la connexion.
     pub activity_type: Option<u8>,
+    /// Nom affiché après « Écoute » à la place du nom de l'application Discord (fichiers locaux : « une musique locale »).
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -326,6 +328,9 @@ pub fn build_activity(d: &PresenceData, elapsed_since_queued: f64, wall_ms: i64,
             "small_text": if d.is_playing { "▶ En lecture" } else { "⏸ En pause" },
         },
     });
+    if let Some(n) = d.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        a["name"] = json!(truncate128(n));
+    }
     if let Some(u) = d.url.as_deref().filter(|u| crate::cover::link_allowed(u)) {
         a["details_url"] = json!(u); // le titre devient un lien
         a["assets"]["large_url"] = json!(u); // la pochette aussi
@@ -479,8 +484,19 @@ mod tests {
             rate: 1.0,
             urgent: false,
             url: None,
+            name: None,
             activity_type: None,
         }
+    }
+
+    #[test]
+    fn a_custom_activity_name_is_sent_only_when_given() {
+        let mut d = data("T", true, 5.0, 100.0);
+        assert!(build_activity(&d, 0.0, 1_000_000, 2).get("name").is_none(), "par défaut : le nom de l'application Discord");
+        d.name = Some("  une musique locale ".into());
+        assert_eq!(build_activity(&d, 0.0, 1_000_000, 2)["name"], "une musique locale");
+        d.name = Some("   ".into());
+        assert!(build_activity(&d, 0.0, 1_000_000, 2).get("name").is_none());
     }
 
     #[test]

@@ -148,7 +148,6 @@ pub fn actions() -> Vec<ActionDef> {
         ("discord", "Statut Discord"),
         ("overlay", "Overlay musical"),
         ("minecraft", "Mod Minecraft"),
-        ("lyrics", "Paroles"),
         ("taskbar", "Barre des tâches"),
         ("stream", "Overlay stream (OBS)"),
     ] {

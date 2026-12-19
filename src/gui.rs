@@ -821,6 +821,21 @@ impl GuiApp {
                     if ui.button(crate::i18n::tr("Playlists")).on_hover_text(crate::i18n::tr("Playlists (Deezer ou fichiers locaux) : lire une playlist ou un titre")).clicked() {
                         self.overlay.playlists().open(ui.ctx());
                     }
+                    // fichiers locaux : aléatoire et répétition, directement dans le lecteur
+                    if st.get("provider").and_then(|v| v.as_str()) == Some("local") {
+                        let lv = self.mgr.local.view();
+                        if ui.selectable_label(lv.settings.shuffle, crate::i18n::tr("Aléatoire")).clicked() {
+                            self.mgr.local.set_shuffle(!lv.settings.shuffle);
+                        }
+                        let rep = match lv.settings.repeat {
+                            crate::voice::queue::Repeat::Off => "Répétition : non",
+                            crate::voice::queue::Repeat::All => "Répétition : la file",
+                            crate::voice::queue::Repeat::One => "Répétition : le titre",
+                        };
+                        if ui.selectable_label(lv.settings.repeat != crate::voice::queue::Repeat::Off, crate::i18n::tr(rep)).clicked() {
+                            self.mgr.local.set_repeat(lv.settings.repeat.cycle());
+                        }
+                    }
                 });
                 self.lyrics_row(ui, st);
                 if let Some(Err(e)) = result {
@@ -932,21 +947,6 @@ impl GuiApp {
             s.minecraft_enabled,
             Some(minecraft_chip(view)),
             |m, on| m.set_feature(Feature::Minecraft, on),
-        );
-        let lyrics_chip = if !s.lyrics_enabled {
-            Chip { color: GREY, label: crate::i18n::ts("Désactivé"), detail: "" }
-        } else if view.lyrics.is_some() {
-            Chip { color: GREEN, label: crate::i18n::ts("Paroles trouvées"), detail: "" }
-        } else {
-            Chip { color: GREY, label: crate::i18n::ts("Aucune pour ce titre"), detail: "" }
-        };
-        self.feature_row(
-            ui,
-            crate::i18n::ts("Paroles (overlays Minecraft et Windows)"),
-            crate::i18n::ts("Affiche la ligne de paroles en cours sous l'overlay quand elles existent. Service tiers : lrclib.net reçoit le titre, l'artiste, l'album et la durée du morceau (rien d'autre). Seules les paroles synchronisées sont affichées."),
-            s.lyrics_enabled,
-            Some(lyrics_chip),
-            |m, on| m.set_feature(Feature::Lyrics, on),
         );
         ui.add_space(8.0);
         ui.label(RichText::new(crate::i18n::tr("Affichage sur Windows")).size(17.0).strong());

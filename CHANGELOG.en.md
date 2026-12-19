@@ -1,5 +1,12 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.15.2
+- **Local files**: the cover no longer disappears after a few seconds. The player re-published its state without the cover found online, so it only showed until the next heartbeat; it is now kept for the whole track.
+- **Local files**: the online cover lookup is always on (the option is removed), and so are lyrics (the “Lyrics” switch in Features, on the Stream Deck and in keyboard shortcuts is removed).
+- **Local files**: folders are chosen in the Playlists menu (“Local files” tab): “+ Folder” button (Windows picker), drag and drop, “Refresh” and ✕ to remove a folder. The dashboard's “Local files: my music folders” card is gone; with no folder, a card points to that menu.
+- **Local files**: “Shuffle” and “Repeat” are in the “Now playing” card, next to the player buttons.
+- **Discord status**: a local file shows “Listening to local music” instead of the Discord application's name (Deezer). The name is sent to Discord in the field made for it; I could not check that Discord displays it. Other platforms are unchanged.
+
 ## 1.15.1
 - **Local files**: the dedicated page is gone. The player stays the “Now playing” card of the dashboard, and adding folders, shuffle, repeat and options are in a dashboard card (shown when the platform is enabled).
 - **Local files**: the “Shuffle” button of the Playlists menu did not work properly (it always started on the first track). It now shuffles the playlist and starts on a random track; a plain click on a track keeps the shuffle setting.

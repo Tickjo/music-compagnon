@@ -90,7 +90,7 @@ pub struct View {
 }
 
 /// Interrupteurs pilotables depuis le Stream Deck (mêmes noms que dans « Fonctionnalités »).
-pub const FEATURE_IDS: [&str; 11] = ["discord", "minecraft", "lyrics", "overlay", "taskbar", "autostart", "background", "windows", "youtube", "twitch", "stream"];
+pub const FEATURE_IDS: [&str; 10] = ["discord", "minecraft", "overlay", "taskbar", "autostart", "background", "windows", "youtube", "twitch", "stream"];
 
 /// Appelé quand le Stream Deck demande un interrupteur : (identifiant, valeur ou None = inverser).
 pub type FeatureHandler = std::sync::Arc<dyn Fn(&str, Option<bool>) -> Result<(), String> + Send + Sync>;

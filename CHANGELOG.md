@@ -1,5 +1,12 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.15.2
+- **Fichier local** : la pochette ne disparaît plus au bout de quelques secondes. Le lecteur republiait son état sans la pochette trouvée en ligne, qui n'apparaissait donc que le temps du premier battement ; elle est maintenant gardée pour tout le morceau.
+- **Fichier local** : la recherche de pochette en ligne est toujours active (l'option est retirée), tout comme celle des paroles (l'interrupteur « Paroles » de Fonctionnalités, de la barre Stream Deck et des raccourcis clavier est retiré).
+- **Fichier local** : les dossiers se choisissent dans le menu Playlists (onglet « Fichier local ») : bouton « + Dossier » (sélecteur Windows), glisser-déposer, « Actualiser » et ✕ pour retirer un dossier. La carte « Fichier local : mes dossiers de musique » du tableau de bord disparaît ; sans dossier, une carte renvoie vers ce menu.
+- **Fichier local** : « Aléatoire » et « Répétition » sont dans la carte « En cours de lecture », à côté des boutons du lecteur.
+- **Statut Discord** : un fichier local s'affiche « Écoute une musique locale » au lieu du nom de l'application Discord (Deezer). Le nom est envoyé à Discord dans le champ prévu pour cela ; je n'ai pas pu vérifier chez Discord qu'il l'affiche, les autres plateformes ne changent pas.
+
 ## 1.15.1
 - **Fichier local** : la page dédiée disparaît. Le lecteur reste la carte « En cours de lecture » du tableau de bord, et l'ajout des dossiers, l'aléatoire, la répétition et les options se font dans une carte du tableau de bord (visible quand la plateforme est activée).
 - **Fichier local** : le bouton « Aléatoire » du menu Playlists fonctionnait mal (il démarrait toujours sur le premier titre). Il mélange maintenant la playlist et démarre sur un titre pris au hasard ; un clic simple sur un titre garde le réglage d'aléatoire.

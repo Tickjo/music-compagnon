@@ -160,21 +160,6 @@
       ]
     },
     {
-      "UUID": "com.musiccompagnon.deck.feat-lyrics",
-      "Name": "Interrupteur : Paroles",
-      "Tooltip": "Active / désactive « Paroles » (menu Fonctionnalités de Music Compagnon)",
-      "Icon": "imgs/feature",
-      "Controllers": [
-        "Keypad"
-      ],
-      "States": [
-        {
-          "Image": "imgs/feature_key",
-          "ShowTitle": false
-        }
-      ]
-    },
-    {
       "UUID": "com.musiccompagnon.deck.feat-taskbar",
       "Name": "Interrupteur : Barre des tâches Windows",
       "Tooltip": "Active / désactive « Barre des tâches Windows » (menu Fonctionnalités de Music Compagnon)",

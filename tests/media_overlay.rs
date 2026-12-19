@@ -70,6 +70,7 @@ async fn env(settings: Settings) -> Env {
     let rec = Rec::default();
     mgr.set_media_factory(rec_factory(rec.clone()));
     mgr.set_window_handle(1); // sous Windows, le multimédia attend une fenêtre ; la fabrique factice l'ignore
+    mgr.set_lyrics_fetcher(std::sync::Arc::new(|_| Box::pin(async { Vec::new() }))); // jamais de vrai réseau dans les tests
     mgr.start();
     wait(|| mgr.bound_port().is_some()).await;
     Env { mgr, rec, discord, connects, dir }

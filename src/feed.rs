@@ -176,6 +176,7 @@ impl Feed {
             urgent: jump,
             url,
             activity_type: None,
+            name: (crate::config::Platform::of_state(s) == crate::config::Platform::Local).then(|| crate::i18n::ts("une musique locale").to_string()),
         });
     }
 
@@ -279,6 +280,18 @@ mod tests {
         tokio::time::advance(Duration::from_secs(10)).await;
         settle().await;
         assert!(rx.next().is_none(), "aucun vidage après une reprise rapide");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_local_file_is_announced_as_local_music_and_other_platforms_keep_their_app_name() {
+        let (p, mut rx) = Presenter::for_test();
+        let mut f = Feed::new(p);
+        f.on_state(Some(&st("T", true, 10.0)));
+        assert_eq!(rx.next().unwrap().unwrap().name, None, "Deezer : le nom de l'application Discord");
+        let mut local = st("L", true, 3.0);
+        local["provider"] = json!("local");
+        f.on_state(Some(&local));
+        assert_eq!(rx.next().unwrap().unwrap().name.as_deref(), Some("une musique locale"));
     }
 
     #[tokio::test(start_paused = true)]

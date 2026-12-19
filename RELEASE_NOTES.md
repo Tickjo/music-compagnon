@@ -1,1 +1,1 @@
-Fichier local : plus de page dédiée (tout est sur le tableau de bord), « Aléatoire » corrigé dans le menu Playlists, le bouton Playlists du bot vocal ouvre le menu standard, et les pochettes / paroles manquantes des fichiers sont cherchées en ligne.
+Fichier local : la pochette ne disparaît plus, les dossiers se choisissent dans le menu Playlists, « Aléatoire » et « Répétition » sont dans « En cours de lecture », le statut Discord indique « Écoute une musique locale », et les paroles / pochettes en ligne sont toujours actives.

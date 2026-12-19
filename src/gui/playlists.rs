@@ -55,6 +55,8 @@ pub struct Playlists {
     raise: AtomicBool,
     family: Mutex<FontFamily>,
     st: Mutex<St>,
+    /// Ajout de dossiers locaux (sélecteur Windows, glisser-déposer).
+    adder: super::local_ui::LocalAdder,
 }
 
 /// Messages d'erreur : mêmes textes que le mod (`musicoverlay.error.*`).
@@ -162,7 +164,7 @@ impl G<'_> {
 
 impl Playlists {
     pub fn new(mgr: Arc<Manager>, covers: CoverSet) -> Arc<Self> {
-        Arc::new(Self { mgr, covers, open: AtomicBool::new(false), bot: AtomicBool::new(false), placed: AtomicBool::new(false), raise: AtomicBool::new(false), family: Mutex::new(FontFamily::Proportional), st: Mutex::default() })
+        Arc::new(Self { mgr, covers, open: AtomicBool::new(false), bot: AtomicBool::new(false), placed: AtomicBool::new(false), raise: AtomicBool::new(false), family: Mutex::new(FontFamily::Proportional), st: Mutex::default(), adder: Default::default() })
     }
 
     pub fn is_open(&self) -> bool {
@@ -172,6 +174,12 @@ impl Playlists {
     pub fn open(&self, ctx: &egui::Context) {
         self.bot.store(false, Ordering::SeqCst);
         self.show(ctx);
+    }
+
+    /// S'ouvre directement sur l'onglet « Fichier local » (là où se choisissent les dossiers de musique).
+    pub fn open_local(&self, ctx: &egui::Context) {
+        self.st.relock().local_source = Some(true);
+        self.open(ctx);
     }
 
     /// Même fenêtre, mais pour le bot vocal Discord : les playlists locales se lancent dans le salon vocal.
@@ -519,15 +527,20 @@ impl Playlists {
         g.rrect(PW - 186.0, 8.0, 80.0, 18.0, 9.0, if can_shuffle { if r.hovered() { a(pal.accent_hi, 1.0) } else { a(pal.accent, 1.0) } } else { a(pal.panel_hi, 0.5) });
         g.text_c(PW - 146.0, 13.0, crate::i18n::ts("Aléatoire"), if can_shuffle { a(pal.on_accent, 1.0) } else { a(MUTED, 0.5) });
         shuffle |= can_shuffle && r.clicked();
-        if let Some(e) = lv.error.as_ref() {
-            let t = g.fit(e, PW - 360.0);
+        if let Some(e) = lv.error.clone().or_else(|| self.adder.error()) {
+            let t = g.fit(&crate::i18n::tr(&e), PW - 360.0);
             g.text(200.0, 13.0, &t, ERROR);
         }
 
-        // ── colonne de gauche : dossiers ────────────────────────────────────────────────────────────────────────────────
+        // dossiers déposés sur la fenêtre
+        let dropped: Vec<String> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_string_lossy().into_owned()).collect());
+        self.adder.add_paths(&self.mgr.library, &ctx, dropped);
+
+        // ── colonne de gauche : dossiers (et, en bas, les boutons d'ajout) ──────────────────────────────────────────────
         let lx = 12.0;
-        g.rrect(lx, list_top, LEFT_W, list_h, 6.0, panel);
-        let rows = (list_h / ROW_PL).floor().max(1.0) as usize;
+        let left_h = list_h - 28.0;
+        g.rrect(lx, list_top, LEFT_W, left_h, 6.0, panel);
+        let rows = (left_h / ROW_PL).floor().max(1.0) as usize;
         let mut entries: Vec<(usize, String, usize, bool)> = lists.iter().enumerate().map(|(i, p)| (i, p.name.clone(), p.tracks, p.missing)).collect();
         let files = self.mgr.library.single_files();
         if files > 0 {
@@ -535,9 +548,9 @@ impl Playlists {
         }
         if entries.is_empty() {
             g.text_c(lx + LEFT_W / 2.0, list_top + 30.0, crate::i18n::ts("Aucun dossier"), a(MUTED, 1.0));
-            g.text_c(lx + LEFT_W / 2.0, list_top + 44.0, crate::i18n::ts("Ajoute-en sur le tableau de bord"), a(MUTED, 1.0));
+            g.text_c(lx + LEFT_W / 2.0, list_top + 44.0, crate::i18n::ts("Clique sur « + Dossier » ou glisses-en un ici"), a(MUTED, 1.0));
         } else {
-            if wheel != 0.0 && pointer.is_some_and(|p| g.r(lx, list_top, LEFT_W, list_h).contains(p)) {
+            if wheel != 0.0 && pointer.is_some_and(|p| g.r(lx, list_top, LEFT_W, left_h).contains(p)) {
                 st.pl_scroll -= wheel / (ROW_PL * k);
             }
             st.pl_scroll = st.pl_scroll.clamp(0.0, entries.len().saturating_sub(rows) as f32);
@@ -553,15 +566,51 @@ impl Playlists {
                 }
                 g.rrect(lx + 5.0, ry + 1.0, 22.0, 22.0, 3.0, a(pal.panel_hi, 1.0));
                 g.note(lx + 16.0, ry + 12.0, 9.0, a(MUTED, 1.0));
-                g.text(lx + 32.0, ry + 3.0, &g.fit(name, LEFT_W - 40.0), if *missing { ERROR } else { a(TEXT, 1.0) });
+                g.text(lx + 32.0, ry + 3.0, &g.fit(name, LEFT_W - 56.0), if *missing { ERROR } else { a(TEXT, 1.0) });
                 let sub = if *missing { crate::i18n::ts("Dossier introuvable").to_string() } else { crate::i18n::tr(&format!("{count} titres")).to_string() };
                 g.text(lx + 32.0, ry + 13.0, &sub, if *missing { ERROR } else { a(MUTED, 1.0) });
                 if r.clicked() {
                     st.local_sel = Some(*idx);
                     st.tr_scroll = 0.0;
                 }
+                // retirer ce dossier de la bibliothèque (les fichiers ne sont pas touchés)
+                let rm = hit(ui, &format!("rm{i}"), lx + LEFT_W - 22.0, ry + 4.0, 16.0, 16.0);
+                if r.hovered() || rm.hovered() {
+                    g.text_c(lx + LEFT_W - 14.0, ry + 11.0, "✕", if rm.hovered() { ERROR } else { a(MUTED, 1.0) });
+                }
+                if rm.clicked() {
+                    let lib = self.mgr.library.clone();
+                    let idx = *idx;
+                    if idx == lib.files_index() {
+                        std::thread::spawn(move || lib.clear_files());
+                    } else {
+                        std::thread::spawn(move || lib.remove_folder(idx));
+                    }
+                    if st.local_sel == Some(idx) {
+                        st.local_sel = None;
+                    }
+                }
             }
-            scrollbar(g, lx + LEFT_W - 3.0, list_top + 2.0, list_h - 4.0, first, entries.len(), rows);
+            scrollbar(g, lx + LEFT_W - 3.0, list_top + 2.0, left_h - 4.0, first, entries.len(), rows);
+        }
+
+        // boutons : choisir des dossiers (sélecteur Windows ; glisser-déposer aussi) et actualiser
+        let busy = self.adder.busy();
+        let by = list_bot - 22.0;
+        let r = hit(ui, "add-folder", lx, by, 90.0, 20.0);
+        let can_pick = cfg!(windows) && !busy;
+        g.rrect(lx, by, 90.0, 20.0, 10.0, if !can_pick { a(pal.panel_hi, 0.5) } else if r.hovered() { a(pal.accent_hi, 1.0) } else { a(pal.accent, 1.0) });
+        g.text_c(lx + 45.0, by + 5.0, if busy { crate::i18n::ts("Ajout…") } else { crate::i18n::ts("+ Dossier") }, if can_pick { a(pal.on_accent, 1.0) } else { a(MUTED, 0.6) });
+        #[cfg(windows)]
+        if r.clicked() && can_pick {
+            self.adder.pick_folders(&self.mgr.library, &ctx);
+        }
+        let r = hit(ui, "rescan", lx + 94.0, by, 64.0, 20.0);
+        g.rrect(lx + 94.0, by, 64.0, 20.0, 10.0, if r.hovered() { a(pal.border, 1.0) } else { a(pal.panel_hi, 1.0) });
+        g.text_c(lx + 126.0, by + 5.0, crate::i18n::ts("Actualiser"), a(MUTED, 1.0));
+        if r.clicked() && !busy {
+            let lib = self.mgr.library.clone();
+            std::thread::spawn(move || lib.rescan());
         }
 
         // ── colonne de droite : titres ──────────────────────────────────────────────────────────────────────────────────

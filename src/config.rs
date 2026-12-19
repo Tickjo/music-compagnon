@@ -139,8 +139,6 @@ pub struct Settings {
     pub spotify_enabled: bool,
     /// Interrupteurs des fonctionnalités (sauvegardés à chaque changement).
     pub discord_enabled: bool,
-    /// Paroles synchronisées (service LRCLIB) pour l'overlay Windows et le mod Minecraft.
-    pub lyrics_enabled: bool,
     pub minecraft_enabled: bool,
     /// Au lancement de l'application, démarrer automatiquement les services activés.
     pub autostart_services: bool,
@@ -724,7 +722,6 @@ impl Default for Settings {
             deezer_enabled: true,
             spotify_enabled: true,
             discord_enabled: true,
-            lyrics_enabled: true,
             minecraft_enabled: true,
             autostart_services: true,
             launch_with_windows: false,

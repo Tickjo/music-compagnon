@@ -15,7 +15,7 @@ const VOLUME_STEP = 0.1; // pas par défaut (réglable par touche : 1 à 50 %)
 
 // Interrupteurs de « Fonctionnalités » pilotables (mêmes identifiants que l'application) et libellé court de la touche.
 const FEATURES = {
-  overlay: 'Overlay', discord: 'Discord', minecraft: 'Minecraft', lyrics: 'Paroles', taskbar: 'Barre des tâches', stream: 'Stream OBS',
+  overlay: 'Overlay', discord: 'Discord', minecraft: 'Minecraft', taskbar: 'Barre des tâches', stream: 'Stream OBS',
 };
 
 // Plateformes (une seule touche « Plateforme », au choix dans ses options).

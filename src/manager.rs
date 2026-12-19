@@ -24,8 +24,6 @@ use tokio::task::{AbortHandle, JoinHandle};
 pub enum Feature {
     Discord,
     Minecraft,
-    /// Paroles synchronisées (service LRCLIB).
-    Lyrics,
     /// Overlay musical Windows (fenêtre indépendante, gérée par l'interface).
     Overlay,
     /// Intégration multimédia native (SMTC) + titre de fenêtre.
@@ -235,7 +233,6 @@ impl Manager {
         for (k, v) in [
             ("discord", s.discord_enabled),
             ("minecraft", s.minecraft_enabled),
-            ("lyrics", s.lyrics_enabled),
             ("overlay", s.overlay_enabled),
             ("taskbar", s.taskbar_enabled),
             ("autostart", s.autostart_services),
@@ -344,7 +341,6 @@ impl Manager {
         match id {
             "discord" => self.set_feature(Feature::Discord, on),
             "minecraft" => self.set_feature(Feature::Minecraft, on),
-            "lyrics" => self.set_feature(Feature::Lyrics, on),
             "overlay" => self.set_feature(Feature::Overlay, on),
             "taskbar" => self.set_feature(Feature::Taskbar, on),
             "autostart" => self.set_autostart_services(on),
@@ -485,7 +481,6 @@ impl Manager {
         self.update(|s| match f {
             Feature::Discord => s.discord_enabled = on,
             Feature::Minecraft => s.minecraft_enabled = on,
-            Feature::Lyrics => s.lyrics_enabled = on,
             Feature::Overlay => s.overlay_enabled = on,
             Feature::Taskbar => s.taskbar_enabled = on,
             Feature::Youtube => s.youtube_enabled = on,
@@ -836,8 +831,8 @@ impl Manager {
             svc.media = Some((hwnd, media::spawn(self.hub.clone(), factory, self.media_status.clone())));
         }
 
-        // Paroles : la tâche n'existe que si la fonctionnalité est active (OFF = plus aucune requête, paroles retirées).
-        let want_lyrics = flags.running && s.lyrics_enabled;
+        // Paroles : toujours actives tant que les services tournent (plus d'interrupteur).
+        let want_lyrics = flags.running;
         if !want_lyrics {
             if let Some(h) = svc.lyrics.take() {
                 h.abort();

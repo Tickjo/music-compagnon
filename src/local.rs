@@ -28,13 +28,11 @@ pub struct LocalSettings {
     pub volume: f32,
     pub shuffle: bool,
     pub repeat: Repeat,
-    /// Cherche la pochette en ligne (iTunes) pour l'afficher dans le statut Discord : envoie l'artiste et le titre à Apple.
-    pub online_cover: bool,
 }
 
 impl Default for LocalSettings {
     fn default() -> Self {
-        Self { volume: 0.7, shuffle: false, repeat: Repeat::Off, online_cover: true }
+        Self { volume: 0.7, shuffle: false, repeat: Repeat::Off }
     }
 }
 
@@ -219,8 +217,19 @@ enum Cmd {
     Quit,
 }
 
+/// Recherche d'une pochette en ligne : (artiste, titre) → adresse https d'un hébergeur autorisé.
+pub type CoverLookup = Arc<dyn Fn(String, String) -> futures_util::future::BoxFuture<'static, Option<String>> + Send + Sync>;
+
+fn online_cover_lookup() -> CoverLookup {
+    Arc::new(|artist, title| Box::pin(async move { itunes_cover(&artist, &title).await }))
+}
+
 struct Shared {
     hub: Arc<Hub>,
+    /// Pochette trouvée en ligne pour le titre en cours : (artiste, titre, adresse). Republiée à chaque envoi d'état, sinon
+    /// le battement régulier du lecteur effacerait la pochette que le hub vient de recevoir.
+    web_cover: Mutex<(String, String, Option<String>)>,
+    cover_lookup: Mutex<CoverLookup>,
     lyrics: Arc<crate::lyrics::Store>,
     library: Arc<Library>,
     dir: PathBuf,
@@ -261,7 +270,7 @@ impl Local {
     /// `make_output` est appelé dans le thread du lecteur (la sortie son n'a pas à être `Send`).
     pub fn with_output(hub: Arc<Hub>, lyrics: Arc<crate::lyrics::Store>, library: Arc<Library>, dir: PathBuf, rt: tokio::runtime::Handle, make_output: impl FnOnce() -> Box<dyn Output> + Send + 'static) -> Arc<Local> {
         let settings = load_settings(&dir);
-        let shared = Arc::new(Shared { hub, lyrics, library, dir, rt, view: Mutex::new(LocalView { settings, ..Default::default() }), on_change: Mutex::new(None) });
+        let shared = Arc::new(Shared { hub, web_cover: Mutex::new(Default::default()), cover_lookup: Mutex::new(online_cover_lookup()), lyrics, library, dir, rt, view: Mutex::new(LocalView { settings, ..Default::default() }), on_change: Mutex::new(None) });
         let (tx, rx) = channel();
         let sh = shared.clone();
         std::thread::Builder::new().name("local-player".into()).spawn(move || run(rx, sh, make_output())).expect("thread du lecteur");
@@ -383,10 +392,9 @@ impl Local {
     pub fn set_repeat(&self, r: Repeat) {
         self.send(Cmd::SetRepeat(r));
     }
-    pub fn set_online_cover(&self, on: bool) {
-        let mut v = self.shared.view.relock();
-        v.settings.online_cover = on;
-        save_settings(&self.shared.dir, &v.settings);
+    /// Tests : remplace la recherche de pochette en ligne (jamais de vrai réseau dans les tests).
+    pub fn set_cover_lookup(&self, f: CoverLookup) {
+        *self.shared.cover_lookup.relock() = f;
     }
 
     pub fn shutdown(&self) {
@@ -441,19 +449,23 @@ fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
                 v.playlist.clear();
             }
         }
-        let state = cur.as_ref().map(|c| state_json(c, playing, pos, settings.volume));
+        let state = cur.as_ref().map(|c| {
+            let mut st = state_json(c, playing, pos, settings.volume);
+            apply_web_cover(&sh, c, &mut st);
+            st
+        });
         sh.hub.from_local(state);
         sh.notify();
     };
 
     // charge l'entrée courante de la file ; saute les fichiers illisibles
-    let start_current = |out: &mut Box<dyn Output>, queue: &mut Option<Queue>, cur: &mut Option<Current>, playing: &mut bool, settings: &LocalSettings| -> Result<(), String> {
+    let start_current = |out: &mut Box<dyn Output>, queue: &mut Option<Queue>, cur: &mut Option<Current>, playing: &mut bool| -> Result<(), String> {
         let mut last_err = String::new();
         for _ in 0..queue.as_ref().map_or(0, |q| q.len()).max(1) {
             let Some(entry) = queue.as_ref().and_then(|q| q.current()).cloned() else { break };
             match out.load(&entry.path, 0.0, false) {
                 Ok(()) => {
-                    *cur = Some(describe(&sh, entry, settings));
+                    *cur = Some(describe(&sh, entry));
                     *playing = true;
                     return Ok(());
                 }
@@ -494,7 +506,7 @@ fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
                 } else {
                     queue = Some(Queue::new(entries, start, settings.shuffle, settings.repeat));
                     name = Some(n);
-                    if let Err(e) = start_current(&mut out, &mut queue, &mut cur, &mut playing, &settings) {
+                    if let Err(e) = start_current(&mut out, &mut queue, &mut cur, &mut playing) {
                         error = Some(e);
                     }
                 }
@@ -526,7 +538,7 @@ fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
                 let q = queue.as_mut().unwrap();
                 let moved = if matches!(c, Cmd::Next) { q.next(false).is_some() } else { q.previous().is_some() };
                 if moved {
-                    if let Err(e) = start_current(&mut out, &mut queue, &mut cur, &mut playing, &settings) {
+                    if let Err(e) = start_current(&mut out, &mut queue, &mut cur, &mut playing) {
                         error = Some(e);
                     }
                 } else {
@@ -593,7 +605,7 @@ fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
             } else {
             let more = queue.as_mut().and_then(|q| q.next(true)).is_some();
             if more {
-                if let Err(e) = start_current(&mut out, &mut queue, &mut cur, &mut playing, &settings) {
+                if let Err(e) = start_current(&mut out, &mut queue, &mut cur, &mut playing) {
                     error = Some(e);
                 }
             } else {
@@ -640,7 +652,7 @@ fn state_json(c: &Current, playing: bool, pos: f64, volume: f32) -> Value {
 }
 
 /// Lit les balises du fichier, prépare pochette et paroles.
-fn describe(sh: &Shared, entry: Entry, settings: &LocalSettings) -> Current {
+fn describe(sh: &Arc<Shared>, entry: Entry) -> Current {
     let tags = audiolib::read_tags(&entry.path);
     let title = if tags.title.is_empty() { entry.title.clone() } else { tags.title.clone() };
     let artist = if tags.artist.is_empty() { entry.artist.clone() } else { tags.artist.clone() };
@@ -657,22 +669,42 @@ fn describe(sh: &Shared, entry: Entry, settings: &LocalSettings) -> Current {
     }
     let cover_web = None;
     let cur = Current { entry: e, album: tags.album, cover, cover_web, duration };
-    if settings.online_cover {
-        spawn_cover_lookup(sh, &cur);
-    }
+    spawn_cover_lookup(sh, &cur);
     cur
 }
 
-/// Cherche en ligne une pochette (https) pour le statut Discord, qui n'accepte pas les images du PC. Réseau : sans effet si indisponible.
-fn spawn_cover_lookup(sh: &Shared, cur: &Current) {
+/// Ajoute à l'état la pochette trouvée en ligne pour CE titre (elle doit survivre aux republications du lecteur).
+fn apply_web_cover(sh: &Shared, c: &Current, st: &mut Value) {
+    let g = sh.web_cover.relock();
+    let Some(url) = g.2.as_deref().filter(|_| g.0 == c.entry.artist && g.1 == c.entry.title) else { return };
+    if let Some(o) = st.as_object_mut() {
+        o.insert("coverWeb".into(), json!(url));
+        if o.get("cover").and_then(Value::as_str).is_none_or(str::is_empty) {
+            o.insert("cover".into(), json!(url));
+        }
+    }
+}
+
+/// Cherche en ligne une pochette (https) : pour le statut Discord, qui n'accepte pas les images du PC, et pour les fichiers sans
+/// image intégrée. Réseau : sans effet si indisponible. Le résultat est gardé par le lecteur (voir `apply_web_cover`).
+fn spawn_cover_lookup(sh: &Arc<Shared>, cur: &Current) {
     let (artist, title) = (cur.entry.artist.clone(), cur.entry.title.clone());
+    *sh.web_cover.relock() = (artist.clone(), title.clone(), None);
     if title.is_empty() {
         return;
     }
-    let (hub, rt) = (sh.hub.clone(), sh.rt.clone());
+    let (sh, lookup) = (sh.clone(), sh.cover_lookup.relock().clone());
+    let rt = sh.rt.clone();
     rt.spawn(async move {
-        if let Some(url) = itunes_cover(&artist, &title).await {
-            hub.local_cover_web(&artist, &title, &url);
+        if let Some(url) = lookup(artist.clone(), title.clone()).await.filter(|u| crate::cover::allowed(u)) {
+            {
+                let mut g = sh.web_cover.relock();
+                if g.0 != artist || g.1 != title {
+                    return; // un autre morceau a pris la suite
+                }
+                g.2 = Some(url.clone());
+            }
+            sh.hub.local_cover_web(&artist, &title, &url);
         }
     });
 }
@@ -795,7 +827,7 @@ mod tests {
         let sim = Arc::new(Mutex::new(Sim::default()));
         let s2 = sim.clone();
         let local = Local::with_output(hub.clone(), store, lib.clone(), dir.clone(), rt.handle().clone(), move || Box::new(SimOutput(s2)));
-        local.shared.view.relock().settings.online_cover = false;
+        local.set_cover_lookup(Arc::new(|_, _| Box::pin(async { None })));
         local.enable(true);
         (Rig { local, hub, sim, lib, dir }, rt)
     }
@@ -835,7 +867,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("mc-local-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         assert_eq!(load_settings(&d), LocalSettings::default());
-        let s = LocalSettings { volume: 0.3, shuffle: true, repeat: Repeat::All, online_cover: false };
+        let s = LocalSettings { volume: 0.3, shuffle: true, repeat: Repeat::All };
         std::fs::create_dir_all(&d).unwrap();
         save_settings(&d, &s);
         assert_eq!(load_settings(&d), s);
@@ -966,6 +998,32 @@ mod tests {
         let s = state(&r).unwrap();
         assert_eq!(s["coverWeb"], s["cover"]);
         assert!(s["cover"].as_str().unwrap().contains("dzcdn.net"));
+    }
+
+    #[test]
+    fn the_online_cover_survives_the_players_own_republications() {
+        // Bug d'origine : la pochette trouvée en ligne apparaissait quelques secondes puis disparaissait, car le lecteur
+        // republiait son propre état (sans elle) à chaque battement, pause ou saut.
+        let (r, _rt) = rig("webcover2", &[("a.wav", 20, Some(("Titre", "Artiste"))), ("b.wav", 20, Some(("Autre", "Artiste")))]);
+        r.local.set_cover_lookup(Arc::new(|_, title| {
+            Box::pin(async move { (title == "Titre").then(|| "https://cdn-images.dzcdn.net/images/cover/x/1000x1000.jpg".to_string()) })
+        }));
+        r.local.play_playlist(0, 0);
+        wait("pochette en ligne", || state(&r).is_some_and(|s| s.get("coverWeb").is_some()));
+        let url = state(&r).unwrap()["coverWeb"].clone();
+        for _ in 0..3 {
+            r.local.toggle();
+            std::thread::sleep(Duration::from_millis(150));
+            r.local.seek(5.0);
+            std::thread::sleep(Duration::from_millis(150));
+            let s = state(&r).unwrap();
+            assert_eq!(s["coverWeb"], url, "la pochette reste après republication");
+            assert_eq!(s["cover"], url);
+        }
+        // un autre morceau n'hérite pas de la pochette du précédent
+        r.local.next();
+        wait("autre titre", || title(&r) == "Autre");
+        assert!(state(&r).unwrap().get("coverWeb").is_none());
     }
 
     #[test]

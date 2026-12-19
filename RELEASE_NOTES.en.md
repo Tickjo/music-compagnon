@@ -1,1 +1,1 @@
-Local files: no dedicated page anymore (everything is on the dashboard), “Shuffle” fixed in the Playlists menu, the voice bot's Playlists button opens the standard menu, and missing covers / lyrics of files are looked up online.
+Local files: the cover no longer disappears, folders are chosen in the Playlists menu, “Shuffle” and “Repeat” are in “Now playing”, the Discord status says “Listening to local music”, and online lyrics / covers are always on.

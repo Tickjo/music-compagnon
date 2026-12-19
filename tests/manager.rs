@@ -43,6 +43,11 @@ fn fake_connector(rx: Received, connects: Arc<AtomicUsize>, fail: bool) -> Conne
 }
 
 async fn env_with(settings: Settings, fail_discord: bool) -> Env {
+    env_with_lyrics(settings, fail_discord, Arc::new(|_| Box::pin(async { Vec::new() }))).await
+}
+
+/// Comme `env_with`, avec un faux service de paroles installé AVANT le démarrage (les paroles tournent toujours).
+async fn env_with_lyrics(settings: Settings, fail_discord: bool, fetcher: music_compagnon::lyrics::Fetcher) -> Env {
     let dir = tmpdir();
     let discord = Received::default();
     let connects = Arc::new(AtomicUsize::new(0));
@@ -54,7 +59,7 @@ async fn env_with(settings: Settings, fail_discord: bool) -> Env {
         fake_connector(discord.clone(), connects.clone(), fail_discord),
     );
     // jamais de vrai réseau dans les tests : par défaut, aucune parole trouvée
-    mgr.set_lyrics_fetcher(Arc::new(|_| Box::pin(async { Vec::new() })));
+    mgr.set_lyrics_fetcher(fetcher);
     mgr.start();
     Env { mgr, discord, connects, dir }
 }
@@ -372,12 +377,10 @@ async fn next_of_type(w: &mut Ws, ty: &str) -> Value {
 }
 
 #[tokio::test]
-async fn lyrics_reach_the_mod_follow_the_track_and_stop_when_off() {
-    let e = env_with(Settings { lyrics_enabled: false, ..Settings::default() }, false).await;
-    wait(|| e.mgr.bound_port().is_some()).await;
+async fn lyrics_reach_the_mod_and_follow_the_track() {
     let calls = Arc::new(AtomicUsize::new(0));
-    e.mgr.set_lyrics_fetcher(lrc_fetcher(calls.clone()));
-    e.mgr.set_feature(Feature::Lyrics, true);
+    let e = env_with_lyrics(Settings::default(), false, lrc_fetcher(calls.clone())).await;
+    wait(|| e.mgr.bound_port().is_some()).await;
     let port = e.mgr.bound_port().unwrap();
     let mut ext = connect(port, "extension").await;
     let mut m = connect(port, "mod").await;
@@ -405,21 +408,7 @@ async fn lyrics_reach_the_mod_follow_the_track_and_stop_when_off() {
             break;
         }
     }
-    // OFF : plus aucune requête, et un mod qui se connecte ensuite ne reçoit rien
-    send(&mut ext, state("Chanson A")).await;
-    next_of_type(&mut m, "lyrics").await;
-    e.mgr.set_feature(Feature::Lyrics, false);
-    let before = calls.load(Ordering::SeqCst);
-    send(&mut ext, state("Chanson C")).await;
-    sleep(Duration::from_millis(400)).await;
-    assert_eq!(calls.load(Ordering::SeqCst), before, "OFF : plus de requête vers le service de paroles");
-    let mut m2 = connect(port, "mod").await;
-    send(&mut ext, state("Chanson C")).await;
-    sleep(Duration::from_millis(300)).await;
-    while let Ok(Some(Ok(Message::Text(t)))) = timeout(Duration::from_millis(200), m2.next()).await {
-        let v: Value = serde_json::from_str(&t).unwrap();
-        assert!(v["type"] != "lyrics" || v["lines"].is_null(), "OFF : aucune parole transmise");
-    }
+    assert!(calls.load(Ordering::SeqCst) > 0, "les paroles sont cherchées sans interrupteur");
 }
 
 fn spotify_state(title: &str) -> Value {
@@ -525,7 +514,7 @@ async fn streamdeck_toggles_every_feature_for_real() {
     let port = e.mgr.bound_port().unwrap();
     let mut d = deck(port).await;
     let f = next_of_type(&mut d, "features").await;
-    for k in ["discord", "minecraft", "lyrics", "overlay", "taskbar", "autostart", "background", "windows", "youtube", "twitch", "stream"] {
+    for k in ["discord", "minecraft", "overlay", "taskbar", "autostart", "background", "windows", "youtube", "twitch", "stream"] {
         assert!(f["features"][k].is_boolean(), "interrupteur manquant : {k}");
     }
     assert_eq!(f["features"]["overlay"], false);
@@ -546,8 +535,7 @@ async fn streamdeck_toggles_every_feature_for_real() {
 
     // chaque option (sauf « windows » = registre Windows) agit sur le vrai réglage
     for (id, get) in [
-        ("lyrics", (|s: &Settings| s.lyrics_enabled) as fn(&Settings) -> bool),
-        ("taskbar", |s| s.taskbar_enabled),
+        ("taskbar", (|s: &Settings| s.taskbar_enabled) as fn(&Settings) -> bool),
         ("autostart", |s| s.autostart_services),
         ("background", |s| s.run_in_background),
         ("youtube", |s| s.youtube_enabled),
