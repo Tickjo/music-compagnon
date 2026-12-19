@@ -1,5 +1,10 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.16.0
+- **Playback icons**: the “Previous”, “Play / Pause”, “Next”, “Stop”, “Shuffle” and “Repeat” buttons (“Now playing” card, voice bot page, Playlists menu) are now Lucide icons (ISC license). The text stays as a tooltip on hover.
+- **Discord voice bot**: when it joins a voice channel, the bot writes in the channel's chat “Music Compagnon joined the voice channel **channel** and was invited by **name**”. The name is the Discord account connected in the app, which starts the music (Discord does not say who added the bot to the server without one more permission). One message per arrival, not per track; no mention is ever interpreted.
+- **Discord voice bot**: the bot now also asks for the right to write a message. For a bot already invited, click “Invite the bot” again; without that right the music plays normally and the app shows a note.
+
 ## 1.15.2
 - **Local files**: the cover no longer disappears after a few seconds. The player re-published its state without the cover found online, so it only showed until the next heartbeat; it is now kept for the whole track.
 - **Local files**: the online cover lookup is always on (the option is removed), and so are lyrics (the “Lyrics” switch in Features, on the Stream Deck and in keyboard shortcuts is removed).

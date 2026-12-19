@@ -125,6 +125,11 @@ impl G<'_> {
     fn text_c(&self, cx: f32, y: f32, t: &str, c: Color32) {
         self.text(cx - self.width(t) / 2.0, y, t, c);
     }
+    /// Une icône (carrée de côté `size`, teintée de `c`).
+    fn icon(&self, ctx: &egui::Context, icon: super::icons::Icon, x: f32, y: f32, size: f32, c: Color32) {
+        let tex = super::icons::texture(ctx, icon);
+        self.p.image(tex.id(), self.r(x, y, size, size), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), c);
+    }
     /// Tronque avec « … » (comme `Ui.fit`).
     fn fit(&self, t: &str, max_w: f32) -> String {
         if max_w <= 0.0 {
@@ -323,7 +328,9 @@ impl Playlists {
         let r = hit(ui, "shuffle", PW - 186.0, 8.0, 80.0, 18.0);
         let fill = if can_shuffle { if r.hovered() { a(pal.accent_hi, 1.0) } else { a(pal.accent, 1.0) } } else { a(pal.panel_hi, 0.5) };
         g.rrect(PW - 186.0, 8.0, 80.0, 18.0, 9.0, fill);
-        g.text_c(PW - 146.0, 13.0, crate::i18n::ts("Aléatoire"), if can_shuffle { a(pal.on_accent, 1.0) } else { a(MUTED, 0.5) });
+        let ink = if can_shuffle { a(pal.on_accent, 1.0) } else { a(MUTED, 0.5) };
+        g.icon(ui.ctx(), super::icons::Icon::Shuffle, PW - 180.0, 10.0, 14.0, ink);
+        g.text_c(PW - 133.0, 13.0, crate::i18n::ts("Aléatoire"), ink);
         shuffle |= can_shuffle && r.clicked();
 
         // ── message unique quand Deezer n'est pas utilisable ─────────────────────────────────────────────────────────────
@@ -525,7 +532,9 @@ impl Playlists {
         let can_shuffle = st.local_sel.is_some_and(|i| lists.get(i).is_some_and(|p| p.tracks > 0 && !p.missing));
         let r = hit(ui, "shuffle", PW - 186.0, 8.0, 80.0, 18.0);
         g.rrect(PW - 186.0, 8.0, 80.0, 18.0, 9.0, if can_shuffle { if r.hovered() { a(pal.accent_hi, 1.0) } else { a(pal.accent, 1.0) } } else { a(pal.panel_hi, 0.5) });
-        g.text_c(PW - 146.0, 13.0, crate::i18n::ts("Aléatoire"), if can_shuffle { a(pal.on_accent, 1.0) } else { a(MUTED, 0.5) });
+        let ink = if can_shuffle { a(pal.on_accent, 1.0) } else { a(MUTED, 0.5) };
+        g.icon(&ctx, super::icons::Icon::Shuffle, PW - 180.0, 10.0, 14.0, ink);
+        g.text_c(PW - 133.0, 13.0, crate::i18n::ts("Aléatoire"), ink);
         shuffle |= can_shuffle && r.clicked();
         if let Some(e) = lv.error.clone().or_else(|| self.adder.error()) {
             let t = g.fit(&crate::i18n::tr(&e), PW - 360.0);

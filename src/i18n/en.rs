@@ -719,7 +719,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Onglet « Bot » : « Reset Token » puis copie le jeton, et colle-le plus bas. Les « Privileged Gateway Intents » restent désactivés.", "“Bot” tab: “Reset Token”, copy the token and paste it below. The “Privileged Gateway Intents” stay off."),
     ("Onglet « OAuth2 » : copie le « Client ID » (champ ci-dessous) et active l'option « Public Client ».", "“OAuth2” tab: copy the “Client ID” (field below) and turn on “Public Client”."),
     ("Toujours dans « OAuth2 » : ajoute la redirection http://127.0.0.1:47655/callback .", "Still in “OAuth2”: add the redirect http://127.0.0.1:47655/callback ."),
-    ("Clique sur « Inviter le bot » et choisis ton serveur. Le bot demande seulement : voir le salon, se connecter, parler.", "Click “Invite the bot” and pick your server. The bot only asks for: view the channel, connect, speak."),
+    ("Clique sur « Inviter le bot » et choisis ton serveur. Le bot demande seulement : voir le salon, se connecter, parler, et écrire une phrase à son arrivée.", "Click “Invite the bot” and pick your server. The bot only asks for: view the channel, connect, speak, and write one sentence when it arrives."),
     ("Le jeton est chiffré sur cet ordinateur (Windows), n'apparaît jamais dans les réglages ni le journal, et ne quitte pas l'application sauf vers Discord.", "The token is encrypted on this computer (Windows), never appears in the settings or the log, and never leaves the app except to Discord."),
     ("Seules les autorisations « identify » et « guilds » sont demandées : ton nom et la liste de tes serveurs. Le bot ne lit aucun message.", "Only the “identify” and “guilds” permissions are requested: your name and your server list. The bot reads no messages."),
     ("Chargement des serveurs…", "Loading servers…"),
@@ -847,4 +847,8 @@ pub const EN: &[(&str, &str)] = &[
     ("+ Dossier", "+ Folder"),
     ("Ajout…", "Adding…"),
     ("Clique sur « + Dossier » ou glisses-en un ici", "Click « + Folder » or drop one here"),
+    ("Music Compagnon a rejoint le vocal", "Music Compagnon joined the voice channel"),
+    ("et a été invité par", "and was invited by"),
+    ("ce salon", "this channel"),
+    ("le message d'arrivée n'a pas pu être envoyé : le bot n'a pas le droit d'écrire dans ce salon (réinvite-le avec « Inviter le bot »)", "the arrival message could not be sent: the bot is not allowed to write in this channel (invite it again with “Invite the bot”)"),
 ];

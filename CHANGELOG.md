@@ -1,5 +1,10 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.16.0
+- **Icônes de lecture** : les boutons « Précédent », « Lecture / Pause », « Suivant », « Arrêter », « Aléatoire » et « Répétition » (carte « En cours de lecture », page du bot vocal, menu Playlists) sont maintenant des icônes Lucide (licence ISC). Le texte reste en infobulle au survol.
+- **Bot vocal Discord** : à son arrivée dans un salon vocal, le bot écrit dans le chat du salon « Music Compagnon a rejoint le vocal **salon** et a été invité par **pseudo** ». Le pseudo est celui du compte Discord connecté dans l'appli, qui lance la musique (Discord n'indique pas qui a ajouté le bot au serveur sans une permission de plus). Un seul message par arrivée, pas à chaque titre ; aucune mention n'est interprétée.
+- **Bot vocal Discord** : le bot demande maintenant aussi le droit d'écrire un message. Pour un bot déjà invité, clique de nouveau sur « Inviter le bot » ; sans ce droit, la musique joue normalement et l'appli affiche une remarque.
+
 ## 1.15.2
 - **Fichier local** : la pochette ne disparaît plus au bout de quelques secondes. Le lecteur republiait son état sans la pochette trouvée en ligne, qui n'apparaissait donc que le temps du premier battement ; elle est maintenant gardée pour tout le morceau.
 - **Fichier local** : la recherche de pochette en ligne est toujours active (l'option est retirée), tout comme celle des paroles (l'interrupteur « Paroles » de Fonctionnalités, de la barre Stream Deck et des raccourcis clavier est retiré).

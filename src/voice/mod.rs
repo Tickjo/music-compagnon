@@ -865,14 +865,50 @@ impl Inner {
             return self.set_message(Some("choisis d'abord un serveur et un salon vocal".into()));
         };
         let target = (GuildId::new(g), ChannelId::new(c));
+        // arrivée réelle dans le salon (pas une simple relance d'un titre alors que le bot y est déjà)
+        let fresh = !(sess.joined == Some(target) && sess.call.is_some() && lock(&self.view).conn == ConnStatus::Connected);
         if let Err(e) = self.ensure_joined(&mut sess, &bot, target).await {
             self.set_conn(ConnStatus::Failed(e.clone()));
             return self.set_message(Some(e));
+        }
+        if fresh {
+            self.spawn(move |i| async move { i.announce_join(target.1).await });
         }
         sess.queue = Some(queue);
         sess.failures = 0;
         sess.idle_since = None;
         self.play_current(&mut sess).await;
+    }
+
+    /// Écrit dans le chat du salon vocal que le bot l'a rejoint et qui l'a invité (le compte Discord connecté à l'appli, celui qui
+    /// lance la musique). Sans effet sur la lecture : si Discord refuse (droit d'écrire absent), ce n'est qu'une remarque.
+    async fn announce_join(self: &Arc<Self>, channel: ChannelId) {
+        let Some(auth) = self.bot_auth().await else { return };
+        let id = channel.get().to_string();
+        let name = api::channel_name(&self.ep, &auth, &id).await.unwrap_or_default();
+        let inviter = self.inviter_name().await;
+        let text = api::join_notice(&name, inviter.as_deref());
+        match api::post_message(&self.ep, &auth, &id, &text).await {
+            Ok(()) => {}
+            Err(ApiError::Forbidden) => {
+                tracing::warn!("bot vocal : message d'arrivée refusé (pas le droit d'écrire dans le salon)");
+                self.set_message(Some("le message d'arrivée n'a pas pu être envoyé : le bot n'a pas le droit d'écrire dans ce salon (réinvite-le avec « Inviter le bot »)".into()));
+            }
+            Err(e) => tracing::warn!("bot vocal : message d'arrivée non envoyé : {e}"),
+        }
+    }
+
+    /// Pseudo du compte Discord connecté (connu après la première vérification ; sinon on le demande à Discord).
+    async fn inviter_name(&self) -> Option<String> {
+        let known = lock(&self.view).account.clone();
+        if let AccountStatus::In(n) = known
+            && !n.is_empty()
+        {
+            return Some(n);
+        }
+        let cid = lock(&self.settings).client_id.clone();
+        let t = oauth::fresh_access(&self.ep, &cid, &self.store).await.ok()?;
+        api::current_user(&self.ep, &Auth::Bearer(t)).await.ok().map(|(_, n)| n)
     }
 
     /// Rejoint le salon (ou change de salon) si nécessaire.
@@ -1264,7 +1300,7 @@ mod tests {
         assert!(v.set_client_id("abc").is_err());
         assert!(v.set_client_id("12345678901234567").is_ok());
         assert_eq!(v.view().settings.client_id, "12345678901234567");
-        assert!(v.invite_url().unwrap().contains("permissions=3146752"));
+        assert!(v.invite_url().unwrap().contains("permissions=3148800"));
         let json = std::fs::read_to_string(dir.join("voice.json")).unwrap();
         assert!(json.contains("12345678901234567") && !json.to_lowercase().contains("token"));
         let again = Voice::new(Handle::current(), dir.clone(), crate::audiolib::Library::load(&dir));
@@ -1350,6 +1386,43 @@ mod tests {
                 assert!(!String::from_utf8_lossy(&bytes).contains("GabcdE"), "jeton en clair dans {:?}", e.path());
             }
         }
+    }
+
+    #[tokio::test]
+    async fn the_bot_announces_its_arrival_with_the_channel_and_the_connected_account() {
+        let ch = "222222222222222222";
+        let m = mock(vec![
+            Route::get(&format!("/channels/{ch}"), 200, &format!(r#"{{"id":"{ch}","name":"Salon musique"}}"#)),
+            Route::post(&format!("/channels/{ch}/messages"), 200, "{}"),
+        ])
+        .await;
+        let dir = tmp_dir("announce");
+        let ep = api::Endpoints { api: m.base.clone(), authorize: format!("{}/authorize", m.base) };
+        let v = Voice::with_endpoints(Handle::current(), dir.clone(), ep, crate::audiolib::Library::load(&dir));
+        v.inner.store.save(BOT_TOKEN, &token()).unwrap();
+        lock(&v.inner.view).account = AccountStatus::In("Tickjo".into());
+        v.inner.announce_join(ChannelId::new(222222222222222222)).await;
+        let posted = m.requests().into_iter().filter(|(r, _)| r.starts_with("POST")).count();
+        assert_eq!(posted, 1);
+        let body: serde_json::Value = serde_json::from_str(m.bodies().last().unwrap()).unwrap();
+        assert_eq!(body["content"], "Music Compagnon a rejoint le vocal **Salon musique** et a été invité par **Tickjo**");
+        assert_eq!(body["allowed_mentions"]["parse"], serde_json::json!([]));
+    }
+
+    #[tokio::test]
+    async fn a_forbidden_arrival_message_never_blocks_anything_and_explains_itself() {
+        let ch = "222222222222222222";
+        let m = mock(vec![Route::get(&format!("/channels/{ch}"), 200, r#"{"name":"Salon"}"#), Route::post(&format!("/channels/{ch}/messages"), 403, "{}")]).await;
+        let dir = tmp_dir("announce403");
+        let ep = api::Endpoints { api: m.base.clone(), authorize: format!("{}/authorize", m.base) };
+        let v = Voice::with_endpoints(Handle::current(), dir.clone(), ep, crate::audiolib::Library::load(&dir));
+        v.inner.store.save(BOT_TOKEN, &token()).unwrap();
+        v.inner.announce_join(ChannelId::new(222222222222222222)).await;
+        assert!(v.view().message.unwrap().contains("pas le droit d'écrire"));
+        // sans jeton de bot : rien n'est envoyé
+        let (v2, _d) = voice("announce-none");
+        v2.inner.announce_join(ChannelId::new(222222222222222222)).await;
+        assert!(v2.view().message.is_none());
     }
 
     #[tokio::test]

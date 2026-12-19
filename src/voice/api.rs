@@ -14,10 +14,11 @@ pub const AUTHORIZE_URL: &str = "https://discord.com/oauth2/authorize";
 /// Permissions Discord utiles (bits).
 pub const ADMINISTRATOR: u64 = 1 << 3;
 pub const VIEW_CHANNEL: u64 = 1 << 10;
+pub const SEND_MESSAGES: u64 = 1 << 11;
 pub const CONNECT: u64 = 1 << 20;
 pub const SPEAK: u64 = 1 << 21;
-/// Permissions demandées à l'invitation du bot : voir, se connecter, parler (rien d'autre).
-pub const BOT_INVITE_PERMISSIONS: u64 = VIEW_CHANNEL | CONNECT | SPEAK;
+/// Permissions demandées à l'invitation du bot : voir, se connecter, parler, et écrire (une seule phrase, à son arrivée dans le salon vocal).
+pub const BOT_INVITE_PERMISSIONS: u64 = VIEW_CHANNEL | SEND_MESSAGES | CONNECT | SPEAK;
 
 /// Type de salon « vocal » (les salons de conférence demandent une autorisation de parler : non gérés).
 const GUILD_VOICE: u64 = 2;
@@ -122,10 +123,23 @@ fn client() -> Result<reqwest::Client, ApiError> {
 
 /// `GET {api}{path}` → JSON. Une seule nouvelle tentative si Discord répond « trop de requêtes » (429) avec un délai court.
 pub async fn get(ep: &Endpoints, auth: &Auth, path: &str) -> Result<Value, ApiError> {
+    request(ep, auth, path, None).await
+}
+
+/// `POST {api}{path}` avec un corps JSON → JSON (mêmes règles que `get`).
+pub async fn post(ep: &Endpoints, auth: &Auth, path: &str, body: &Value) -> Result<Value, ApiError> {
+    request(ep, auth, path, Some(body)).await
+}
+
+async fn request(ep: &Endpoints, auth: &Auth, path: &str, body: Option<&Value>) -> Result<Value, ApiError> {
     let c = client()?;
     for attempt in 0..2 {
-        let resp = c
-            .get(format!("{}{}", ep.api, path))
+        let url = format!("{}{}", ep.api, path);
+        let req = match body {
+            Some(b) => c.post(url).header("Content-Type", "application/json").body(b.to_string()),
+            None => c.get(url),
+        };
+        let resp = req
             .header("Authorization", auth.header())
             .send()
             .await
@@ -191,6 +205,49 @@ async fn all_guilds(ep: &Endpoints, auth: &Auth) -> Result<Vec<Guild>, ApiError>
         }
     }
     Ok(out)
+}
+
+/// Nom d'un salon (le bot doit pouvoir le voir).
+pub async fn channel_name(ep: &Endpoints, bot: &Auth, channel_id: &str) -> Result<String, ApiError> {
+    if !valid_snowflake(channel_id) {
+        return Err(ApiError::Bad("identifiant de salon invalide".into()));
+    }
+    let v = get(ep, bot, &format!("/channels/{channel_id}")).await?;
+    Ok(v.get("name").and_then(Value::as_str).unwrap_or("").chars().take(100).collect())
+}
+
+/// Écrit un message dans un salon (le chat du salon vocal). Aucune mention n'est jamais interprétée : ni @everyone, ni rôle, ni membre.
+pub async fn post_message(ep: &Endpoints, bot: &Auth, channel_id: &str, content: &str) -> Result<(), ApiError> {
+    if !valid_snowflake(channel_id) {
+        return Err(ApiError::Bad("identifiant de salon invalide".into()));
+    }
+    let body = serde_json::json!({ "content": content, "allowed_mentions": { "parse": [] } });
+    post(ep, bot, &format!("/channels/{channel_id}/messages"), &body).await.map(|_| ())
+}
+
+/// Nettoie un nom venant de Discord avant de le mettre dans une phrase : pas de retour à la ligne, pas de mise en forme Markdown ni
+/// de lien, et une longueur bornée.
+fn plain_name(s: &str) -> String {
+    let flat: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let mut out = String::new();
+    for c in flat.trim().chars().take(60) {
+        if matches!(c, '\\' | '*' | '_' | '~' | '`' | '|' | '>' | '<' | '[' | ']' | '(' | ')' | '@' | '#' | ':') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Phrase envoyée dans le chat du salon vocal quand le bot le rejoint (noms en gras, jamais de mention).
+pub fn join_notice(channel: &str, inviter: Option<&str>) -> String {
+    let channel = plain_name(channel);
+    let channel = if channel.is_empty() { crate::i18n::tr("ce salon") } else { channel };
+    let head = format!("{} **{}**", crate::i18n::tr("Music Compagnon a rejoint le vocal"), channel);
+    match inviter.map(plain_name).filter(|n| !n.is_empty()) {
+        Some(who) => format!("{head} {} **{who}**", crate::i18n::tr("et a été invité par")),
+        None => head,
+    }
 }
 
 /// Qui est connecté avec ce jeton : (identifiant, nom).
@@ -367,13 +424,13 @@ mod tests {
     }
 
     #[test]
-    fn the_invite_asks_for_the_three_needed_permissions_only() {
+    fn the_invite_asks_for_the_four_needed_permissions_only() {
         let u = invite_url(&Endpoints::default(), "123456789012345678");
         assert!(u.starts_with("https://discord.com/oauth2/authorize?"));
         assert!(u.contains("client_id=123456789012345678"));
         assert!(u.contains("scope=bot"));
-        assert!(u.contains("permissions=3146752"), "{u}");
-        assert_eq!(BOT_INVITE_PERMISSIONS, 3_146_752);
+        assert!(u.contains("permissions=3148800"), "{u}");
+        assert_eq!(BOT_INVITE_PERMISSIONS, 3_148_800);
     }
 
     #[test]
@@ -497,5 +554,51 @@ mod tests {
         let (id, name) = current_user(&ep, &auth_bot()).await.unwrap();
         assert_eq!((id.as_str(), name.as_str()), ("123456789012345678", "bot"));
         assert_eq!(m.requests().len(), 2);
+    }
+
+    #[test]
+    fn the_arrival_sentence_names_the_channel_and_the_inviter_and_disarms_everything_else() {
+        assert_eq!(
+            join_notice("Salon musique", Some("Tickjo")),
+            "Music Compagnon a rejoint le vocal **Salon musique** et a été invité par **Tickjo**"
+        );
+        assert_eq!(join_notice("Salon", None), "Music Compagnon a rejoint le vocal **Salon**", "sans compte connu : pas de « invité par »");
+        // un pseudo malveillant ne fait ni mention, ni lien, ni mise en forme, ni retour à la ligne
+        let n = join_notice("g\nénéral", Some("**@everyone** [clic](http://x) <@123> `a`\nligne"));
+        assert!(!n.contains('\n'), "{n}");
+        for c in ['@', '[', '<', '`'] {
+            for (i, ch) in n.char_indices() {
+                if ch == c {
+                    assert_eq!(&n[..i].chars().last(), &Some('\\'), "« {c} » non échappé dans {n}");
+                }
+            }
+        }
+        assert!(join_notice(&"x".repeat(500), Some(&"y".repeat(500))).len() < 400, "noms bornés");
+    }
+
+    #[tokio::test]
+    async fn the_message_is_posted_without_any_mention_and_with_the_bot_token() {
+        let m = mock(vec![Route::get("/channels/222222222222222222", 200, r#"{"id":"222222222222222222","name":"Salon musique"}"#), Route::post("/channels/222222222222222222/messages", 200, "{}")]).await;
+        let ep = Endpoints { api: m.base.clone(), authorize: String::new() };
+        let bot = Auth::Bot(Secret::new("tok".to_string()));
+        assert_eq!(channel_name(&ep, &bot, "222222222222222222").await.unwrap(), "Salon musique");
+        post_message(&ep, &bot, "222222222222222222", "salut").await.unwrap();
+        let reqs = m.requests();
+        assert!(reqs.iter().any(|(r, auth)| r == "POST /channels/222222222222222222/messages" && auth == "Bot tok"), "{reqs:?}");
+        let body: Value = serde_json::from_str(m.bodies().last().unwrap()).unwrap();
+        assert_eq!(body["content"], "salut");
+        assert_eq!(body["allowed_mentions"]["parse"], serde_json::json!([]), "aucune mention interprétée");
+        // identifiants invalides : rien n'est envoyé
+        assert!(post_message(&ep, &bot, "../../users/@me", "x").await.is_err());
+        assert!(channel_name(&ep, &bot, "abc").await.is_err());
+        assert_eq!(m.requests().len(), reqs.len());
+    }
+
+    #[tokio::test]
+    async fn a_refused_message_is_reported_as_forbidden() {
+        let m = mock(vec![Route::post("/channels/222222222222222222/messages", 403, "{}")]).await;
+        let ep = Endpoints { api: m.base.clone(), authorize: String::new() };
+        let r = post_message(&ep, &Auth::Bot(Secret::new("tok".to_string())), "222222222222222222", "x").await;
+        assert!(matches!(r, Err(ApiError::Forbidden)));
     }
 }

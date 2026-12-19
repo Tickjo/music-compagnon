@@ -1,1 +1,1 @@
-Local files: the cover no longer disappears, folders are chosen in the Playlists menu, “Shuffle” and “Repeat” are in “Now playing”, the Discord status says “Listening to local music”, and online lyrics / covers are always on.
+Playback buttons are now Lucide icons, and the Discord voice bot writes “Music Compagnon joined the voice channel … and was invited by …” when it arrives (invite the bot again to give it the right to write).

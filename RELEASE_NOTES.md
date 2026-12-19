@@ -1,1 +1,1 @@
-Fichier local : la pochette ne disparaît plus, les dossiers se choisissent dans le menu Playlists, « Aléatoire » et « Répétition » sont dans « En cours de lecture », le statut Discord indique « Écoute une musique locale », et les paroles / pochettes en ligne sont toujours actives.
+Boutons de lecture remplacés par des icônes Lucide, et le bot vocal Discord écrit « Music Compagnon a rejoint le vocal … et a été invité par … » en arrivant dans le salon (réinvite le bot pour lui donner le droit d'écrire).

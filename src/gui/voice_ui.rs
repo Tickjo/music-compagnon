@@ -86,7 +86,7 @@ impl GuiApp {
                     "Onglet « Bot » : « Reset Token » puis copie le jeton, et colle-le plus bas. Les « Privileged Gateway Intents » restent désactivés.",
                     "Onglet « OAuth2 » : copie le « Client ID » (champ ci-dessous) et active l'option « Public Client ».",
                     "Toujours dans « OAuth2 » : ajoute la redirection http://127.0.0.1:47655/callback .",
-                    "Clique sur « Inviter le bot » et choisis ton serveur. Le bot demande seulement : voir le salon, se connecter, parler.",
+                    "Clique sur « Inviter le bot » et choisis ton serveur. Le bot demande seulement : voir le salon, se connecter, parler, et écrire une phrase à son arrivée.",
                 ] {
                     ui.label(RichText::new(format!("• {}", crate::i18n::tr(step))).size(12.5));
                 }
@@ -327,23 +327,25 @@ impl GuiApp {
             let active = n.state != PlayState::Stopped;
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(active, |ui| {
-                    if icons::button(ui, Icon::Left, &crate::i18n::tr("Précédent"), false).clicked() {
+                    if icons::tool(ui, Icon::SkipBack, &crate::i18n::tr("Précédent")).clicked() {
                         self.mgr.voice.previous();
                     }
                     if n.state == PlayState::Playing {
-                        if icons::button(ui, Icon::Pause, &crate::i18n::tr("Pause"), false).clicked() {
+                        if icons::tool(ui, Icon::Pause, &crate::i18n::tr("Pause")).clicked() {
                             self.mgr.voice.pause();
                         }
-                    } else if icons::button(ui, Icon::Play, &crate::i18n::tr("Reprendre"), false).clicked() {
+                    } else if icons::tool(ui, Icon::Play, &crate::i18n::tr("Reprendre")).clicked() {
                         self.mgr.voice.resume();
                     }
-                    if icons::button(ui, Icon::Right, &crate::i18n::tr("Suivant"), true).clicked() {
+                    if icons::tool(ui, Icon::SkipForward, &crate::i18n::tr("Suivant")).clicked() {
                         self.mgr.voice.next();
                     }
                 });
-                if ui.add_enabled(active || v.conn != ConnStatus::Idle, egui::Button::new(crate::i18n::tr("Arrêter et quitter le salon"))).clicked() {
-                    self.mgr.voice.stop();
-                }
+                ui.add_enabled_ui(active || v.conn != ConnStatus::Idle, |ui| {
+                    if icons::tool(ui, Icon::Stop, &crate::i18n::tr("Arrêter et quitter le salon")).clicked() {
+                        self.mgr.voice.stop();
+                    }
+                });
                 if ui.button(crate::i18n::tr("Playlists")).on_hover_text(crate::i18n::tr("Choisir une playlist à jouer dans le salon vocal")).clicked() {
                     self.overlay.playlists().open_for_bot(ui.ctx());
                 }
@@ -356,15 +358,15 @@ impl GuiApp {
                 }
             });
             ui.horizontal(|ui| {
-                if ui.selectable_label(v.shuffle, crate::i18n::tr("Aléatoire")).clicked() {
+                if icons::toggle(ui, Icon::Shuffle, v.shuffle, &crate::i18n::tr("Aléatoire")).clicked() {
                     self.mgr.voice.toggle_shuffle();
                 }
-                let rep = match v.repeat {
-                    Repeat::Off => "Répétition : non",
-                    Repeat::All => "Répétition : la file",
-                    Repeat::One => "Répétition : le titre",
+                let (rep_icon, rep) = match v.repeat {
+                    Repeat::Off => (Icon::Repeat, "Répétition : non"),
+                    Repeat::All => (Icon::Repeat, "Répétition : la file"),
+                    Repeat::One => (Icon::RepeatOne, "Répétition : le titre"),
                 };
-                if ui.selectable_label(v.repeat != Repeat::Off, crate::i18n::tr(rep)).clicked() {
+                if icons::toggle(ui, rep_icon, v.repeat != Repeat::Off, &crate::i18n::tr(rep)).clicked() {
                     self.mgr.voice.cycle_repeat();
                 }
             });

@@ -808,14 +808,15 @@ impl GuiApp {
                 let mut result: Option<Result<(), &'static str>> = None;
                 ui.horizontal(|ui| {
                     let hub = &self.mgr.hub;
-                    if ui.button(crate::i18n::tr("Précédent")).clicked() {
+                    if icons::tool(ui, icons::Icon::SkipBack, &crate::i18n::tr("Précédent")).clicked() {
                         result = Some(hub.command_from_gui(serde_json::json!({ "action": "prev" })));
                     }
-                    if ui.button(if playing { "Pause" } else { crate::i18n::ts("Lecture") }).clicked() {
+                    let (play_icon, play_tip) = if playing { (icons::Icon::Pause, "Pause") } else { (icons::Icon::Play, "Lecture") };
+                    if icons::tool(ui, play_icon, &crate::i18n::tr(play_tip)).clicked() {
                         // ordre explicite (play / pause) selon l'état affiché : jamais « inverser » (voir Hub::toggle_from_gui)
                         result = Some(hub.toggle_from_gui());
                     }
-                    if ui.button(crate::i18n::tr("Suivant")).clicked() {
+                    if icons::tool(ui, icons::Icon::SkipForward, &crate::i18n::tr("Suivant")).clicked() {
                         result = Some(hub.command_from_gui(serde_json::json!({ "action": "next" })));
                     }
                     if ui.button(crate::i18n::tr("Playlists")).on_hover_text(crate::i18n::tr("Playlists (Deezer ou fichiers locaux) : lire une playlist ou un titre")).clicked() {
@@ -824,15 +825,15 @@ impl GuiApp {
                     // fichiers locaux : aléatoire et répétition, directement dans le lecteur
                     if st.get("provider").and_then(|v| v.as_str()) == Some("local") {
                         let lv = self.mgr.local.view();
-                        if ui.selectable_label(lv.settings.shuffle, crate::i18n::tr("Aléatoire")).clicked() {
+                        if icons::toggle(ui, icons::Icon::Shuffle, lv.settings.shuffle, &crate::i18n::tr("Aléatoire")).clicked() {
                             self.mgr.local.set_shuffle(!lv.settings.shuffle);
                         }
-                        let rep = match lv.settings.repeat {
-                            crate::voice::queue::Repeat::Off => "Répétition : non",
-                            crate::voice::queue::Repeat::All => "Répétition : la file",
-                            crate::voice::queue::Repeat::One => "Répétition : le titre",
+                        let (rep_icon, rep) = match lv.settings.repeat {
+                            crate::voice::queue::Repeat::Off => (icons::Icon::Repeat, "Répétition : non"),
+                            crate::voice::queue::Repeat::All => (icons::Icon::Repeat, "Répétition : la file"),
+                            crate::voice::queue::Repeat::One => (icons::Icon::RepeatOne, "Répétition : le titre"),
                         };
-                        if ui.selectable_label(lv.settings.repeat != crate::voice::queue::Repeat::Off, crate::i18n::tr(rep)).clicked() {
+                        if icons::toggle(ui, rep_icon, lv.settings.repeat != crate::voice::queue::Repeat::Off, &crate::i18n::tr(rep)).clicked() {
                             self.mgr.local.set_repeat(lv.settings.repeat.cycle());
                         }
                     }
