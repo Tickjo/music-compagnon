@@ -32,6 +32,7 @@ pub mod update;
 pub mod visualizer;
 pub mod audiolib;
 pub mod local;
+pub mod globalbot;
 pub mod voice;
 pub mod state;
 

@@ -32,6 +32,11 @@ base64 = "0.22"
 
 # Protocole et règles de validation partagés avec le serveur relais « Écouter avec des amis »
 mc-relay = { path = "relay" }
+mc-bot = { path = "bot" }
+# Bot global : encodage des pistes en Ogg/Opus avant envoi au serveur (libopus est déjà compilée pour songbird)
+opus2 = "0.4"
+rubato = "0.16"
+ogg = "0.9"
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["full", "test-util"] }
