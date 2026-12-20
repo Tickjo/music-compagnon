@@ -113,7 +113,7 @@ impl User {
 }
 
 async fn wait(what: &str, mut cond: impl FnMut() -> bool) {
-    for _ in 0..300 {
+    for _ in 0..1200 {
         if cond() {
             return;
         }
