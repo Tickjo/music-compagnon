@@ -1,0 +1,305 @@
+//! Bot global de bout en bout : de vraies instances du client contre le vrai serveur `mc-bot`, avec une fausse implémentation de
+//! Discord (salons vocaux, lecture) et de vrais fichiers audio encodés en Ogg/Opus.
+
+use mc_bot::fake::{FakeDiscord, FakeIdentity};
+use mc_bot::{Config, serve};
+use music_compagnon::audiolib::Library;
+use music_compagnon::globalbot::{GlobalBot, Link};
+use music_compagnon::spotify_api::Tokens;
+use music_compagnon::voice::queue::Repeat;
+use music_compagnon::voice::secrets::SecretStore;
+use music_compagnon::voice::{AccountStatus, PlayState, oauth};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+
+// de vrais identifiants Discord ont 17 à 19 chiffres : le client refuse les autres
+const GUILD: u64 = 810_000_000_000_000_010;
+const CHAN: u64 = 810_000_000_000_000_100;
+const HOST: u64 = 910_000_000_000_000_001;
+const FRIEND: u64 = 910_000_000_000_000_002;
+const STRANGER: u64 = 910_000_000_000_000_003;
+
+struct Rig {
+    url: String,
+    discord: Arc<FakeDiscord>,
+    ident: Arc<FakeIdentity>,
+    _stop: watch::Sender<bool>,
+}
+
+async fn rig(f: impl FnOnce(&mut Config)) -> Rig {
+    let discord = Arc::new(FakeDiscord::default());
+    discord.add_guild(GUILD, "Serveur test");
+    discord.add_channel(CHAN, "Général");
+    let ident = Arc::new(FakeIdentity::default());
+    let mut cfg = Config { reap_every: Duration::from_millis(100), ctl_interval: Duration::from_millis(50), ..Config::default() };
+    f(&mut cfg);
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://127.0.0.1:{}", l.local_addr().unwrap().port());
+    let (stop, rx) = watch::channel(false);
+    tokio::spawn(serve(l, cfg, discord.clone(), ident.clone(), rx));
+    Rig { url, discord, ident, _stop: stop }
+}
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("mc-gb-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// WAV mono 8 kHz de `secs` secondes (une note, pour avoir un vrai signal à encoder).
+fn write_wav(path: &Path, secs: u32) {
+    let rate = 8000u32;
+    let mut data = Vec::new();
+    for i in 0..rate * secs {
+        let v = ((i as f32 / rate as f32 * 440.0 * std::f32::consts::TAU).sin() * 9000.0) as i16;
+        data.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut f = Vec::new();
+    f.extend_from_slice(b"RIFF");
+    f.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    f.extend_from_slice(b"WAVEfmt ");
+    for b in [16u32.to_le_bytes().as_slice(), &1u16.to_le_bytes(), &1u16.to_le_bytes(), &rate.to_le_bytes(), &(rate * 2).to_le_bytes(), &2u16.to_le_bytes(), &16u16.to_le_bytes()] {
+        f.extend_from_slice(b);
+    }
+    f.extend_from_slice(b"data");
+    f.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    f.extend_from_slice(&data);
+    std::fs::write(path, f).unwrap();
+}
+
+/// Un utilisateur : son appli (déjà connectée à Discord), sa bibliothèque et son salon vocal.
+struct User {
+    bot: GlobalBot,
+    lib: Arc<Library>,
+}
+
+fn user(rig: &Rig, name: &str, id: u64, in_voice: bool) -> User {
+    let token = format!("token-{name}-{id}");
+    rig.ident.add(&token, id, name, &[GUILD]);
+    if in_voice {
+        rig.discord.set_voice(GUILD, id, name, Some(CHAN));
+    }
+    let dir = tmp(name);
+    let store_dir = dir.join("global");
+    std::fs::create_dir_all(&store_dir).unwrap();
+    oauth::save(&SecretStore::new(&store_dir), &Tokens { access: token, refresh: "refresh".into(), expires_at: u64::MAX / 2 }).unwrap();
+    let music = dir.join("musique");
+    std::fs::create_dir_all(&music).unwrap();
+    let lib = Library::load(&dir);
+    let bot = GlobalBot::new(tokio::runtime::Handle::current(), dir, lib.clone());
+    bot.set_server(&rig.url, "1583210249689501901").unwrap();
+    User { bot, lib }
+}
+
+impl User {
+    fn add_album(&self, titles: &[&str], secs: u32) {
+        let dir = std::env::temp_dir().join(format!("mc-gb-album-{}-{}", std::process::id(), titles.join("")));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for t in titles {
+            write_wav(&dir.join(format!("{t}.wav")), secs);
+        }
+        self.lib.add_path(dir.to_str().unwrap()).unwrap();
+    }
+
+    async fn online(&self) {
+        self.bot.set_enabled(true);
+        wait("connexion au serveur", || self.bot.view().link == Link::Online).await;
+    }
+}
+
+async fn wait(what: &str, mut cond: impl FnMut() -> bool) {
+    for _ in 0..300 {
+        if cond() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("délai dépassé : {what}");
+}
+
+#[tokio::test]
+async fn the_host_plays_a_playlist_track_after_track() {
+    let r = rig(|_| {}).await;
+    let host = user(&r, "Tickjo", HOST, true);
+    host.add_album(&["a", "b", "c"], 3);
+    host.online().await;
+    assert_eq!(host.bot.view().account, AccountStatus::In("Tickjo".into()));
+    let g = host.bot.view().guilds;
+    assert_eq!((g[0].name.as_str(), g[0].channel.as_deref()), ("Serveur test", Some("Général")));
+    // jouer sans session : refusé avec une explication
+    host.bot.play_playlist(0, 0);
+    assert!(host.bot.view().message.unwrap().contains("Lance d'abord le bot"));
+    host.bot.start_session(&GUILD.to_string());
+    wait("session ouverte", || host.bot.view().session.is_some_and(|s| s.mine)).await;
+    assert_eq!(r.discord.joined(GUILD), Some(CHAN));
+    assert!(r.discord.said()[0].1.contains("invité par **Tickjo**") || r.discord.said()[0].1.contains("invited by **Tickjo**"));
+
+    host.bot.play_playlist(0, 0);
+    wait("première piste jouée", || r.discord.playing(GUILD).is_some()).await;
+    let (data, _, paused) = r.discord.playing(GUILD).unwrap();
+    assert!(data.starts_with(b"OggS") && !paused);
+    let v = host.bot.view();
+    assert_eq!((v.now.state, v.now.title.as_str(), v.now.number, v.now.total), (PlayState::Playing, "a", 1, 3));
+    assert!(v.now.duration.is_some_and(|d| (d - 3.0).abs() < 0.2));
+    // pause, reprise, volume : transmis au serveur
+    host.bot.pause();
+    wait("pause", || r.discord.playing(GUILD).is_some_and(|p| p.2)).await;
+    assert_eq!(host.bot.view().now.state, PlayState::Paused);
+    host.bot.resume();
+    wait("reprise", || r.discord.playing(GUILD).is_some_and(|p| !p.2)).await;
+    host.bot.set_volume(0.25);
+    wait("volume", || r.discord.volume(GUILD) == Some(0.25)).await;
+    // fin du titre : le suivant (déjà préparé) démarre tout seul
+    r.discord.finish_track(GUILD);
+    wait("titre suivant", || host.bot.view().now.title == "b" && r.discord.playing(GUILD).is_some()).await;
+    // « suivant » / « précédent » à la main
+    host.bot.next();
+    wait("suivant", || host.bot.view().now.title == "c").await;
+    host.bot.previous();
+    wait("précédent", || host.bot.view().now.title == "b").await;
+    // répétition du titre : à la fin, le même titre repart sans nouvel envoi
+    host.bot.cycle_repeat();
+    host.bot.cycle_repeat();
+    assert_eq!(host.bot.view().repeat, Repeat::One);
+    wait("lecture en cours", || r.discord.playing(GUILD).is_some()).await;
+    r.discord.finish_track(GUILD);
+    wait("même titre rejoué", || r.discord.playing(GUILD).is_some()).await;
+    assert_eq!(host.bot.view().now.title, "b");
+    // fin de la file : tout s'arrête proprement
+    host.bot.cycle_repeat();
+    assert_eq!(host.bot.view().repeat, Repeat::Off);
+    host.bot.next(); // « c », dernier titre
+    wait("dernier titre", || host.bot.view().now.title == "c").await;
+    wait("piste en lecture", || r.discord.playing(GUILD).is_some()).await;
+    r.discord.finish_track(GUILD);
+    wait("file terminée", || host.bot.view().now.state == PlayState::Stopped).await;
+    // quitter le salon
+    host.bot.leave();
+    wait("bot parti", || r.discord.joined(GUILD).is_none() && host.bot.view().session.is_none()).await;
+}
+
+#[tokio::test]
+async fn an_authorized_friend_sees_and_controls_the_playback() {
+    let r = rig(|_| {}).await;
+    let host = user(&r, "Tickjo", HOST, true);
+    let friend = user(&r, "Ami", FRIEND, true);
+    let stranger = user(&r, "Intrus", STRANGER, true);
+    host.add_album(&["x", "y", "z"], 3);
+    for u in [&host, &friend, &stranger] {
+        u.online().await;
+    }
+    host.bot.start_session(&GUILD.to_string());
+    wait("session", || host.bot.view().session.is_some()).await;
+    host.bot.play_playlist(0, 0);
+    wait("lecture", || r.discord.playing(GUILD).is_some()).await;
+    // l'hôte voit qui est dans le salon et autorise l'ami
+    wait("liste du salon", || host.bot.view().members.len() == 2).await;
+    host.bot.allow(&FRIEND.to_string());
+    wait("ami autorisé", || host.bot.view().session.is_some_and(|s| s.allowed.len() == 1)).await;
+    // l'ami rejoint la session : il voit ce qui joue
+    wait("invitation reçue", || friend.bot.view().message.is_some_and(|m| m.contains("autorisé"))).await;
+    wait("session visible", || friend.bot.view().guilds.first().is_some_and(|g| g.session.as_ref().is_some_and(|s| s.2))).await;
+    friend.bot.join_session(&GUILD.to_string());
+    wait("état de l'hôte", || friend.bot.view().remote.is_some_and(|r| r.title == "x" && r.playing)).await;
+    // l'ami met en pause, puis passe au titre suivant : l'hôte exécute
+    friend.bot.remote("pause", None);
+    wait("pause de l'ami", || r.discord.playing(GUILD).is_some_and(|p| p.2)).await;
+    assert!(host.bot.view().message.unwrap().contains("Ami a mis en pause"));
+    wait("état mis à jour", || friend.bot.view().remote.is_some_and(|r| !r.playing)).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    friend.bot.remote("next", None);
+    wait("titre suivant", || host.bot.view().now.title == "y").await;
+    wait("l'ami voit le nouveau titre", || friend.bot.view().remote.is_some_and(|r| r.title == "y")).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    friend.bot.remote("volume", Some(0.9));
+    wait("volume de l'ami", || r.discord.volume(GUILD).is_some_and(|v| (v - 0.9).abs() < 1e-6)).await;
+    // un inconnu n'a aucun pouvoir
+    stranger.bot.join_session(&GUILD.to_string());
+    wait("refus", || stranger.bot.view().message.is_some_and(|m| m.contains("pas autorisé"))).await;
+    stranger.bot.remote("stop", None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(host.bot.view().now.title, "y");
+    // retiré par l'hôte : plus de contrôle
+    host.bot.deny(&FRIEND.to_string());
+    wait("autorisation retirée", || friend.bot.view().session.is_none()).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    friend.bot.remote("stop", None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(host.bot.view().now.title, "y");
+}
+
+#[tokio::test]
+async fn the_host_keeps_the_session_through_a_reconnection() {
+    let r = rig(|c| c.owner_grace = Duration::from_secs(5)).await;
+    let host = user(&r, "Tickjo", HOST, true);
+    host.online().await;
+    host.bot.start_session(&GUILD.to_string());
+    wait("session", || host.bot.view().session.is_some()).await;
+    // coupure puis retour dans le délai de grâce : la session est retrouvée, le bot n'a pas bougé
+    host.bot.set_enabled(false);
+    assert_eq!(host.bot.view().link, Link::Off);
+    assert_eq!(r.discord.joined(GUILD), Some(CHAN));
+    host.bot.set_enabled(true);
+    wait("session retrouvée", || host.bot.view().session.is_some_and(|s| s.mine)).await;
+    assert_eq!(r.discord.joined(GUILD), Some(CHAN));
+}
+
+#[tokio::test]
+async fn being_kicked_stops_everything_and_says_why() {
+    let r = rig(|_| {}).await;
+    let host = user(&r, "Tickjo", HOST, true);
+    host.add_album(&["a", "b"], 3);
+    host.online().await;
+    host.bot.start_session(&GUILD.to_string());
+    wait("session", || host.bot.view().session.is_some()).await;
+    host.bot.play_playlist(0, 0);
+    wait("lecture", || r.discord.playing(GUILD).is_some()).await;
+    r.discord.kick(GUILD);
+    wait("session fermée", || host.bot.view().session.is_none()).await;
+    wait("message", || host.bot.view().message.is_some_and(|m| m.contains("retiré"))).await;
+    assert_eq!(host.bot.view().now.state, PlayState::Stopped);
+}
+
+#[tokio::test]
+async fn a_refused_account_and_a_dead_server_are_reported_without_looping() {
+    let r = rig(|_| {}).await;
+    // compte inconnu de Discord
+    let u = user(&r, "Fantome", 910_000_000_000_000_007, false);
+        let bad = tmp("bad-account");
+    let sd = bad.join("global");
+    std::fs::create_dir_all(&sd).unwrap();
+    oauth::save(&SecretStore::new(&sd), &Tokens { access: "token-refuse-00000000000".into(), refresh: "r".into(), expires_at: u64::MAX / 2 }).unwrap();
+    let lib = Library::load(&bad);
+    let b = GlobalBot::new(tokio::runtime::Handle::current(), bad, lib);
+    b.set_server(&r.url, "1583210249689501901").unwrap();
+    b.set_enabled(true);
+    wait("refus", || matches!(b.view().link, Link::Failed(_))).await;
+    assert!(matches!(b.view().account, AccountStatus::Failed(m) if m.contains("reconnecte-toi")));
+    // adresse où rien n'écoute
+    u.bot.set_server("ws://127.0.0.1:1", "1583210249689501901").unwrap();
+    u.bot.set_enabled(true);
+    wait("serveur injoignable", || matches!(u.bot.view().link, Link::Failed(_))).await;
+    // adresses refusées d'emblée
+    assert!(u.bot.set_server("http://exemple.fr", "1583210249689501901").is_err());
+    assert!(u.bot.set_server("ws://exemple.fr", "1583210249689501901").is_err(), "pas de jeton en clair sur Internet");
+    assert!(u.bot.set_server("wss://exemple.fr", "pas-un-id").is_err());
+    assert!(u.bot.set_server("wss://exemple.fr", "1583210249689501901").is_ok());
+}
+
+#[tokio::test]
+async fn nothing_secret_is_written_to_the_settings_file() {
+    let r = rig(|_| {}).await;
+    let u = user(&r, "Tickjo", HOST, true);
+    u.online().await;
+    u.bot.set_volume(0.3);
+    let dir = std::env::temp_dir().join(format!("mc-gb-{}-Tickjo", std::process::id()));
+    let settings = std::fs::read_to_string(dir.join("global.json")).unwrap();
+    assert!(!settings.contains("token") && !settings.contains("refresh"), "{settings}");
+    assert!(settings.contains("0.3"));
+}
+

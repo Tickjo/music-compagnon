@@ -1,0 +1,330 @@
+//! Connexion de l'application au serveur du bot global : identification, réception des messages, reconnexion.
+
+use super::*;
+use futures_util::{SinkExt, StreamExt};
+use tokio_tungstenite::tungstenite::Error as WsError;
+
+/// Messages courts et bornés : on ne garde jamais plus que ce que l'interface affiche.
+fn text(v: &Value, max: usize) -> String {
+    mc_bot::proto::clean_text(v.as_str().unwrap_or(""), max)
+}
+
+fn person_list(v: &Value, with_allowed: bool) -> Vec<Person> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .take(60)
+                .filter_map(|p| {
+                    let id = p["id"].as_str().filter(|s| api::valid_snowflake(s))?.to_string();
+                    Some(Person { id, name: text(&p["name"], 40), allowed: with_allowed && p["allowed"].as_bool().unwrap_or(false) })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn session_from(v: &Value) -> Option<SessionInfo> {
+    let guild = v["guild"].as_str().filter(|s| api::valid_snowflake(s))?.to_string();
+    Some(SessionInfo {
+        guild,
+        guild_name: text(&v["guild_name"], 100),
+        channel_name: text(&v["channel"]["name"], 100),
+        owner: text(&v["owner"]["name"], 40),
+        mine: v["mine"].as_bool().unwrap_or(false),
+        allowed: person_list(&v["allowed"], true).into_iter().map(|mut p| {
+            p.allowed = true;
+            p
+        }).collect(),
+    })
+}
+
+fn remote_from(v: &Value) -> RemoteState {
+    RemoteState {
+        title: text(&v["title"], 120),
+        artist: text(&v["artist"], 120),
+        number: v["number"].as_u64().unwrap_or(0),
+        total: v["total"].as_u64().unwrap_or(0),
+        playing: v["playing"].as_bool().unwrap_or(false),
+        shuffle: v["shuffle"].as_bool().unwrap_or(false),
+        repeat: match v["repeat"].as_str() {
+            Some("all") => Repeat::All,
+            Some("one") => Repeat::One,
+            _ => Repeat::Off,
+        },
+        volume: v["volume"].as_f64().unwrap_or(0.5).clamp(0.0, 1.0) as f32,
+    }
+}
+
+/// Traite un message du serveur.
+fn on_message(i: &Arc<Inner>, v: &Value) {
+    match v["t"].as_str() {
+        Some("ready") => {
+            let name = text(&v["user"]["name"], 40);
+            lock(&i.view).account = AccountStatus::In(name);
+            // les pistes déjà reçues par le serveur ne sont pas perdues : l'état est republié
+            i.publish_state();
+            i.notify();
+        }
+        Some("guilds") => {
+            let list = v["guilds"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .take(100)
+                        .filter_map(|g| {
+                            let id = g["id"].as_str().filter(|s| api::valid_snowflake(s))?.to_string();
+                            let channel = g["channel"]["name"].as_str().map(|_| text(&g["channel"]["name"], 100));
+                            let session = g["session"].as_object().map(|_| (text(&g["session"]["owner"], 40), g["session"]["mine"].as_bool().unwrap_or(false), g["session"]["allowed"].as_bool().unwrap_or(false)));
+                            Some(GuildEntry { id, name: text(&g["name"], 100), channel, session })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            lock(&i.view).guilds = list;
+            i.notify();
+        }
+        Some("session") => {
+            let Some(s) = session_from(v) else { return };
+            let mine = s.mine;
+            let current = v["current"].as_u64().and_then(|c| u32::try_from(c).ok());
+            lock(&i.view).session = Some(s);
+            i.notify();
+            if mine {
+                i.send_quiet(json!({"t": "members"}));
+                // retour de connexion : si le titre que l'on croyait en lecture a fini pendant la coupure, on passe au suivant
+                let (have, stale) = {
+                    let e = lock(&i.eng);
+                    (e.cur.is_some(), e.cur.as_ref().map(|c| c.id).filter(|id| Some(*id) != current))
+                };
+                if let Some(id) = stale {
+                    i.on_ended(id);
+                } else if !have && current.is_some() {
+                    i.send_quiet(json!({"t": "stop"})); // le serveur joue encore une piste que cette appli ne suit plus
+                } else {
+                    i.publish_state();
+                }
+            }
+        }
+        Some("members") => {
+            lock(&i.view).members = person_list(&v["list"], true);
+            i.notify();
+        }
+        Some("stored") => {
+            if let Some(id) = v["id"].as_u64().and_then(|n| u32::try_from(n).ok())
+                && let Some(tx) = lock(&i.pending).remove(&id)
+            {
+                let _ = tx.send(Ok(()));
+            }
+        }
+        Some("ended") => {
+            if let Some(id) = v["id"].as_u64().and_then(|n| u32::try_from(n).ok()) {
+                i.on_ended(id);
+            }
+        }
+        Some("ctl") => {
+            let id = v["from"]["id"].as_str().unwrap_or("");
+            i.on_remote_ctl(id, &text(&v["from"]["name"], 40), v["a"].as_str().unwrap_or(""), v["v"].as_f64());
+        }
+        Some("state") => {
+            lock(&i.view).remote = Some(remote_from(v));
+            i.notify();
+        }
+        Some("allowance") => {
+            i.send_quiet(json!({"t": "refresh"}));
+            let on = v["allowed"].as_bool().unwrap_or(false);
+            i.set_message(Some(if on { "L'hôte t'a autorisé à contrôler le bot : rejoins sa session".into() } else { "L'hôte ne t'autorise plus à contrôler le bot".into() }));
+        }
+        Some("closed") => {
+            let mine = lock(&i.view).session.as_ref().is_some_and(|s| s.mine);
+            if mine {
+                i.reset_engine();
+            }
+            {
+                let mut view = lock(&i.view);
+                view.session = None;
+                view.members.clear();
+                view.remote = None;
+            }
+            i.set_message(describe_closed(v["reason"].as_str().unwrap_or("")).map(|s| s.to_string()));
+            i.send_quiet(json!({"t": "refresh"}));
+        }
+        Some("error") => {
+            let code = v["code"].as_str().unwrap_or("");
+            let message = describe_error(code, &text(&v["msg"], 160));
+            // un envoi de piste refusé : on prévient la tâche qui attend
+            if matches!(code, "too_big" | "too_many" | "bad_upload" | "server_full" | "no_session") {
+                let first = lock(&i.pending).keys().min().copied();
+                if let Some(tx) = first.and_then(|id| lock(&i.pending).remove(&id)) {
+                    let _ = tx.send(Err(message.clone()));
+                }
+            }
+            // une commande arrivée après la fin de la session (envoi en cours, état publié…) n'est pas une erreur à montrer
+            let stale = matches!(code, "no_session" | "no_track") && lock(&i.view).session.is_none();
+            if !stale {
+                i.set_message(Some(message));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Ce qu'une tentative de connexion a donné.
+enum Outcome {
+    /// Connecté puis coupé (après avoir été en ligne).
+    Dropped,
+    /// Le serveur est injoignable ou dort.
+    Unreachable(bool),
+    /// Refus définitif (compte refusé) : inutile de réessayer.
+    Refused(String),
+    /// Arrêt demandé.
+    Stopped,
+}
+
+async fn attempt(i: &Arc<Inner>, generation: u64) -> Outcome {
+    let (url, cid) = {
+        let s = lock(&i.settings);
+        (s.url.clone(), s.client_id.clone())
+    };
+    let token = match oauth::fresh_access(&i.ep, &cid, &i.store).await {
+        Ok(t) => t,
+        Err(e) => {
+            if oauth::load(&i.store).is_none() {
+                lock(&i.view).account = AccountStatus::Out;
+            }
+            return Outcome::Refused(e);
+        }
+    };
+    if i.conn_gen.load(Ordering::SeqCst) != generation {
+        return Outcome::Stopped;
+    }
+    let connected = tokio::time::timeout(Duration::from_secs(20), tokio_tungstenite::connect_async(url.as_str())).await;
+    let ws = match connected {
+        Ok(Ok((ws, _))) => ws,
+        Ok(Err(e)) => {
+            // un hébergeur qui s'éveille répond 502/503 ou coupe la connexion : on attend. Une adresse où rien n'écoute échoue tout de suite.
+            let waking = match &e {
+                WsError::Http(r) => matches!(r.status().as_u16(), 502..=504),
+                WsError::Io(io) => !matches!(io.kind(), std::io::ErrorKind::ConnectionRefused),
+                WsError::ConnectionClosed | WsError::AlreadyClosed | WsError::Protocol(_) | WsError::Tls(_) => true,
+                _ => false,
+            };
+            return Outcome::Unreachable(waking);
+        }
+        Err(_) => return Outcome::Unreachable(true),
+    };
+    let (mut sink, mut stream) = ws.split();
+    let (tx, mut rx) = mpsc::channel::<Message>(512);
+    let writer = tokio::spawn(async move {
+        while let Some(m) = rx.recv().await {
+            let close = matches!(m, Message::Close(_));
+            if sink.send(m).await.is_err() || close {
+                break;
+            }
+        }
+        let _ = sink.close().await;
+    });
+    let _ = tx.send(Message::text(json!({"t": "hello", "v": 1, "token": token.expose()}).to_string())).await;
+    drop(token);
+    let mut online = false;
+    let mut ping = tokio::time::interval(Duration::from_secs(20));
+    ping.tick().await;
+    let outcome = loop {
+        if i.conn_gen.load(Ordering::SeqCst) != generation {
+            break Outcome::Stopped;
+        }
+        tokio::select! {
+            frame = tokio::time::timeout(Duration::from_secs(if online { 70 } else { 25 }), stream.next()) => {
+                let Ok(Some(Ok(frame))) = frame else { break if online { Outcome::Dropped } else { Outcome::Unreachable(true) } };
+                let Message::Text(t) = frame else {
+                    if matches!(frame, Message::Close(_)) { break if online { Outcome::Dropped } else { Outcome::Unreachable(false) }; }
+                    continue;
+                };
+                let Ok(v) = serde_json::from_str::<Value>(t.as_str()) else { continue };
+                if !online {
+                    match v["t"].as_str() {
+                        Some("ready") => {
+                            online = true;
+                            *lock(&i.tx) = Some(tx.clone());
+                            lock(&i.view).link = Link::Online;
+                            // le volume réglé ici est celui du bot dès la première piste
+                            i.notify();
+                        }
+                        Some("error") => {
+                            let code = v["code"].as_str().unwrap_or("");
+                            break match code {
+                                "unauthorized" => Outcome::Refused("Discord a refusé ton compte : reconnecte-toi (ou vérifie l'identifiant d'application)".into()),
+                                "id_unavailable" | "rate_limited" => Outcome::Unreachable(false),
+                                other => Outcome::Refused(describe_error(other, "")),
+                            };
+                        }
+                        _ => continue,
+                    }
+                }
+                on_message(i, &v);
+            }
+            _ = ping.tick() => {
+                if online { let _ = tx.try_send(Message::text(json!({"t": "ping"}).to_string())); }
+            }
+            _ = tokio::time::sleep(Duration::from_millis(500)) => {} // réveil régulier : un arrêt demandé est vu rapidement
+        }
+    };
+    // la connexion se ferme : les envois en cours échouent, le canal est retiré
+    if lock(&i.tx).as_ref().is_some_and(|t| t.same_channel(&tx)) {
+        *lock(&i.tx) = None;
+    }
+    let pending: Vec<_> = lock(&i.pending).drain().collect();
+    for (_, p) in pending {
+        let _ = p.send(Err("connexion au serveur perdue".into()));
+    }
+    let _ = tx.try_send(Message::Close(None));
+    drop(tx);
+    let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
+    outcome
+}
+
+/// Boucle de connexion : réessaie avec un délai croissant tant que le mode est actif et que le compte est connecté.
+pub(super) async fn run(i: Arc<Inner>, generation: u64) {
+    let mut delay = Duration::from_secs(1);
+    let mut unreachable_since: Option<Instant> = None;
+    loop {
+        if i.conn_gen.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        match attempt(&i, generation).await {
+            Outcome::Stopped => return,
+            Outcome::Refused(why) => {
+                if i.conn_gen.load(Ordering::SeqCst) == generation {
+                    let mut v = lock(&i.view);
+                    v.link = Link::Failed(why.clone());
+                    if why.contains("reconnecte-toi") || why.contains("à renouveler") {
+                        v.account = AccountStatus::Failed(why);
+                    }
+                    drop(v);
+                    i.notify();
+                }
+                return;
+            }
+            Outcome::Dropped => {
+                delay = Duration::from_secs(1);
+                unreachable_since = None;
+                lock(&i.view).link = Link::Connecting;
+                i.notify();
+            }
+            Outcome::Unreachable(waking) => {
+                let since = *unreachable_since.get_or_insert_with(Instant::now);
+                let total = since.elapsed();
+                let mut v = lock(&i.view);
+                if waking && total < Duration::from_secs(150) {
+                    v.link = Link::Waking;
+                    delay = delay.max(Duration::from_secs(3)).min(Duration::from_secs(6));
+                } else if total >= Duration::from_secs(150) || !waking {
+                    v.link = Link::Failed("serveur du bot injoignable : vérifie l'adresse et ta connexion".into());
+                }
+                drop(v);
+                i.notify();
+            }
+        }
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(Duration::from_secs(15));
+    }
+}
