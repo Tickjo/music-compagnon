@@ -10,6 +10,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --release --no-fail-fast
       - run: cargo test --release -p mc-relay --no-fail-fast
+      - run: cargo test --release -p mc-bot --no-fail-fast
       - run: cargo build --release
       - uses: actions/upload-artifact@v4
         with: { name: music-compagnon-windows, path: target/release/music-compagnon.exe }
@@ -112,3 +113,14 @@ jobs:
           docker run -d --name relay -p 8787:8787 mc-relay
           for i in $(seq 1 20); do curl -fs http://127.0.0.1:8787/health && break; sleep 1; done
           test "$(curl -fs http://127.0.0.1:8787/health)" = "ok"
+
+  bot-docker:
+    # Le bot Discord global : l'image Docker doit se construire (serenity + songbird) et refuser de démarrer sans jeton, avec un message clair.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f bot/Dockerfile -t mc-bot .
+      - run: |
+          out="$(docker run --rm mc-bot 2>&1 || true)"
+          echo "$out"
+          echo "$out" | grep -q "DISCORD_BOT_TOKEN"

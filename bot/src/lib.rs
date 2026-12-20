@@ -70,7 +70,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             max_sessions: 40,
-            max_total_bytes: 160 * 1024 * 1024,
+            max_total_bytes: 128 * 1024 * 1024,
             idle_ttl: Duration::from_secs(30 * 60),
             max_life: Duration::from_secs(8 * 3600),
             owner_grace: Duration::from_secs(30),

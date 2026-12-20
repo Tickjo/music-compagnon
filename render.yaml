@@ -15,3 +15,24 @@ services:
       # Render ajoute 2 entrées à X-Forwarded-For (Cloudflare puis lui-même) : l'IP du joueur est la 2e en partant de la fin.
       - key: RELAY_PROXY_HOPS
         value: "2"
+
+  # Bot Discord global (« Bot vocal global ») : voir bot/DEPLOY.md. Le jeton du bot se colle dans le tableau de bord de Render
+  # (variable secrète DISCORD_BOT_TOKEN), jamais dans ce fichier.
+  - type: web
+    name: music-compagnon-bot
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./bot/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: DISCORD_BOT_TOKEN
+        sync: false
+      - key: BOT_TRUST_PROXY
+        value: "1"
+      - key: BOT_PROXY_HOPS
+        value: "2"
+      - key: BOT_MAX_MEMORY_MB
+        value: "96"
