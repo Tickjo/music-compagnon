@@ -3439,6 +3439,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "mc-bot"
+version = "1.0.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-util",
+ "reqwest 0.13.5",
+ "serde_json",
+ "serenity",
+ "songbird",
+ "symphonia",
+ "tokio",
+ "tokio-tungstenite 0.30.0",
+]
+
+[[package]]
 name = "mc-relay"
 version = "1.0.0"
 dependencies = [
