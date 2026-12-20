@@ -300,7 +300,8 @@ impl GlobalBot {
         let i = &self.inner;
         i.conn_gen.fetch_add(1, Ordering::SeqCst);
         i.login_gen.fetch_add(1, Ordering::SeqCst);
-        if let Some(tx) = lock(&i.tx).take() {
+        let tx = lock(&i.tx).take();
+        if let Some(tx) = tx {
             let _ = tx.try_send(Message::text(json!({"t": "leave"}).to_string()));
             let _ = tx.try_send(Message::Close(None));
             tokio::time::sleep(Duration::from_millis(200)).await;

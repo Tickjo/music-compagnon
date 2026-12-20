@@ -677,6 +677,15 @@ impl Playlists {
     /// fenêtre vient du bot vocal, dans le salon vocal. `shuffle` : aléatoire, en démarrant sur un titre au hasard.
     fn start_local(&self, index: usize, track: usize, shuffle: bool, local_on: bool, bot: bool) {
         let files = index == self.mgr.library.files_index();
+        if bot && self.mgr.global.enabled() {
+            let n = self.mgr.library.tracks(index).len();
+            if shuffle && !self.mgr.global.view().settings.shuffle {
+                self.mgr.global.toggle_shuffle();
+            }
+            let start = if shuffle { crate::local::random_start(n) } else { track };
+            if files { self.mgr.global.play_files(start) } else { self.mgr.global.play_playlist(index, start) }
+            return;
+        }
         if bot {
             let n = self.mgr.library.tracks(index).len();
             if shuffle && !self.mgr.voice.view().settings.shuffle {

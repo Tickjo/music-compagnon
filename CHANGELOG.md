@@ -1,5 +1,12 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.17.0
+- **Bot Discord global** : nouvelle option « Bot global » sur la page « Bot vocal Discord » (à côté de « Mon propre bot »). Un seul bot hébergé pour tout le monde : plus de bot ni de jeton à créer, tu te connectes avec ton compte Discord, tu te places dans un salon vocal et tu cliques sur « Lancer le bot ici ».
+- **Bot global** : ta musique reste sur ton ordinateur. Chaque titre est converti en Opus puis envoyé au bot (le suivant est préparé à l'avance). Seuls tes propres fichiers audio sont diffusés, jamais Deezer, Spotify ni YouTube.
+- **Bot global** : tu autorises les personnes de ton salon vocal (8 au plus) à commander la lecture : pause, reprise, suivant, précédent, aléatoire, répétition, volume. Elles voient ce qui joue et ont une télécommande sur leur tableau de bord. Le serveur vérifie à chaque ordre qu'elles sont autorisées et présentes dans le salon, et limite leur rythme.
+- **Bot global** : le lecteur (ou la télécommande) est sur le tableau de bord, et le bouton « Playlists » ouvre le menu habituel. Le bot n'entre que dans le salon où tu te trouves, quitte tout seul après un temps sans lecture ou sans personne, et la session s'arrête si tu pars ou si le bot est retiré du salon.
+- **Bot global** : le serveur (`bot/`, hébergé sur Render, voir `bot/DEPLOY.md`) garde le jeton du bot en secret. L'application n'envoie que ton jeton de connexion Discord (permissions « identify » et « guilds »), vérifié une seule fois, jamais conservé.
+
 ## 1.16.0
 - **Icônes de lecture** : les boutons « Précédent », « Lecture / Pause », « Suivant », « Arrêter », « Aléatoire » et « Répétition » (carte « En cours de lecture », page du bot vocal, menu Playlists) sont maintenant des icônes Lucide (licence ISC). Le texte reste en infobulle au survol.
 - **Bot vocal Discord** : à son arrivée dans un salon vocal, le bot écrit dans le chat du salon « Music Compagnon a rejoint le vocal **salon** et a été invité par **pseudo** ». Le pseudo est celui du compte Discord connecté dans l'appli, qui lance la musique (Discord n'indique pas qui a ajouté le bot au serveur sans une permission de plus). Un seul message par arrivée, pas à chaque titre ; aucune mention n'est interprétée.

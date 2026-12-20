@@ -14,6 +14,7 @@ use std::time::Duration;
 mod covers;
 mod icons;
 mod party_ui;
+mod global_ui;
 mod voice_ui;
 mod local_ui;
 mod fonts;
@@ -154,6 +155,10 @@ impl GuiApp {
             Arc::new(move || ctx.request_repaint())
         });
         mgr.voice.set_on_change({
+            let ctx = cc.egui_ctx.clone();
+            Arc::new(move || ctx.request_repaint())
+        });
+        mgr.global.set_on_change({
             let ctx = cc.egui_ctx.clone();
             Arc::new(move || ctx.request_repaint())
         });
@@ -696,6 +701,10 @@ impl GuiApp {
         let voice = self.mgr.voice.view();
         if voice.settings.enabled && !matches!(voice.bot, crate::voice::BotStatus::NoToken | crate::voice::BotStatus::Off) {
             self.voice_player_card(ui, &voice, "Bot vocal Discord");
+            ui.add_space(6.0);
+        }
+        // Bot global : son lecteur (ou la télécommande d'un ami) est aussi sur le tableau de bord.
+        if self.mgr.global.enabled() && self.global_dash_card(ui) {
             ui.add_space(6.0);
         }
         // « Fichier local » : dossiers de musique (demandés tant qu'il n'y en a pas, puis mémorisés) et réglages du lecteur

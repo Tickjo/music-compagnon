@@ -17,19 +17,19 @@ pub struct VoiceForm {
     client_error: Option<String>,
 }
 
-fn clock(secs: f64) -> String {
+pub(super) fn clock(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-fn chip(ui: &mut egui::Ui, color: Color32, text: String) {
+pub(super) fn chip(ui: &mut egui::Ui, color: Color32, text: String) {
     ui.horizontal_wrapped(|ui| {
         dot(ui, color);
         ui.label(RichText::new(text).strong());
     });
 }
 
-fn note(ui: &mut egui::Ui, text: &str) {
+pub(super) fn note(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(crate::i18n::tr(text)).size(12.5).color(TEXT_DIM));
 }
 
@@ -42,6 +42,21 @@ impl GuiApp {
         title(ui, crate::i18n::ts("Bot vocal Discord"));
         ui.label(RichText::new(crate::i18n::tr("Fais jouer tes propres fichiers audio dans un salon vocal Discord, depuis l'application : lecture, pause, titre suivant, arrêt.")).color(TEXT_DIM));
         ui.add_space(8.0);
+        // Deux façons de faire jouer ses fichiers : son propre bot (jeton à soi) ou le bot global (un seul bot pour tout le monde).
+        let global = self.mgr.global.enabled();
+        ui.horizontal(|ui| {
+            if ui.selectable_label(!global, crate::i18n::tr("Mon propre bot")).on_hover_text(crate::i18n::tr("Tu crées ton bot Discord et gardes son jeton sur cet ordinateur")).clicked() && global {
+                self.mgr.global.set_enabled(false);
+            }
+            if ui.selectable_label(global, crate::i18n::tr("Bot global")).on_hover_text(crate::i18n::tr("Un seul bot pour tout le monde : rien à créer, tu te connectes avec ton compte Discord")).clicked() && !global {
+                self.mgr.global.set_enabled(true);
+            }
+        });
+        ui.add_space(6.0);
+        if global {
+            self.global_tab(ui);
+            return;
+        }
         let v = self.mgr.voice.view();
 
         card(ui, |ui| {

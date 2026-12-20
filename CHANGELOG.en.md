@@ -1,5 +1,12 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.17.0
+- **Global Discord bot**: new “Global bot” option on the “Discord voice bot” page (next to “My own bot”). One hosted bot for everyone: no bot or token to create, you sign in with your Discord account, join a voice channel and click “Start the bot here”.
+- **Global bot**: your music stays on your computer. Each track is converted to Opus and sent to the bot (the next one is prepared ahead). Only your own audio files are streamed, never Deezer, Spotify or YouTube.
+- **Global bot**: you allow people in your voice channel (up to 8) to control playback: pause, resume, next, previous, shuffle, repeat, volume. They see what is playing and get a remote on their dashboard. The server checks on every command that they are allowed and in the channel, and rate-limits them.
+- **Global bot**: the player (or the remote) is on the dashboard, and the “Playlists” button opens the usual menu. The bot only joins the channel you are in, leaves by itself after a while without playback or without people, and the session ends if you leave or the bot is removed from the channel.
+- **Global bot**: the server (`bot/`, hosted on Render, see `bot/DEPLOY.md`) keeps the bot token secret. The app only sends your Discord sign-in token (“identify” and “guilds” permissions), checked once and never stored.
+
 ## 1.16.0
 - **Playback icons**: the “Previous”, “Play / Pause”, “Next”, “Stop”, “Shuffle” and “Repeat” buttons (“Now playing” card, voice bot page, Playlists menu) are now Lucide icons (ISC license). The text stays as a tooltip on hover.
 - **Discord voice bot**: when it joins a voice channel, the bot writes in the channel's chat “Music Compagnon joined the voice channel **channel** and was invited by **name**”. The name is the Discord account connected in the app, which starts the music (Discord does not say who added the bot to the server without one more permission). One message per arrival, not per track; no mention is ever interpreted.

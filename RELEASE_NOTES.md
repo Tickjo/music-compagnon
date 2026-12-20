@@ -1,1 +1,1 @@
-Boutons de lecture remplacés par des icônes Lucide, et le bot vocal Discord écrit « Music Compagnon a rejoint le vocal … et a été invité par … » en arrivant dans le salon (réinvite le bot pour lui donner le droit d'écrire).
+Nouveau « Bot global » : un seul bot Discord hébergé pour tout le monde, qui diffuse tes propres fichiers audio dans ton salon vocal. Tu autorises tes amis à le commander depuis leur tableau de bord. Rien à créer : connecte ton compte Discord et lance le bot dans ton salon (le serveur gratuit peut mettre une minute à se réveiller).

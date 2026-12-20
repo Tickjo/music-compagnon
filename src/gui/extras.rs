@@ -63,6 +63,8 @@ pub struct Extras {
     pub(super) party: super::party_ui::PartyForm,
     /// Saisies de la page « Bot vocal Discord ».
     pub(super) voice: super::voice_ui::VoiceForm,
+    /// Saisies de la partie « Bot global ».
+    pub(super) global: super::global_ui::GlobalForm,
 }
 
 impl Extras {

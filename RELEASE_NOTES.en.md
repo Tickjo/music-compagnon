@@ -1,1 +1,1 @@
-Playback buttons are now Lucide icons, and the Discord voice bot writes “Music Compagnon joined the voice channel … and was invited by …” when it arrives (invite the bot again to give it the right to write).
+New “Global bot”: one hosted Discord bot for everyone that streams your own audio files in your voice channel. You allow your friends to control it from their dashboard. Nothing to create: sign in with Discord and start the bot in your channel (the free server may take a minute to wake up).
