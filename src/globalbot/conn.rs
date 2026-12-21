@@ -159,7 +159,7 @@ fn on_message(i: &Arc<Inner>, v: &Value) {
                 }
             }
             // une commande arrivée après la fin de la session (envoi en cours, état publié…) n'est pas une erreur à montrer
-            let stale = matches!(code, "no_session" | "no_track") && lock(&i.view).session.is_none();
+            let stale = matches!(code, "no_session" | "no_track" | "bad_upload" | "too_many") && lock(&i.view).session.is_none();
             if !stale {
                 i.set_message(Some(message));
             }

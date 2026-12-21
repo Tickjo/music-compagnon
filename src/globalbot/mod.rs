@@ -839,8 +839,12 @@ impl Inner {
                                 !stop
                             };
                             if !more {
+                                // la session s'est déjà terminée (bot retiré, hôte parti…) : son message explique mieux la situation
+                                let ended = lock(&self.view).session.is_none();
                                 self.reset_engine();
-                                self.set_message(Some(format!("Lecture impossible : {e}")));
+                                if !ended {
+                                    self.set_message(Some(format!("Lecture impossible : {e}")));
+                                }
                                 self.send_quiet(json!({"t": "stop"}));
                                 self.publish_state();
                                 return;
