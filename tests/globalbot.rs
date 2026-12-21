@@ -43,8 +43,14 @@ async fn rig(f: impl FnOnce(&mut Config)) -> Rig {
     Rig { url, discord, ident, _stop: stop }
 }
 
+/// Les tests tournent en parallèle dans le même processus : chaque dossier doit être unique (sinon l'un efface les jetons d'un autre).
+fn unique() -> u64 {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("mc-gb-{}-{name}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("mc-gb-{}-{}-{name}", std::process::id(), unique()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
@@ -75,6 +81,8 @@ fn write_wav(path: &Path, secs: u32) {
 struct User {
     bot: GlobalBot,
     lib: Arc<Library>,
+    /// Dossier de données de cet utilisateur.
+    dir: PathBuf,
 }
 
 fn user(rig: &Rig, name: &str, id: u64, in_voice: bool) -> User {
@@ -90,14 +98,14 @@ fn user(rig: &Rig, name: &str, id: u64, in_voice: bool) -> User {
     let music = dir.join("musique");
     std::fs::create_dir_all(&music).unwrap();
     let lib = Library::load(&dir);
-    let bot = GlobalBot::new(tokio::runtime::Handle::current(), dir, lib.clone());
+    let bot = GlobalBot::new(tokio::runtime::Handle::current(), dir.clone(), lib.clone());
     bot.set_server(&rig.url, "1583210249689501901").unwrap();
-    User { bot, lib }
+    User { bot, lib, dir }
 }
 
 impl User {
     fn add_album(&self, titles: &[&str], secs: u32) {
-        let dir = std::env::temp_dir().join(format!("mc-gb-album-{}-{}", std::process::id(), titles.join("")));
+        let dir = std::env::temp_dir().join(format!("mc-gb-album-{}-{}-{}", std::process::id(), unique(), titles.join("")));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for t in titles {
@@ -108,7 +116,8 @@ impl User {
 
     async fn online(&self) {
         self.bot.set_enabled(true);
-        wait("connexion au serveur", || self.bot.view().link == Link::Online).await;
+        let what = format!("connexion au serveur (état : {:?})", self.bot.view().link);
+        wait(&what, || self.bot.view().link == Link::Online).await;
     }
 }
 
@@ -297,8 +306,7 @@ async fn nothing_secret_is_written_to_the_settings_file() {
     let u = user(&r, "Tickjo", HOST, true);
     u.online().await;
     u.bot.set_volume(0.3);
-    let dir = std::env::temp_dir().join(format!("mc-gb-{}-Tickjo", std::process::id()));
-    let settings = std::fs::read_to_string(dir.join("global.json")).unwrap();
+    let settings = std::fs::read_to_string(u.dir.join("global.json")).unwrap();
     assert!(!settings.contains("token") && !settings.contains("refresh"), "{settings}");
     assert!(settings.contains("0.3"));
 }
