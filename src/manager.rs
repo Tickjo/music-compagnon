@@ -549,6 +549,26 @@ impl Manager {
         });
     }
 
+    /// L'onglet Spotify du menu Playlists est-il proposé ? Compte relié par l'API officielle et abonnement qui n'est pas connu comme gratuit.
+    pub fn spotify_playlists_available(&self) -> bool {
+        let s = self.settings();
+        s.spotify_official && crate::spotify_api::valid_client_id(&s.spotify_client_id) && self.spotify.has_account() && self.spotify.premium() != Some(false)
+    }
+
+    /// Charge les playlists du compte Spotify (en arrière-plan ; `force` pour recharger).
+    pub fn spotify_load_playlists(&self, force: bool) {
+        self.spotify.load_playlists(&self.rt, force);
+    }
+
+    pub fn spotify_load_tracks(&self, id: &str, force: bool) {
+        self.spotify.load_tracks(&self.rt, id, force);
+    }
+
+    /// Lance une playlist Spotify (à partir d'un titre, ou en aléatoire).
+    pub fn spotify_play_playlist(&self, playlist: &str, track: Option<&str>, shuffle: bool) {
+        self.spotify.play_playlist(&self.rt, playlist, track, shuffle);
+    }
+
     pub fn set_spotify_official(self: &Arc<Self>, on: bool) {
         self.update(|s| s.spotify_official = on);
     }

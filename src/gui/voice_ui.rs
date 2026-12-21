@@ -12,8 +12,6 @@ pub struct VoiceForm {
     client_id: Option<String>,
     /// Jeton collé par l'utilisateur : vidé dès qu'il est envoyé, jamais réaffiché.
     token: String,
-    path: String,
-    path_error: Option<String>,
     client_error: Option<String>,
 }
 
@@ -77,11 +75,7 @@ impl GuiApp {
             });
             ui.add_space(6.0);
         }
-        self.voice_target_card(ui, &v);
-        ui.add_space(6.0);
-        self.voice_library_card(ui, &v);
-        ui.add_space(6.0);
-        self.voice_player_card(ui, &v, "3. Lecteur");
+        self.voice_main_card(ui, &v);
         if let Some(m) = &v.message {
             ui.add_space(6.0);
             ui.label(RichText::new(crate::i18n::tr(m)).color(Color32::from_rgb(0xE8, 0x9A, 0x6A)));
@@ -196,9 +190,8 @@ impl GuiApp {
     }
 
     /// 3. Serveur et salon vocal.
-    fn voice_target_card(&mut self, ui: &mut egui::Ui, v: &VoiceView) {
-        card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("1. Serveur et salon vocal")).color(TEXT_DIM));
+    fn voice_target_body(&mut self, ui: &mut egui::Ui, v: &VoiceView) {
+        {
             ui.horizontal(|ui| {
                 if ui.add_enabled(!v.servers_loading, egui::Button::new(crate::i18n::tr("Actualiser les serveurs"))).clicked() {
                     self.mgr.voice.refresh_servers();
@@ -248,71 +241,30 @@ impl GuiApp {
             if v.channels.is_empty() && !v.channels_loading {
                 note(ui, "Aucun salon vocal visible pour le bot sur ce serveur.");
             }
-        });
-    }
-
-    /// 4. Fichiers audio : dossiers (playlists) et fichiers isolés, ajoutés par chemin ou par glisser-déposer.
-    fn voice_library_card(&mut self, ui: &mut egui::Ui, v: &VoiceView) {
-        let dropped = ui.ctx().input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect::<Vec<_>>());
-        for p in dropped {
-            self.extras.voice.path_error = self.mgr.voice.add_path(&p.to_string_lossy()).err();
         }
-        card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("2. Tes fichiers audio")).color(TEXT_DIM));
-            ui.horizontal(|ui| {
-                let resp = ui.add(egui::TextEdit::singleline(&mut self.extras.voice.path).hint_text(crate::i18n::tr("Dossier ou fichier (ou glisse-le ici)")).desired_width(320.0).char_limit(400));
-                let submit = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if (ui.button(crate::i18n::tr("Ajouter")).clicked() || submit) && !self.extras.voice.path.trim().is_empty() {
-                    match self.mgr.voice.add_path(&self.extras.voice.path) {
-                        Ok(()) => {
-                            self.extras.voice.path.clear();
-                            self.extras.voice.path_error = None;
-                        }
-                        Err(e) => self.extras.voice.path_error = Some(e),
-                    }
-                }
-                if ui.button(crate::i18n::tr("Actualiser")).clicked() {
-                    self.mgr.voice.rescan();
-                }
-            });
-            if let Some(e) = &self.extras.voice.path_error {
-                ui.label(RichText::new(crate::i18n::tr(e)).size(12.5).color(RED));
-            }
-            if v.playlists.is_empty() && v.single_files == 0 {
-                note(ui, "Un dossier devient une playlist : ses sous-dossiers sont inclus.");
-            }
-            for (i, p) in v.playlists.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.add_enabled_ui(p.tracks > 0, |ui| {
-                        if icons::button(ui, Icon::Play, &p.name, false).on_hover_text(&p.path).clicked() {
-                            self.mgr.voice.play_playlist(i, 0);
-                        }
-                    });
-                    let count = if p.missing { crate::i18n::tr("dossier introuvable") } else { format!("{} {}", p.tracks, crate::i18n::tr("titres")) };
-                    ui.label(RichText::new(count).size(12.5).color(if p.missing { RED } else { TEXT_DIM }));
-                    if ui.small_button("✕").on_hover_text(crate::i18n::tr("Retirer")).clicked() {
-                        self.mgr.voice.remove_folder(i);
-                    }
-                });
-            }
-            if v.single_files > 0 {
-                ui.horizontal(|ui| {
-                    if icons::button(ui, Icon::Music, &crate::i18n::tr("Fichiers isolés"), false).clicked() {
-                        self.mgr.voice.play_files(0);
-                    }
-                    ui.label(RichText::new(format!("{} {}", v.single_files, crate::i18n::tr("fichiers"))).size(12.5).color(TEXT_DIM));
-                    if ui.small_button("✕").on_hover_text(crate::i18n::tr("Retirer")).clicked() {
-                        self.mgr.voice.clear_files();
-                    }
-                });
-            }
-        });
     }
 
-    /// 5. Lecteur : titre en cours, commandes, volume, aléatoire, répétition.
     pub(super) fn voice_player_card(&mut self, ui: &mut egui::Ui, v: &VoiceView, heading: &str) {
         card(ui, |ui| {
             ui.label(RichText::new(crate::i18n::tr(heading)).color(TEXT_DIM));
+            self.voice_player_body(ui, v);
+        });
+    }
+
+    /// Choix du serveur et du salon, puis lecteur : une seule carte.
+    fn voice_main_card(&mut self, ui: &mut egui::Ui, v: &VoiceView) {
+        card(ui, |ui| {
+            ui.label(RichText::new(crate::i18n::tr("1. Serveur, salon et lecteur")).color(TEXT_DIM));
+            self.voice_target_body(ui, v);
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(4.0);
+            self.voice_player_body(ui, v);
+        });
+    }
+
+    fn voice_player_body(&mut self, ui: &mut egui::Ui, v: &VoiceView) {
+        {
             match &v.conn {
                 ConnStatus::Idle => chip(ui, GREY, crate::i18n::tr("Pas dans un salon")),
                 ConnStatus::Joining => chip(ui, ORANGE, crate::i18n::tr("Arrivée dans le salon…")),
@@ -325,7 +277,7 @@ impl GuiApp {
             }
             let n = &v.now;
             if n.state == PlayState::Stopped {
-                note(ui, "Rien en lecture : lance une playlist ci-dessus.");
+                note(ui, "Rien en lecture : clique sur « Playlists » pour en lancer une.");
             } else {
                 ui.label(RichText::new(&n.title).size(17.0).strong());
                 if !n.artist.is_empty() {
@@ -393,7 +345,7 @@ impl GuiApp {
                 }
                 ui.label(crate::i18n::tr("sans lecture"));
             });
-        });
+        }
     }
 
 }

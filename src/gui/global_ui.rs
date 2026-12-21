@@ -10,8 +10,6 @@ use crate::voice::{AccountStatus, PlayState};
 /// Saisies de la page (réglages avancés et ajout d'un dossier).
 #[derive(Default)]
 pub struct GlobalForm {
-    path: String,
-    path_error: Option<String>,
     url: Option<String>,
     client_id: Option<String>,
     settings_error: Option<String>,
@@ -44,8 +42,6 @@ impl GuiApp {
                 ui.add_space(6.0);
             }
         }
-        self.global_library_card(ui, &v);
-        ui.add_space(6.0);
         self.global_settings_card(ui, &v);
     }
 
@@ -324,58 +320,6 @@ impl GuiApp {
                     self.mgr.global.remote("volume", Some(x));
                 }
             });
-        });
-    }
-
-    /// Dossiers de musique : la bibliothèque est la même que pour « Fichier local » et le bot personnel.
-    fn global_library_card(&mut self, ui: &mut egui::Ui, v: &GlobalView) {
-        let dropped = ui.ctx().input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect::<Vec<_>>());
-        for p in dropped {
-            self.extras.global.path_error = self.mgr.voice.add_path(&p.to_string_lossy()).err();
-        }
-        card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("3. Tes fichiers audio")).color(TEXT_DIM));
-            ui.horizontal(|ui| {
-                let resp = ui.add(egui::TextEdit::singleline(&mut self.extras.global.path).hint_text(crate::i18n::tr("Dossier ou fichier (ou glisse-le ici)")).desired_width(320.0).char_limit(400));
-                let submit = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if (ui.button(crate::i18n::tr("Ajouter")).clicked() || submit) && !self.extras.global.path.trim().is_empty() {
-                    match self.mgr.voice.add_path(&self.extras.global.path) {
-                        Ok(()) => {
-                            self.extras.global.path.clear();
-                            self.extras.global.path_error = None;
-                        }
-                        Err(e) => self.extras.global.path_error = Some(e),
-                    }
-                }
-                if ui.button(crate::i18n::tr("Actualiser")).clicked() {
-                    self.mgr.voice.rescan();
-                }
-            });
-            if let Some(e) = &self.extras.global.path_error {
-                ui.label(RichText::new(crate::i18n::tr(e)).size(12.5).color(RED));
-            }
-            if v.playlists.is_empty() && v.single_files == 0 {
-                note(ui, "Un dossier devient une playlist : ses sous-dossiers sont inclus.");
-            }
-            let can_play = v.session.as_ref().is_some_and(|s| s.mine);
-            for (i, p) in v.playlists.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.add_enabled_ui(p.tracks > 0 && can_play, |ui| {
-                        if icons::button(ui, Icon::Play, &p.name, false).on_hover_text(&p.path).clicked() {
-                            self.mgr.global.play_playlist(i, 0);
-                        }
-                    });
-                    let count = if p.missing { crate::i18n::tr("dossier introuvable") } else { format!("{} {}", p.tracks, crate::i18n::tr("titres")) };
-                    ui.label(RichText::new(count).size(12.5).color(if p.missing { RED } else { TEXT_DIM }));
-                    if ui.small_button("✕").on_hover_text(crate::i18n::tr("Retirer")).clicked() {
-                        self.mgr.voice.remove_folder(i);
-                    }
-                });
-            }
-            if !can_play && !v.playlists.is_empty() {
-                note(ui, "Lance d'abord le bot dans un salon vocal (étape 2) pour pouvoir jouer une playlist.");
-            }
-            note(ui, "Chaque titre est converti sur ton ordinateur puis envoyé au bot : seuls tes propres fichiers audio sont diffusés, jamais Deezer, Spotify ni YouTube.");
         });
     }
 

@@ -41,6 +41,10 @@ struct St {
     local_source: Option<bool>,
     /// Playlist locale choisie (indice dans la bibliothèque).
     local_sel: Option<usize>,
+    /// L'onglet Spotify est affiché (quand il est proposé).
+    spotify_source: bool,
+    /// Playlist Spotify choisie.
+    spotify_sel: Option<String>,
 }
 
 pub struct Playlists {
@@ -297,22 +301,39 @@ impl Playlists {
         let bot = self.bot.load(Ordering::SeqCst);
         let local_on = view.active.contains(&Platform::Local);
         let local_mode = bot || st.local_source.unwrap_or(!deezer && local_on);
+        // l'onglet Spotify n'existe que si un compte Premium est relié par l'API officielle
+        let spotify_tab = !bot && self.mgr.spotify_playlists_available();
+        let spotify_mode = spotify_tab && st.spotify_source;
         if bot {
             g.text(70.0, 13.0, crate::i18n::ts("Bot vocal Discord"), a(pal.accent_hi, 1.0));
         } else {
-            for (i, (label, is_local)) in [(crate::i18n::ts("Deezer"), false), (crate::i18n::ts("Fichier local"), true)].into_iter().enumerate() {
-                let (x, w) = (70.0 + i as f32 * 60.0, if is_local { 74.0 } else { 54.0 });
-                let x = if is_local { 70.0 + 60.0 } else { x };
-                let r = hit(ui, if is_local { "src-local" } else { "src-deezer" }, x, 8.0, w, 18.0);
-                let on = local_mode == is_local;
+            // (identifiant, libellé, x, largeur) ; plus serrés quand il y a trois onglets, pour ne pas toucher « Aléatoire »
+            let tabs: Vec<(&str, &str, f32, f32)> = if spotify_tab {
+                vec![("src-deezer", crate::i18n::ts("Deezer"), 66.0, 48.0), ("src-local", crate::i18n::ts("Fichier local"), 117.0, 70.0), ("src-spotify", crate::i18n::ts("Spotify"), 190.0, 48.0)]
+            } else {
+                vec![("src-deezer", crate::i18n::ts("Deezer"), 70.0, 54.0), ("src-local", crate::i18n::ts("Fichier local"), 130.0, 74.0)]
+            };
+            for (id, label, x, w) in tabs {
+                let r = hit(ui, id, x, 8.0, w, 18.0);
+                let on = match id {
+                    "src-spotify" => spotify_mode,
+                    "src-local" => !spotify_mode && local_mode,
+                    _ => !spotify_mode && !local_mode,
+                };
                 g.rrect(x, 8.0, w, 18.0, 9.0, if on { a(pal.accent, 1.0) } else if r.hovered() { a(pal.border, 1.0) } else { a(pal.panel_hi, 1.0) });
                 g.text_c(x + w / 2.0, 13.0, label, if on { a(pal.on_accent, 1.0) } else { a(MUTED, 1.0) });
                 if r.clicked() && !on {
-                    st.local_source = Some(is_local);
+                    st.spotify_source = id == "src-spotify";
+                    if id != "src-spotify" {
+                        st.local_source = Some(id == "src-local");
+                    }
                     st.pl_scroll = 0.0;
                     st.tr_scroll = 0.0;
                 }
             }
+        }
+        if spotify_mode {
+            return closed | self.ui_spotify(ui, &g, &mut st);
         }
         if local_mode {
             return closed | self.ui_local(ui, &g, &mut st, local_on, bot);
@@ -509,6 +530,141 @@ impl Playlists {
                 st.error = None;
             }
         closed
+    }
+
+    /// Playlists du compte Spotify : mêmes colonnes que Deezer. Un clic sur un titre lance la playlist à partir de ce titre sur l'appareil Spotify actif.
+    fn ui_spotify(&self, ui: &mut egui::Ui, g: &G, st: &mut St) -> bool {
+        let pal = theme::get();
+        let k = g.k;
+        #[allow(deprecated)]
+        let hit = |ui: &mut egui::Ui, id: &str, x: f32, y: f32, w: f32, h: f32| ui.interact(g.r(x, y, w, h), egui::Id::new(("pl-spotify", id)), Sense::click());
+        let link = &self.mgr.spotify;
+        self.mgr.spotify_load_playlists(false);
+        let lists = link.playlists();
+        let (list_top, list_bot) = (36.0, PH - 10.0);
+        let list_h = list_bot - list_top;
+        let ctx = ui.ctx().clone();
+        let pointer = ctx.input(|i| i.pointer.hover_pos());
+        let wheel = ctx.input(|i| i.smooth_scroll_delta.y);
+        let panel = a(pal.panel, 1.0);
+        let accent = pal.accent;
+        let mut shuffle = false;
+        let mut refresh = false;
+
+        // actualiser
+        let r = hit(ui, "refresh", PW - 100.0, 8.0, 66.0, 18.0);
+        g.rrect(PW - 100.0, 8.0, 66.0, 18.0, 9.0, if r.hovered() { a(pal.border, 1.0) } else { a(pal.panel_hi, 1.0) });
+        g.text_c(PW - 67.0, 13.0, crate::i18n::ts("Actualiser"), a(MUTED, 1.0));
+        refresh |= r.clicked();
+        // aléatoire : lance la playlist choisie en ordre mélangé
+        let can_shuffle = st.spotify_sel.is_some();
+        let r = hit(ui, "shuffle", PW - 186.0, 8.0, 80.0, 18.0);
+        g.rrect(PW - 186.0, 8.0, 80.0, 18.0, 9.0, if can_shuffle { if r.hovered() { a(pal.accent_hi, 1.0) } else { a(pal.accent, 1.0) } } else { a(pal.panel_hi, 0.5) });
+        let ink = if can_shuffle { a(pal.on_accent, 1.0) } else { a(MUTED, 0.5) };
+        g.icon(&ctx, super::icons::Icon::Shuffle, PW - 180.0, 10.0, 14.0, ink);
+        g.text_c(PW - 133.0, 13.0, crate::i18n::ts("Aléatoire"), ink);
+        shuffle |= can_shuffle && r.clicked();
+        if refresh {
+            self.mgr.spotify_load_playlists(true);
+            if let Some(sel) = &st.spotify_sel {
+                self.mgr.spotify_load_tracks(sel, true);
+            }
+        }
+
+        // ── colonne de gauche : playlists ───────────────────────────────────────────────────────────────────────────────
+        let lx = 12.0;
+        g.rrect(lx, list_top, LEFT_W, list_h, 6.0, panel);
+        let rows = (list_h / ROW_PL).floor().max(1.0) as usize;
+        match &lists {
+            None => draw_loading(g, ui, lx, list_top, LEFT_W, list_top, list_bot, None, pal.accent),
+            Some(Err(e)) => draw_loading(g, ui, lx, list_top, LEFT_W, list_top, list_bot, Some(&crate::i18n::tr(e)), pal.accent),
+            Some(Ok(list)) if list.is_empty() => g.text_c(lx + LEFT_W / 2.0, list_top + 30.0, crate::i18n::ts("Aucune playlist"), a(MUTED, 1.0)),
+            Some(Ok(list)) => {
+                if wheel != 0.0 && pointer.is_some_and(|p| g.r(lx, list_top, LEFT_W, list_h).contains(p)) {
+                    st.pl_scroll -= wheel / (ROW_PL * k);
+                }
+                st.pl_scroll = st.pl_scroll.clamp(0.0, list.len().saturating_sub(rows) as f32);
+                let first = st.pl_scroll.floor() as usize;
+                for i in 0..rows {
+                    let Some(p) = list.get(first + i) else { break };
+                    let ry = list_top + 2.0 + i as f32 * ROW_PL;
+                    let r = hit(ui, &format!("pl{i}"), lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0);
+                    if st.spotify_sel.as_deref() == Some(p.id.as_str()) {
+                        g.rrect(lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0, 4.0, a(accent, 0.35));
+                    } else if r.hovered() {
+                        g.rrect(lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0, 4.0, Color32::from_white_alpha(0x30));
+                    }
+                    g.rrect(lx + 5.0, ry + 1.0, 22.0, 22.0, 3.0, a(pal.panel_hi, 1.0));
+                    draw_cover(g, &ctx, &self.covers, p.image.as_deref(), lx + 5.0, ry + 1.0, 22.0);
+                    g.text(lx + 32.0, ry + 3.0, &g.fit(&p.name, LEFT_W - 40.0), a(TEXT, 1.0));
+                    g.text(lx + 32.0, ry + 13.0, &crate::i18n::tr(&format!("{} titres", p.tracks)), a(MUTED, 1.0));
+                    if r.clicked() {
+                        st.spotify_sel = Some(p.id.clone());
+                        st.tr_scroll = 0.0;
+                    }
+                }
+                scrollbar(g, lx + LEFT_W - 3.0, list_top + 2.0, list_h - 4.0, first, list.len(), rows);
+            }
+        }
+
+        // ── colonne de droite : titres ──────────────────────────────────────────────────────────────────────────────────
+        let rx = 12.0 + LEFT_W + 10.0;
+        let rw = PW - 12.0 - LEFT_W - 10.0 - 12.0;
+        g.rrect(rx, list_top, rw, list_h, 6.0, panel);
+        match st.spotify_sel.clone() {
+            None => g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, crate::i18n::ts("Choisis une playlist"), a(MUTED, 1.0)),
+            Some(sel) => {
+                self.mgr.spotify_load_tracks(&sel, false);
+                match link.tracks(&sel) {
+                    None | Some(crate::spotify_api::TrackList::Loading) => draw_loading(g, ui, rx, list_top, rw, list_top, list_bot, None, pal.accent),
+                    Some(crate::spotify_api::TrackList::Failed(e)) => draw_loading(g, ui, rx, list_top, rw, list_top, list_bot, Some(&crate::i18n::tr(&e)), pal.accent),
+                    Some(crate::spotify_api::TrackList::Ready(items)) if items.is_empty() => g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, crate::i18n::ts("Cette playlist est vide"), a(MUTED, 1.0)),
+                    Some(crate::spotify_api::TrackList::Ready(items)) => {
+                        let now = self.mgr.hub.view().state.clone();
+                        let rows = (list_h / ROW_TR).floor().max(1.0) as usize;
+                        if wheel != 0.0 && pointer.is_some_and(|p| g.r(rx, list_top, rw, list_h).contains(p)) {
+                            st.tr_scroll -= wheel / (ROW_TR * k);
+                        }
+                        st.tr_scroll = st.tr_scroll.clamp(0.0, items.len().saturating_sub(rows) as f32);
+                        let first = st.tr_scroll.floor() as usize;
+                        let mut play: Option<String> = None;
+                        for i in 0..rows {
+                            let Some(t) = items.get(first + i) else { break };
+                            let ry = list_top + 2.0 + i as f32 * ROW_TR;
+                            let r = hit(ui, &format!("tr{i}"), rx + 2.0, ry, rw - 10.0, ROW_TR - 2.0);
+                            let playing = is_current(now.as_ref(), &json!({"title": t.title, "artist": t.artist}));
+                            if playing {
+                                g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, a(accent, 0.30));
+                            } else if r.hovered() {
+                                g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, Color32::from_white_alpha(0x30));
+                            }
+                            draw_cover(g, &ctx, &self.covers, t.image.as_deref(), rx + 5.0, ry + 1.0, 20.0);
+                            let dur = if t.duration > 0.0 { fmt_dur(t.duration) } else { String::new() };
+                            let text_w = rw - 8.0 - 30.0 - g.width(&dur) - 12.0;
+                            g.text(rx + 30.0, ry + 2.0, &g.fit(&t.title, text_w), if playing { a(pal.accent_hi, 1.0) } else { a(TEXT, 1.0) });
+                            g.text(rx + 30.0, ry + 12.0, &g.fit(&t.artist, text_w), a(MUTED, 1.0));
+                            g.text(rx + rw - 14.0 - g.width(&dur), ry + 7.0, &dur, a(MUTED, 1.0));
+                            if r.clicked() {
+                                play = Some(t.id.clone());
+                            }
+                        }
+                        scrollbar(g, rx + rw - 5.0, list_top + 2.0, list_h - 4.0, first, items.len(), rows);
+                        if let Some(track) = play {
+                            self.mgr.spotify_play_playlist(&sel, Some(&track), false);
+                        }
+                    }
+                }
+            }
+        }
+        if shuffle && let Some(sel) = st.spotify_sel.clone() {
+            self.mgr.spotify_play_playlist(&sel, None, true);
+        }
+        // erreur de lancement (aucun appareil actif, Premium requis…) : en bas de la colonne des titres
+        if let Some(e) = link.play_error() {
+            g.rrect(rx + 4.0, list_bot - 18.0, rw - 8.0, 14.0, 4.0, a(pal.bg, 0.9));
+            g.text(rx + 8.0, list_bot - 16.0, &g.fit(&crate::i18n::tr(&e), rw - 16.0), ERROR);
+        }
+        false
     }
 
     /// Playlists locales : mêmes colonnes que Deezer (dossiers à gauche, titres à droite). Un clic sur un titre lance le lecteur intégré.
@@ -804,6 +960,28 @@ mod tests {
         let tracks: Vec<Value> = (0..40).map(|i| json!({"id": format!("{i}"), "title": format!("Titre très long numéro {i} pour tester la troncature"), "artist": "Artiste, Autre", "duration": 200 + i, "cover": "https://cdn-images.dzcdn.net/images/cover/y/120x120-000000-80-0-0.jpg"})).collect();
         mgr.hub.from_extension(json!({"type": "tracks", "playlistId": "100", "items": tracks}));
         for size in [size, Vec2::new(430.0, 250.0), Vec2::new(1200.0, 500.0)] {
+            frame(&pl, &ctx, size);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn spotify_tab_is_offered_only_with_a_linked_account_and_renders() {
+        let dir = std::env::temp_dir().join(format!("pl-sp-{}", crate::config::random_token(6)));
+        let settings = Settings { spotify_official: true, spotify_client_id: "0123456789abcdef0123456789abcdef".into(), ..Settings::default() };
+        let mgr = Manager::new(tokio::runtime::Handle::current(), dir.clone(), BridgeConfig { port: 0, token: "t".into() }, settings);
+        let pl = Playlists::new(mgr.clone(), CoverSet::new(tokio::runtime::Handle::current()));
+        let ctx = egui::Context::default();
+        let size = Vec2::new(645.0, 375.0);
+        // pas de compte relié : pas d'onglet, même si l'utilisateur l'avait choisi avant
+        pl.st.relock().spotify_source = true;
+        assert!(!mgr.spotify_playlists_available());
+        frame(&pl, &ctx, size);
+        // compte relié : l'onglet s'affiche (état d'attente, puis erreur de chargement sans réseau) sans plantage
+        crate::spotify_api::save_tokens(&dir, &crate::spotify_api::Tokens { access: "A".into(), refresh: "R".into(), expires_at: u64::MAX / 2 }).unwrap();
+        assert!(mgr.spotify_playlists_available());
+        pl.st.relock().spotify_sel = Some("PL1".into());
+        for size in [size, Vec2::new(430.0, 250.0)] {
             frame(&pl, &ctx, size);
         }
         let _ = std::fs::remove_dir_all(&dir);

@@ -16,7 +16,8 @@ use tokio::net::TcpListener;
 use tokio::sync::Notify;
 
 pub const REDIRECT_PORT: u16 = 47655;
-const SCOPES: &str = "user-read-playback-state user-modify-playback-state user-read-currently-playing";
+/// `playlist-read-*` : liste et contenu des playlists (onglet Spotify du menu Playlists) ; `user-read-private` : type d'abonnement.
+const SCOPES: &str = "user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private playlist-read-collaborative user-read-private";
 const AUTH_FILE: &str = "spotify-auth.json";
 
 pub fn redirect_uri() -> String {
@@ -400,6 +401,7 @@ pub struct Link {
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     listener: Mutex<Option<tokio::task::JoinHandle<()>>>,
     changed: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    lib: Mutex<Lib>,
 }
 
 impl Link {
@@ -416,6 +418,7 @@ impl Link {
             task: Mutex::new(None),
             listener: Mutex::new(None),
             changed: Mutex::new(None),
+            lib: Mutex::default(),
         })
     }
 
@@ -612,6 +615,7 @@ impl Link {
 
     async fn run(self: Arc<Self>, client_id: String) {
         let mut failures = 0u32;
+        let mut profile_done = false;
         loop {
             let delay = match self.api(&client_id, "GET", "/v1/me/player?additional_types=episode").await {
                 Ok((200, body)) => {
@@ -622,6 +626,10 @@ impl Link {
                     self.playing.store(playing, std::sync::atomic::Ordering::Relaxed);
                     self.set_status(LinkStatus::Linked(if st.is_none() { "aucune lecture".into() } else if playing { "en lecture".into() } else { "en pause".into() }));
                     self.hub.from_spotify_api(st);
+                    if !profile_done {
+                        profile_done = true;
+                        self.fetch_profile(&client_id).await;
+                    }
                     if playing { 2 } else { 5 }
                 }
                 Ok((204, _)) => {
@@ -676,7 +684,10 @@ impl Link {
                 None => Err("commande non disponible avec Spotify (playlists : Deezer uniquement)".to_string()),
                 Some((m, path)) => match me.api_with(&cid, m, &path, command_body(&cmd)).await {
                     Ok((s, _)) if (200..300).contains(&s) => Ok(()),
-                    Ok((s, body)) => Err(describe_failure(s, &body)),
+                    Ok((s, body)) => {
+                        me.note_premium_refusal(s, &body);
+                        Err(describe_failure(s, &body))
+                    }
                     Err(e) => Err(e),
                 },
             };
@@ -685,6 +696,274 @@ impl Link {
             if ok {
                 tokio::time::sleep(Duration::from_millis(350)).await; // laisse Spotify appliquer le changement
                 me.wake.notify_one();
+            }
+        });
+    }
+}
+
+// ---------- playlists (onglet Spotify du menu Playlists) ----------
+
+/// Une playlist du compte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Playlist {
+    pub id: String,
+    pub name: String,
+    pub tracks: u32,
+    pub image: Option<String>,
+}
+
+/// Un titre d'une playlist.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpTrack {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub duration: f64,
+    pub image: Option<String>,
+}
+
+/// Contenu d'une playlist : en cours de chargement, prêt ou refusé.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TrackList {
+    Loading,
+    Ready(Vec<SpTrack>),
+    Failed(String),
+}
+
+#[derive(Default)]
+struct Lib {
+    /// `Some(true)` : abonnement Premium ; `Some(false)` : refusé ou gratuit ; `None` : inconnu (Spotify ne renseigne plus toujours le type).
+    premium: Option<bool>,
+    playlists: Option<Result<Vec<Playlist>, String>>,
+    loading: bool,
+    tracks: std::collections::HashMap<String, TrackList>,
+    error: Option<String>,
+}
+
+const PAGE_PLAYLISTS: usize = 50;
+const PAGE_ITEMS: usize = 100;
+/// Bornes de lecture : une playlist énorme ne doit ni bloquer ni saturer l'API.
+const MAX_PLAYLISTS: usize = 200;
+const MAX_ITEMS: usize = 500;
+
+/// Identifiant de playlist sûr pour un chemin d'API (base 62).
+pub fn valid_playlist_id(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+fn small_image(v: &Value) -> Option<String> {
+    let url = v.get("images")?.as_array()?.iter().rev().find_map(|i| i.get("url")?.as_str())?;
+    (url.starts_with("https://") && url.len() <= 300).then(|| url.to_string())
+}
+
+/// Playlists d'une page de `GET /v1/me/playlists` (le nombre de titres est dans `items` depuis 2026, `tracks` avant).
+pub fn parse_playlists(v: &Value) -> Vec<Playlist> {
+    v.get("items").and_then(Value::as_array).into_iter().flatten().filter_map(|p| {
+        let id = p.get("id")?.as_str().filter(|i| valid_playlist_id(i))?.to_string();
+        let name = p.get("name").and_then(Value::as_str).unwrap_or("").chars().take(120).collect::<String>();
+        let tracks = p.pointer("/items/total").or_else(|| p.pointer("/tracks/total")).and_then(Value::as_u64).unwrap_or(0).min(100_000) as u32;
+        Some(Playlist { id, name, tracks, image: small_image(p) })
+    }).collect()
+}
+
+/// Titres d'une page de `GET /v1/playlists/{id}/items` : seuls les morceaux (pas les épisodes ni les titres retirés).
+pub fn parse_items(v: &Value) -> Vec<SpTrack> {
+    v.get("items").and_then(Value::as_array).into_iter().flatten().filter_map(|it| {
+        let t = it.get("item").filter(|t| !t.is_null()).or_else(|| it.get("track"))?;
+        if t.get("type").and_then(Value::as_str) != Some("track") {
+            return None;
+        }
+        let id = t.get("id")?.as_str().filter(|i| mc_relay::proto::valid_track_id("spotify", i))?.to_string();
+        let title = t.get("name").and_then(Value::as_str).unwrap_or("").chars().take(160).collect::<String>();
+        let artist = t.get("artists").and_then(Value::as_array).into_iter().flatten().filter_map(|a| a.get("name")?.as_str()).take(4).collect::<Vec<_>>().join(", ");
+        let duration = t.get("duration_ms").and_then(Value::as_f64).filter(|d| d.is_finite()).unwrap_or(0.0).clamp(0.0, 86_400_000.0) / 1000.0;
+        Some(SpTrack { id, title, artist, duration, image: t.get("album").and_then(small_image) })
+    }).collect()
+}
+
+/// Corps de la requête qui lance une playlist (à partir d'un titre si on en donne un).
+pub fn play_context_body(playlist: &str, track: Option<&str>) -> Option<String> {
+    if !valid_playlist_id(playlist) {
+        return None;
+    }
+    let mut b = json!({ "context_uri": format!("spotify:playlist:{playlist}") });
+    if let Some(t) = track {
+        mc_relay::proto::valid_track_id("spotify", t).then_some(())?;
+        b["offset"] = json!({ "uri": format!("spotify:track:{t}") });
+    }
+    Some(b.to_string())
+}
+
+/// Explication d'un refus pour les playlists : les anciens jetons n'ont pas l'autorisation de lire les playlists.
+fn describe_library_failure(status: u16, body: &str) -> String {
+    match status {
+        401 | 403 if !body.contains("PREMIUM_REQUIRED") => "Spotify refuse l'accès aux playlists : reconnecte ton compte Spotify dans les Paramètres pour donner l'autorisation".into(),
+        404 => "Playlist introuvable".into(),
+        _ => describe_failure(status, body),
+    }
+}
+
+impl Link {
+    fn lib(&self) -> std::sync::MutexGuard<'_, Lib> {
+        self.lib.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Abonnement Premium ? `None` tant que Spotify ne l'a pas dit.
+    pub fn premium(&self) -> Option<bool> {
+        self.lib().premium
+    }
+
+    pub fn playlists(&self) -> Option<Result<Vec<Playlist>, String>> {
+        self.lib().playlists.clone()
+    }
+
+    pub fn playlists_loading(&self) -> bool {
+        self.lib().loading
+    }
+
+    pub fn tracks(&self, id: &str) -> Option<TrackList> {
+        self.lib().tracks.get(id).cloned()
+    }
+
+    /// Dernière erreur de lancement d'une lecture.
+    pub fn play_error(&self) -> Option<String> {
+        self.lib().error.clone()
+    }
+
+    /// Type d'abonnement : le champ `product` n'est plus toujours renvoyé ; absent, on ne conclut rien.
+    async fn fetch_profile(&self, client_id: &str) {
+        if let Ok((200, body)) = self.api(client_id, "GET", "/v1/me").await
+            && let Some(product) = serde_json::from_str::<Value>(&body).ok().and_then(|v| v.get("product").and_then(Value::as_str).map(str::to_string))
+        {
+            self.lib().premium = Some(product == "premium");
+        }
+    }
+
+    /// Un ordre de lecture refusé pour cause d'abonnement : le compte n'est pas Premium.
+    fn note_premium_refusal(&self, status: u16, body: &str) {
+        if status == 403 && body.contains("PREMIUM_REQUIRED") {
+            self.lib().premium = Some(false);
+        }
+    }
+
+    fn client_id_now(&self) -> String {
+        self.client_id.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Charge (ou recharge, avec `force`) la liste des playlists du compte, en arrière-plan.
+    pub fn load_playlists(self: &Arc<Self>, rt: &tokio::runtime::Handle, force: bool) {
+        {
+            let mut l = self.lib();
+            if l.loading || (!force && matches!(l.playlists, Some(Ok(_)))) {
+                return;
+            }
+            l.loading = true;
+            if force {
+                l.tracks.clear();
+            }
+        }
+        let (me, cid) = (self.clone(), self.client_id_now());
+        rt.spawn(async move {
+            let mut all: Vec<Playlist> = Vec::new();
+            let mut failure = None;
+            while all.len() < MAX_PLAYLISTS {
+                let path = format!("/v1/me/playlists?limit={PAGE_PLAYLISTS}&offset={}", all.len());
+                match me.api(&cid, "GET", &path).await {
+                    Ok((200, body)) => {
+                        let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                        let page = parse_playlists(&v);
+                        let raw = v.get("items").and_then(Value::as_array).map_or(0, Vec::len);
+                        all.extend(page);
+                        if raw < PAGE_PLAYLISTS {
+                            break;
+                        }
+                    }
+                    Ok((s, body)) => {
+                        failure = Some(describe_library_failure(s, &body));
+                        break;
+                    }
+                    Err(e) => {
+                        failure = Some(e);
+                        break;
+                    }
+                }
+            }
+            let mut l = me.lib();
+            l.loading = false;
+            l.playlists = Some(match failure {
+                Some(e) if all.is_empty() => Err(e),
+                _ => Ok(all),
+            });
+        });
+    }
+
+    /// Charge le contenu d'une playlist (une seule fois ; `force` pour réessayer).
+    pub fn load_tracks(self: &Arc<Self>, rt: &tokio::runtime::Handle, id: &str, force: bool) {
+        if !valid_playlist_id(id) {
+            return;
+        }
+        {
+            let mut l = self.lib();
+            match l.tracks.get(id) {
+                Some(TrackList::Loading) => return,
+                Some(TrackList::Ready(_)) if !force => return,
+                _ => {}
+            }
+            l.tracks.insert(id.to_string(), TrackList::Loading);
+        }
+        let (me, cid, id) = (self.clone(), self.client_id_now(), id.to_string());
+        rt.spawn(async move {
+            let mut all: Vec<SpTrack> = Vec::new();
+            let mut offset = 0usize;
+            let result = loop {
+                let path = format!("/v1/playlists/{id}/items?limit={PAGE_ITEMS}&offset={offset}&additional_types=track&market=from_token");
+                match me.api(&cid, "GET", &path).await {
+                    Ok((200, body)) => {
+                        let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                        let raw = v.get("items").and_then(Value::as_array).map_or(0, Vec::len);
+                        all.extend(parse_items(&v));
+                        offset += raw;
+                        if raw < PAGE_ITEMS || offset >= MAX_ITEMS {
+                            break Ok(());
+                        }
+                    }
+                    Ok((s, body)) => break Err(describe_library_failure(s, &body)),
+                    Err(e) => break Err(e),
+                }
+            };
+            all.truncate(MAX_ITEMS);
+            me.lib().tracks.insert(id, match result {
+                Ok(()) => TrackList::Ready(all),
+                Err(e) if all.is_empty() => TrackList::Failed(e),
+                Err(_) => TrackList::Ready(all),
+            });
+        });
+    }
+
+    /// Lance une playlist sur l'appareil Spotify actif, à partir d'un titre, avec ou sans lecture aléatoire.
+    pub fn play_playlist(self: &Arc<Self>, rt: &tokio::runtime::Handle, playlist: &str, track: Option<&str>, shuffle: bool) {
+        let Some(body) = play_context_body(playlist, track) else {
+            self.lib().error = Some("Playlist ou titre invalide".into());
+            return;
+        };
+        self.lib().error = None;
+        let (me, cid) = (self.clone(), self.client_id_now());
+        rt.spawn(async move {
+            // l'état aléatoire de Spotify est conservé d'une lecture à l'autre : on le fixe à chaque fois
+            let mut result = me.api_with(&cid, "PUT", &format!("/v1/me/player/shuffle?state={shuffle}"), None).await;
+            if matches!(result, Ok((s, _)) if (200..300).contains(&s)) {
+                result = me.api_with(&cid, "PUT", "/v1/me/player/play", Some(body)).await;
+            }
+            match result {
+                Ok((s, _)) if (200..300).contains(&s) => {
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                    me.wake.notify_one();
+                }
+                Ok((s, b)) => {
+                    me.note_premium_refusal(s, &b);
+                    me.lib().error = Some(describe_failure(s, &b));
+                }
+                Err(e) => me.lib().error = Some(e),
             }
         });
     }

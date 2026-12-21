@@ -20,6 +20,10 @@ struct Mock {
     command_reply: Mutex<(u16, String)>,
     playing: Mutex<bool>,
     token_error: Mutex<bool>,
+    /// type d'abonnement renvoyé par `/v1/me` (vide : champ absent, comme depuis 2026)
+    product: Mutex<String>,
+    /// réponse forcée pour la liste des playlists
+    lists_reply: Mutex<Option<(u16, String)>>,
 }
 
 async fn start_mock() -> (Endpoints, Arc<Mock>) {
@@ -54,6 +58,20 @@ async fn start_mock() -> (Endpoints, Arc<Mock>) {
                     } else {
                         (200, json!({"access_token":"ACCESS","refresh_token":"REFRESH","expires_in":3600}).to_string())
                     }
+                } else if path == "/v1/me" {
+                    let product = m.product.lock().unwrap().clone();
+                    (200, if product.is_empty() { json!({"id":"moi"}) } else { json!({"id":"moi","product":product}) }.to_string())
+                } else if path.starts_with("/v1/me/playlists") {
+                    m.lists_reply.lock().unwrap().clone().unwrap_or((200, json!({"items":[
+                        {"id":"PL1","name":"Ma playlist","items":{"total":2},"images":[{"url":"https://i.scdn.co/big"},{"url":"https://i.scdn.co/small"}]},
+                        {"id":"PL2","name":"Ancien format","tracks":{"total":7},"images":[]},
+                        {"id":"../evil","name":"Refusée","items":{"total":1}}]}).to_string()))
+                } else if path.starts_with("/v1/playlists/PL1/items") {
+                    (200, json!({"items":[
+                        {"item":{"type":"track","id":"4uLU6hMCjMI75M1A2tKUQC","name":"Un","duration_ms":201000,"artists":[{"name":"A"},{"name":"B"}],"album":{"images":[{"url":"https://i.scdn.co/c1"}]}}},
+                        {"item":null},
+                        {"item":{"type":"episode","id":"4uLU6hMCjMI75M1A2tKUQD","name":"Épisode"}},
+                        {"track":{"type":"track","id":"7ouMYWpwJ422jRcDASZB7P","name":"Deux","duration_ms":100000,"artists":[{"name":"C"}],"album":{"images":[]}}}]}).to_string())
                 } else if path.starts_with("/v1/me/player?") {
                     let playing = *m.playing.lock().unwrap();
                     (200, json!({"is_playing":playing,"progress_ms":30000,"device":{"volume_percent":55},"item":{"type":"track","name":"Titre officiel","duration_ms":180000,
@@ -246,4 +264,108 @@ async fn api_state_is_ignored_when_spotify_platform_is_disabled_or_services_stop
     hub.from_spotify_api(Some(json!({"title":"X","playing":true})));
     assert!(hub.view().state.is_none(), "services arrêtés : rien");
     let _: Value = Value::Null;
+}
+
+
+fn saved_link(ep: Endpoints, hub: &Arc<Hub>) -> (Arc<Link>, std::path::PathBuf) {
+    let dir = tmpdir();
+    music_compagnon::spotify_api::save_tokens(&dir, &music_compagnon::spotify_api::Tokens { access: "ACCESS".into(), refresh: "R".into(), expires_at: u64::MAX / 2 }).unwrap();
+    let link = Link::new(hub.clone(), dir.clone(), ep);
+    hub_with_api(&link, hub);
+    link.start(CID);
+    (link, dir)
+}
+
+#[tokio::test]
+async fn playlists_tracks_and_playback_of_a_premium_account() {
+    let (ep, mock) = start_mock().await;
+    *mock.product.lock().unwrap() = "premium".into();
+    let hub = Arc::new(Hub::new());
+    let (link, dir) = saved_link(ep, &hub);
+    let rt = tokio::runtime::Handle::current();
+
+    // abonnement lu dès la connexion
+    wait(|| link.premium() == Some(true)).await;
+
+    // liste des playlists : les deux formats de nombre de titres, l'identifiant dangereux est écarté, la plus petite image est gardée
+    link.load_playlists(&rt, false);
+    wait(|| link.playlists().is_some()).await;
+    let lists = link.playlists().unwrap().unwrap();
+    assert_eq!(lists.iter().map(|p| (p.id.as_str(), p.tracks)).collect::<Vec<_>>(), [("PL1", 2), ("PL2", 7)]);
+    assert_eq!(lists[0].image.as_deref(), Some("https://i.scdn.co/small"));
+    assert_eq!(lists[1].image, None);
+    // déjà chargée : pas de nouvelle requête
+    let asked = || mock.seen.lock().unwrap().iter().filter(|r| r.starts_with("GET /v1/me/playlists")).count();
+    let n = asked();
+    link.load_playlists(&rt, false);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(asked(), n);
+
+    // titres : épisodes et titres retirés écartés, artistes réunis, les deux formats d'élément acceptés
+    link.load_tracks(&rt, "PL1", false);
+    wait(|| matches!(link.tracks("PL1"), Some(music_compagnon::spotify_api::TrackList::Ready(_)))).await;
+    let Some(music_compagnon::spotify_api::TrackList::Ready(tr)) = link.tracks("PL1") else { unreachable!() };
+    assert_eq!(tr.iter().map(|t| (t.title.as_str(), t.artist.as_str(), t.duration)).collect::<Vec<_>>(), [("Un", "A, B", 201.0), ("Deux", "C", 100.0)]);
+    // un identifiant qui n'est pas sûr n'envoie aucune requête
+    link.load_tracks(&rt, "../x", false);
+    assert!(link.tracks("../x").is_none());
+    assert!(!mock.seen.lock().unwrap().iter().any(|r| r.contains("..")));
+
+    // lecture à partir d'un titre : aléatoire coupé, puis la playlist comme contexte
+    link.play_playlist(&rt, "PL1", Some("7ouMYWpwJ422jRcDASZB7P"), false);
+    wait(|| mock.seen.lock().unwrap().iter().any(|r| r == "PUT /v1/me/player/play")).await;
+    {
+        let seen = mock.seen.lock().unwrap();
+        let shuffle = seen.iter().position(|r| r == "PUT /v1/me/player/shuffle?state=false").expect("aléatoire coupé");
+        assert!(shuffle < seen.iter().position(|r| r == "PUT /v1/me/player/play").unwrap(), "l'état aléatoire est fixé avant de lancer");
+        let bodies = mock.bodies.lock().unwrap();
+        let play = bodies.iter().find(|b| b.contains("context_uri")).unwrap();
+        assert!(play.contains("spotify:playlist:PL1") && play.contains("spotify:track:7ouMYWpwJ422jRcDASZB7P"), "{play}");
+    }
+    // « Aléatoire » : sans titre de départ
+    link.play_playlist(&rt, "PL1", None, true);
+    wait(|| mock.seen.lock().unwrap().iter().any(|r| r == "PUT /v1/me/player/shuffle?state=true")).await;
+    wait(|| mock.bodies.lock().unwrap().iter().filter(|b| b.contains("context_uri")).count() == 2).await;
+    assert!(!mock.bodies.lock().unwrap().last().unwrap().contains("offset"));
+    // entrées invalides : rien d'envoyé, erreur affichée
+    let before = mock.seen.lock().unwrap().len();
+    link.play_playlist(&rt, "../x", None, false);
+    link.play_playlist(&rt, "PL1", Some("pas-un-id"), false);
+    assert!(link.play_error().is_some());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!mock.seen.lock().unwrap().iter().skip(before).any(|r| r.contains("context") || r.contains("shuffle")));
+    assert_eq!(link.play_error().as_deref(), Some("Playlist ou titre invalide"));
+
+    link.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_free_account_and_missing_permissions_are_reported() {
+    let (ep, mock) = start_mock().await;
+    let hub = Arc::new(Hub::new());
+    let (link, dir) = saved_link(ep, &hub);
+    let rt = tokio::runtime::Handle::current();
+    // Spotify ne dit plus le type d'abonnement : inconnu, l'onglet reste proposé
+    wait(|| hub.view().state.is_some()).await;
+    assert_eq!(link.premium(), None);
+
+    // ancien jeton sans l'autorisation de lire les playlists
+    *mock.lists_reply.lock().unwrap() = Some((403, json!({"error":{"status":403,"message":"Insufficient client scope"}}).to_string()));
+    link.load_playlists(&rt, false);
+    wait(|| link.playlists().is_some()).await;
+    assert!(link.playlists().unwrap().unwrap_err().contains("reconnecte"));
+    // « Actualiser » réessaie (après reconnexion, par exemple)
+    *mock.lists_reply.lock().unwrap() = None;
+    link.load_playlists(&rt, true);
+    wait(|| matches!(link.playlists(), Some(Ok(_)))).await;
+
+    // lancer une lecture avec un compte gratuit : Spotify refuse, le compte est noté comme non Premium
+    *mock.command_reply.lock().unwrap() = (403, json!({"error":{"status":403,"reason":"PREMIUM_REQUIRED"}}).to_string());
+    link.play_playlist(&rt, "PL1", None, false);
+    wait(|| link.premium() == Some(false)).await;
+    assert!(link.play_error().unwrap().contains("Premium"));
+
+    link.stop();
+    let _ = std::fs::remove_dir_all(&dir);
 }

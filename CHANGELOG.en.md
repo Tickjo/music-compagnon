@@ -1,5 +1,11 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.17.1
+- **Spotify**: new “Spotify” tab in the Playlists menu when an account is linked through the official API and is not known to be free. It lists your playlists and their tracks; clicking a track starts the playlist from it on your active Spotify device, and “Shuffle” starts it shuffled.
+- **Spotify**: Spotify no longer reports the Premium plan reliably: while it is unknown the tab stays available, and it disappears if Spotify refuses a command because the account is free.
+- **Spotify**: signing in now asks for permission to read playlists. **If you were already signed in, disconnect and reconnect your Spotify account** (Settings) to grant it; otherwise the tab says so.
+- **Discord voice bot**: the “Your audio files” step is removed (add folders from the Playlists menu, “Local files” tab). Server and channel selection is grouped with the player in a single card.
+
 ## 1.17.0
 - **Global Discord bot**: new “Global bot” option on the “Discord voice bot” page (next to “My own bot”). One hosted bot for everyone: no bot or token to create, you sign in with your Discord account, join a voice channel and click “Start the bot here”.
 - **Global bot**: your music stays on your computer. Each track is converted to Opus and sent to the bot (the next one is prepared ahead). Only your own audio files are streamed, never Deezer, Spotify or YouTube.

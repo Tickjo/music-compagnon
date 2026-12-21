@@ -1,5 +1,11 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.17.1
+- **Spotify** : nouvel onglet « Spotify » dans le menu Playlists quand un compte est relié par l'API officielle et n'est pas connu comme gratuit. Il liste tes playlists et leurs titres ; un clic sur un titre lance la playlist à partir de lui sur ton appareil Spotify actif, et « Aléatoire » la lance en ordre mélangé.
+- **Spotify** : l'abonnement Premium n'est plus renseigné par Spotify de façon fiable : tant qu'il est inconnu, l'onglet reste proposé, et il disparaît si Spotify refuse une commande pour cause d'abonnement gratuit.
+- **Spotify** : la connexion demande maintenant les autorisations de lecture des playlists. **Si tu étais déjà connecté, déconnecte puis reconnecte ton compte Spotify** (Paramètres) pour les accorder ; sinon l'onglet l'indique.
+- **Bot vocal Discord** : l'étape « Tes fichiers audio » est retirée (les dossiers s'ajoutent depuis le menu Playlists, onglet « Fichier local »). Le choix du serveur et du salon est regroupé avec le lecteur dans une seule carte.
+
 ## 1.17.0
 - **Bot Discord global** : nouvelle option « Bot global » sur la page « Bot vocal Discord » (à côté de « Mon propre bot »). Un seul bot hébergé pour tout le monde : plus de bot ni de jeton à créer, tu te connectes avec ton compte Discord, tu te places dans un salon vocal et tu cliques sur « Lancer le bot ici ».
 - **Bot global** : ta musique reste sur ton ordinateur. Chaque titre est converti en Opus puis envoyé au bot (le suivant est préparé à l'avance). Seuls tes propres fichiers audio sont diffusés, jamais Deezer, Spotify ni YouTube.
