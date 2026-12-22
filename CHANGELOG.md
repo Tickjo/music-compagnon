@@ -6,6 +6,7 @@
 - **Fichiers locaux** : régulateur de volume (« Volume égalisé », activé par défaut, à côté du curseur de volume) : chaque morceau est mesuré (norme EBU R128) puis ramené au même niveau, sans saturation. La mesure est faite une seule fois par fichier.
 - **File d'attente** dans le menu Playlists : pour les fichiers locaux (un clic sur un titre à venir y saute) et pour Spotify (affichage seul, Spotify ne permet pas d'y sauter).
 - **Playlists locales** : « Aléatoire » est aussi disponible pour « Fichiers isolés » ; les messages d'erreur ne chevauchent plus les onglets.
+- **Bot global** : quand le bot est retiré du salon pendant l'envoi d'un titre, le message qui l'explique n'est plus remplacé par une erreur.
 
 ## 1.17.1
 - **Spotify** : nouvel onglet « Spotify » dans le menu Playlists quand un compte est relié par l'API officielle et n'est pas connu comme gratuit. Il liste tes playlists et leurs titres ; un clic sur un titre lance la playlist à partir de lui sur ton appareil Spotify actif, et « Aléatoire » la lance en ordre mélangé.

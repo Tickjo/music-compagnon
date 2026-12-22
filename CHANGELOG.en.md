@@ -6,6 +6,7 @@
 - **Local files**: volume leveling (on by default, next to the volume slider): each track is measured (EBU R128) and brought to the same level without clipping. A file is only measured once.
 - **Queue** in the Playlists menu: for local files (click an upcoming track to jump to it) and for Spotify (display only, Spotify does not allow jumping in it).
 - **Local playlists**: Shuffle also works for loose files; error messages no longer overlap the tabs.
+- **Global bot**: when the bot is removed from the channel while a track is being sent, the message explaining it is no longer replaced by an error.
 
 ## 1.17.1
 - **Spotify**: new “Spotify” tab in the Playlists menu when an account is linked through the official API and is not known to be free. It lists your playlists and their tracks; clicking a track starts the playlist from it on your active Spotify device, and “Shuffle” starts it shuffled.

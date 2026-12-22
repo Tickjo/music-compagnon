@@ -159,7 +159,8 @@ fn on_message(i: &Arc<Inner>, v: &Value) {
                 }
             }
             // une commande arrivée après la fin de la session (envoi en cours, état publié…) n'est pas une erreur à montrer
-            let stale = matches!(code, "no_session" | "no_track" | "bad_upload" | "too_many") && lock(&i.view).session.is_none();
+            // (bad_message : des morceaux d'une piste dont l'annonce a été refusée faute de session arrivent encore au serveur)
+            let stale = matches!(code, "no_session" | "no_track" | "bad_upload" | "too_many" | "bad_message") && lock(&i.view).session.is_none();
             if !stale {
                 i.set_message(Some(message));
             }
@@ -326,5 +327,27 @@ pub(super) async fn run(i: Arc<Inner>, generation: u64) {
         }
         tokio::time::sleep(delay).await;
         delay = (delay * 2).min(Duration::from_secs(15));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bot retiré pendant l'envoi d'une piste : les erreurs que provoquent les morceaux restants arrivent APRÈS la fermeture et ne
+    /// doivent pas remplacer l'explication.
+    #[tokio::test]
+    async fn leftovers_of_an_upload_do_not_hide_why_the_session_ended() {
+        let dir = std::env::temp_dir().join(format!("mc-gbconn-{}", crate::config::random_token(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bot = super::super::GlobalBot::new(tokio::runtime::Handle::current(), dir.clone(), crate::audiolib::Library::load(&dir));
+        on_message(&bot.inner, &json!({"t": "closed", "guild": "1", "reason": "kicked"}));
+        let why = bot.view().message.expect("explication");
+        assert!(why.contains("retiré"), "{why}");
+        for code in ["no_session", "bad_message", "bad_message", "bad_upload"] {
+            on_message(&bot.inner, &json!({"t": "error", "code": code}));
+        }
+        assert_eq!(bot.view().message.as_deref(), Some(why.as_str()));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
