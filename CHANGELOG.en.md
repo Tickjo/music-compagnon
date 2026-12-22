@@ -1,5 +1,12 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.18.0
+- **Big lyrics**: smooth scrolling from one line to the next (size, opacity and colour change continuously).
+- **Big lyrics**: a music note is shown during the intro when the lyrics do not start right away, and during instrumental breaks.
+- **Local files**: volume leveling (on by default, next to the volume slider): each track is measured (EBU R128) and brought to the same level without clipping. A file is only measured once.
+- **Queue** in the Playlists menu: for local files (click an upcoming track to jump to it) and for Spotify (display only, Spotify does not allow jumping in it).
+- **Local playlists**: Shuffle also works for loose files; error messages no longer overlap the tabs.
+
 ## 1.17.1
 - **Spotify**: new “Spotify” tab in the Playlists menu when an account is linked through the official API and is not known to be free. It lists your playlists and their tracks; clicking a track starts the playlist from it on your active Spotify device, and “Shuffle” starts it shuffled.
 - **Spotify**: Spotify no longer reports the Premium plan reliably: while it is unknown the tab stays available, and it disappears if Spotify refuses a command because the account is free.

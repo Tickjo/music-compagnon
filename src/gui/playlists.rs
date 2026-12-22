@@ -24,6 +24,9 @@ const LEFT_W: f32 = 158.0;
 const FONT: f32 = 9.0;
 /// Identifiant réservé de la « liste de lecture actuelle » (file d'attente de Deezer).
 const QUEUE_ID: &str = "0";
+/// Entrée « File d'attente » des onglets Spotify (jamais un identifiant de playlist) et Fichier local.
+const SPOTIFY_QUEUE: &str = "__queue";
+const LOCAL_QUEUE: usize = usize::MAX;
 /// Délai avant de redemander une liste restée sans réponse.
 const RETRY: Duration = Duration::from_secs(8);
 const ERROR: Color32 = Color32::from_rgb(0xFF, 0x7B, 0x7B);
@@ -557,7 +560,7 @@ impl Playlists {
         g.text_c(PW - 67.0, 13.0, crate::i18n::ts("Actualiser"), a(MUTED, 1.0));
         refresh |= r.clicked();
         // aléatoire : lance la playlist choisie en ordre mélangé
-        let can_shuffle = st.spotify_sel.is_some();
+        let can_shuffle = st.spotify_sel.as_deref().is_some_and(|i| i != SPOTIFY_QUEUE);
         let r = hit(ui, "shuffle", PW - 186.0, 8.0, 80.0, 18.0);
         g.rrect(PW - 186.0, 8.0, 80.0, 18.0, 9.0, if can_shuffle { if r.hovered() { a(pal.accent_hi, 1.0) } else { a(pal.accent, 1.0) } } else { a(pal.panel_hi, 0.5) });
         let ink = if can_shuffle { a(pal.on_accent, 1.0) } else { a(MUTED, 0.5) };
@@ -566,8 +569,10 @@ impl Playlists {
         shuffle |= can_shuffle && r.clicked();
         if refresh {
             self.mgr.spotify_load_playlists(true);
-            if let Some(sel) = &st.spotify_sel {
-                self.mgr.spotify_load_tracks(sel, true);
+            match st.spotify_sel.as_deref() {
+                Some(SPOTIFY_QUEUE) => self.mgr.spotify_load_queue(true),
+                Some(sel) => self.mgr.spotify_load_tracks(sel, true),
+                None => {}
             }
         }
 
@@ -578,16 +583,27 @@ impl Playlists {
         match &lists {
             None => draw_loading(g, ui, lx, list_top, LEFT_W, list_top, list_bot, None, pal.accent),
             Some(Err(e)) => draw_loading(g, ui, lx, list_top, LEFT_W, list_top, list_bot, Some(&crate::i18n::tr(e)), pal.accent),
-            Some(Ok(list)) if list.is_empty() => g.text_c(lx + LEFT_W / 2.0, list_top + 30.0, crate::i18n::ts("Aucune playlist"), a(MUTED, 1.0)),
             Some(Ok(list)) => {
+                // la file d'attente en tête, puis les playlists
+                let total = list.len() + 1;
                 if wheel != 0.0 && pointer.is_some_and(|p| g.r(lx, list_top, LEFT_W, list_h).contains(p)) {
                     st.pl_scroll -= wheel / (ROW_PL * k);
                 }
-                st.pl_scroll = st.pl_scroll.clamp(0.0, list.len().saturating_sub(rows) as f32);
+                st.pl_scroll = st.pl_scroll.clamp(0.0, total.saturating_sub(rows) as f32);
                 let first = st.pl_scroll.floor() as usize;
                 for i in 0..rows {
-                    let Some(p) = list.get(first + i) else { break };
                     let ry = list_top + 2.0 + i as f32 * ROW_PL;
+                    if first + i == 0 {
+                        let r = hit(ui, "queue", lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0);
+                        queue_row(g, lx, ry, st.spotify_sel.as_deref() == Some(SPOTIFY_QUEUE), r.hovered());
+                        if r.clicked() {
+                            st.spotify_sel = Some(SPOTIFY_QUEUE.to_string());
+                            st.tr_scroll = 0.0;
+                            self.mgr.spotify_load_queue(true);
+                        }
+                        continue;
+                    }
+                    let Some(p) = list.get(first + i - 1) else { break };
                     let r = hit(ui, &format!("pl{i}"), lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0);
                     if st.spotify_sel.as_deref() == Some(p.id.as_str()) {
                         g.rrect(lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0, 4.0, a(accent, 0.35));
@@ -603,7 +619,7 @@ impl Playlists {
                         st.tr_scroll = 0.0;
                     }
                 }
-                scrollbar(g, lx + LEFT_W - 3.0, list_top + 2.0, list_h - 4.0, first, list.len(), rows);
+                scrollbar(g, lx + LEFT_W - 3.0, list_top + 2.0, list_h - 4.0, first, total, rows);
             }
         }
 
@@ -614,11 +630,20 @@ impl Playlists {
         match st.spotify_sel.clone() {
             None => g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, crate::i18n::ts("Choisis une playlist"), a(MUTED, 1.0)),
             Some(sel) => {
-                self.mgr.spotify_load_tracks(&sel, false);
-                match link.tracks(&sel) {
+                let queue = sel == SPOTIFY_QUEUE;
+                let content = if queue {
+                    self.mgr.spotify_load_queue(false);
+                    // la file avance toute seule : on revient la demander tant qu'elle est affichée
+                    ctx.request_repaint_after(std::time::Duration::from_secs(2));
+                    link.queue()
+                } else {
+                    self.mgr.spotify_load_tracks(&sel, false);
+                    link.tracks(&sel)
+                };
+                match content {
                     None | Some(crate::spotify_api::TrackList::Loading) => draw_loading(g, ui, rx, list_top, rw, list_top, list_bot, None, pal.accent),
                     Some(crate::spotify_api::TrackList::Failed(e)) => draw_loading(g, ui, rx, list_top, rw, list_top, list_bot, Some(&crate::i18n::tr(&e)), pal.accent),
-                    Some(crate::spotify_api::TrackList::Ready(items)) if items.is_empty() => g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, crate::i18n::ts("Cette playlist est vide"), a(MUTED, 1.0)),
+                    Some(crate::spotify_api::TrackList::Ready(items)) if items.is_empty() => g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, if queue { crate::i18n::ts("La file d'attente est vide") } else { crate::i18n::ts("Cette playlist est vide") }, a(MUTED, 1.0)),
                     Some(crate::spotify_api::TrackList::Ready(items)) => {
                         let now = self.mgr.hub.view().state.clone();
                         let rows = (list_h / ROW_TR).floor().max(1.0) as usize;
@@ -632,7 +657,7 @@ impl Playlists {
                             let Some(t) = items.get(first + i) else { break };
                             let ry = list_top + 2.0 + i as f32 * ROW_TR;
                             let r = hit(ui, &format!("tr{i}"), rx + 2.0, ry, rw - 10.0, ROW_TR - 2.0);
-                            let playing = is_current(now.as_ref(), &json!({"title": t.title, "artist": t.artist}));
+                            let playing = !queue && is_current(now.as_ref(), &json!({"title": t.title, "artist": t.artist}));
                             if playing {
                                 g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, a(accent, 0.30));
                             } else if r.hovered() {
@@ -644,7 +669,8 @@ impl Playlists {
                             g.text(rx + 30.0, ry + 2.0, &g.fit(&t.title, text_w), if playing { a(pal.accent_hi, 1.0) } else { a(TEXT, 1.0) });
                             g.text(rx + 30.0, ry + 12.0, &g.fit(&t.artist, text_w), a(MUTED, 1.0));
                             g.text(rx + rw - 14.0 - g.width(&dur), ry + 7.0, &dur, a(MUTED, 1.0));
-                            if r.clicked() {
+                            // file d'attente : affichage seul (Spotify ne permet pas d'y sauter)
+                            if r.clicked() && !queue {
                                 play = Some(t.id.clone());
                             }
                         }
@@ -656,7 +682,7 @@ impl Playlists {
                 }
             }
         }
-        if shuffle && let Some(sel) = st.spotify_sel.clone() {
+        if shuffle && let Some(sel) = st.spotify_sel.clone().filter(|s| s != SPOTIFY_QUEUE) {
             self.mgr.spotify_play_playlist(&sel, None, true);
         }
         // erreur de lancement (aucun appareil actif, Premium requis…) : en bas de la colonne des titres
@@ -685,18 +711,13 @@ impl Playlists {
         let mut shuffle = false;
 
         // aléatoire : lance la playlist choisie en ordre mélangé
-        let can_shuffle = st.local_sel.is_some_and(|i| lists.get(i).is_some_and(|p| p.tracks > 0 && !p.missing));
+        let can_shuffle = st.local_sel.is_some_and(|i| lists.get(i).is_some_and(|p| p.tracks > 0 && !p.missing) || (i == self.mgr.library.files_index() && self.mgr.library.single_files() > 0));
         let r = hit(ui, "shuffle", PW - 186.0, 8.0, 80.0, 18.0);
         g.rrect(PW - 186.0, 8.0, 80.0, 18.0, 9.0, if can_shuffle { if r.hovered() { a(pal.accent_hi, 1.0) } else { a(pal.accent, 1.0) } } else { a(pal.panel_hi, 0.5) });
         let ink = if can_shuffle { a(pal.on_accent, 1.0) } else { a(MUTED, 0.5) };
         g.icon(&ctx, super::icons::Icon::Shuffle, PW - 180.0, 10.0, 14.0, ink);
         g.text_c(PW - 133.0, 13.0, crate::i18n::ts("Aléatoire"), ink);
         shuffle |= can_shuffle && r.clicked();
-        if let Some(e) = lv.error.clone().or_else(|| self.adder.error()) {
-            let t = g.fit(&crate::i18n::tr(&e), PW - 360.0);
-            g.text(200.0, 13.0, &t, ERROR);
-        }
-
         // dossiers déposés sur la fenêtre
         let dropped: Vec<String> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_string_lossy().into_owned()).collect());
         self.adder.add_paths(&self.mgr.library, &ctx, dropped);
@@ -711,6 +732,10 @@ impl Playlists {
         if files > 0 {
             entries.push((self.mgr.library.files_index(), crate::i18n::ts("Fichiers isolés").to_string(), files, false));
         }
+        // la file d'attente du lecteur en tête (pas pour le bot vocal, qui a la sienne)
+        if !bot && !entries.is_empty() {
+            entries.insert(0, (LOCAL_QUEUE, String::new(), 0, false));
+        }
         if entries.is_empty() {
             g.text_c(lx + LEFT_W / 2.0, list_top + 30.0, crate::i18n::ts("Aucun dossier"), a(MUTED, 1.0));
             g.text_c(lx + LEFT_W / 2.0, list_top + 44.0, crate::i18n::ts("Clique sur « + Dossier » ou glisses-en un ici"), a(MUTED, 1.0));
@@ -724,6 +749,14 @@ impl Playlists {
                 let Some((idx, name, count, missing)) = entries.get(first + i) else { break };
                 let ry = list_top + 2.0 + i as f32 * ROW_PL;
                 let r = hit(ui, &format!("pl{i}"), lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0);
+                if *idx == LOCAL_QUEUE {
+                    queue_row(g, lx, ry, st.local_sel == Some(LOCAL_QUEUE), r.hovered());
+                    if r.clicked() {
+                        st.local_sel = Some(LOCAL_QUEUE);
+                        st.tr_scroll = 0.0;
+                    }
+                    continue;
+                }
                 if st.local_sel == Some(*idx) {
                     g.rrect(lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0, 4.0, a(accent, 0.35));
                 } else if r.hovered() {
@@ -784,6 +817,44 @@ impl Playlists {
         g.rrect(rx, list_top, rw, list_h, 6.0, panel);
         match st.local_sel {
             None => g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, crate::i18n::ts("Choisis une playlist"), a(MUTED, 1.0)),
+            Some(LOCAL_QUEUE) if !bot => {
+                // le titre en cours, puis les suivants ; un clic sur un titre à venir y saute
+                let mut items: Vec<(String, String)> = Vec::new();
+                if !lv.title.is_empty() {
+                    items.push((lv.title.clone(), lv.artist.clone()));
+                }
+                let head = items.len();
+                items.extend(lv.upcoming.iter().cloned());
+                if items.is_empty() {
+                    g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, crate::i18n::ts("La file d'attente est vide"), a(MUTED, 1.0));
+                } else {
+                    let rows = (list_h / ROW_TR).floor().max(1.0) as usize;
+                    if wheel != 0.0 && pointer.is_some_and(|p| g.r(rx, list_top, rw, list_h).contains(p)) {
+                        st.tr_scroll -= wheel / (ROW_TR * k);
+                    }
+                    st.tr_scroll = st.tr_scroll.clamp(0.0, items.len().saturating_sub(rows) as f32);
+                    let first = st.tr_scroll.floor() as usize;
+                    for i in 0..rows {
+                        let Some((title, artist)) = items.get(first + i) else { break };
+                        let ry = list_top + 2.0 + i as f32 * ROW_TR;
+                        let r = hit(ui, &format!("tr{i}"), rx + 2.0, ry, rw - 10.0, ROW_TR - 2.0);
+                        let current = first + i < head;
+                        if current {
+                            g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, a(accent, 0.30));
+                        } else if r.hovered() {
+                            g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, Color32::from_white_alpha(0x30));
+                        }
+                        g.rrect(rx + 5.0, ry + 1.0, 20.0, 20.0, 3.0, a(pal.panel_hi, 1.0));
+                        g.note(rx + 15.0, ry + 11.0, 8.0, a(if current { pal.accent_hi } else { MUTED }, 1.0));
+                        g.text(rx + 30.0, ry + 2.0, &g.fit(title, rw - 44.0), if current { a(pal.accent_hi, 1.0) } else { a(TEXT, 1.0) });
+                        g.text(rx + 30.0, ry + 12.0, &g.fit(artist, rw - 44.0), a(MUTED, 1.0));
+                        if r.clicked() && !current {
+                            self.mgr.local.jump(first + i + 1 - head);
+                        }
+                    }
+                    scrollbar(g, rx + rw - 5.0, list_top + 2.0, list_h - 4.0, first, items.len(), rows);
+                }
+            }
             Some(sel) => {
                 let tracks = self.mgr.library.tracks(sel);
                 if tracks.is_empty() {
@@ -823,7 +894,12 @@ impl Playlists {
                 }
             }
         }
-        if shuffle && let Some(sel) = st.local_sel {
+        // erreur de lecture ou d'ajout : en bas de la colonne des titres (l'en-tête est occupé par les onglets)
+        if let Some(e) = lv.error.clone().or_else(|| self.adder.error()) {
+            g.rrect(rx + 4.0, list_bot - 18.0, rw - 8.0, 14.0, 4.0, a(pal.bg, 0.9));
+            g.text(rx + 8.0, list_bot - 16.0, &g.fit(&crate::i18n::tr(&e), rw - 16.0), ERROR);
+        }
+        if shuffle && let Some(sel) = st.local_sel.filter(|s| *s != LOCAL_QUEUE) {
             self.start_local(sel, 0, true, local_on, bot);
         }
         false
@@ -869,6 +945,19 @@ fn is_current(now: Option<&Value>, t: &Value) -> bool {
     let artist = n.get("artist").and_then(Value::as_str).unwrap_or("").to_lowercase();
     let ta = s(t, "artist").to_lowercase();
     artist.is_empty() || ta.is_empty() || artist.contains(ta.split(',').next().unwrap_or("").trim())
+}
+
+/// Ligne « File d'attente » en tête d'une liste de playlists.
+fn queue_row(g: &G, lx: f32, ry: f32, selected: bool, hovered: bool) {
+    let pal = theme::get();
+    if selected {
+        g.rrect(lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0, 4.0, a(pal.accent, 0.35));
+    } else if hovered {
+        g.rrect(lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0, 4.0, Color32::from_white_alpha(0x30));
+    }
+    g.rrect(lx + 5.0, ry + 1.0, 22.0, 22.0, 3.0, a(pal.panel_hi, 1.0));
+    g.note(lx + 16.0, ry + 12.0, 9.0, a(pal.accent, 1.0));
+    g.text(lx + 32.0, ry + 8.0, crate::i18n::ts("File d'attente"), a(TEXT, 1.0));
 }
 
 fn draw_cover(g: &G, ctx: &egui::Context, covers: &CoverSet, url: Option<&str>, x: f32, y: f32, size: f32) {

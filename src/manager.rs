@@ -564,6 +564,10 @@ impl Manager {
         self.spotify.load_tracks(&self.rt, id, force);
     }
 
+    pub fn spotify_load_queue(&self, force: bool) {
+        self.spotify.load_queue(&self.rt, force);
+    }
+
     /// Lance une playlist Spotify (à partir d'un titre, ou en aléatoire).
     pub fn spotify_play_playlist(&self, playlist: &str, track: Option<&str>, shuffle: bool) {
         self.spotify.play_playlist(&self.rt, playlist, track, shuffle);

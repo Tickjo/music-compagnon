@@ -491,6 +491,8 @@ impl Link {
         }
         self.stop();
         forget_tokens(&self.dir);
+        // ce qui venait de ce compte ne doit pas rester affiché pour le suivant
+        *self.lib() = Lib::default();
         self.set_status(LinkStatus::Off);
     }
 
@@ -738,7 +740,13 @@ struct Lib {
     loading: bool,
     tracks: std::collections::HashMap<String, TrackList>,
     error: Option<String>,
+    queue: Option<TrackList>,
+    queue_at: Option<std::time::Instant>,
+    queue_loading: bool,
 }
+
+/// La file d'attente change avec la lecture : on la redemande après ce délai quand elle est affichée.
+const QUEUE_FRESH: Duration = Duration::from_secs(5);
 
 const PAGE_PLAYLISTS: usize = 50;
 const PAGE_ITEMS: usize = 100;
@@ -770,6 +778,16 @@ pub fn parse_playlists(v: &Value) -> Vec<Playlist> {
 pub fn parse_items(v: &Value) -> Vec<SpTrack> {
     v.get("items").and_then(Value::as_array).into_iter().flatten().filter_map(|it| {
         let t = it.get("item").filter(|t| !t.is_null()).or_else(|| it.get("track"))?;
+        parse_track(t)
+    }).collect()
+}
+
+/// Les titres à venir de `GET /v1/me/player/queue`.
+pub fn parse_queue(v: &Value) -> Vec<SpTrack> {
+    v.get("queue").and_then(Value::as_array).into_iter().flatten().filter_map(parse_track).collect()
+}
+
+fn parse_track(t: &Value) -> Option<SpTrack> {
         if t.get("type").and_then(Value::as_str) != Some("track") {
             return None;
         }
@@ -778,7 +796,6 @@ pub fn parse_items(v: &Value) -> Vec<SpTrack> {
         let artist = t.get("artists").and_then(Value::as_array).into_iter().flatten().filter_map(|a| a.get("name")?.as_str()).take(4).collect::<Vec<_>>().join(", ");
         let duration = t.get("duration_ms").and_then(Value::as_f64).filter(|d| d.is_finite()).unwrap_or(0.0).clamp(0.0, 86_400_000.0) / 1000.0;
         Some(SpTrack { id, title, artist, duration, image: t.get("album").and_then(small_image) })
-    }).collect()
 }
 
 /// Corps de la requête qui lance une playlist (à partir d'un titre si on en donne un).
@@ -936,6 +953,41 @@ impl Link {
                 Ok(()) => TrackList::Ready(all),
                 Err(e) if all.is_empty() => TrackList::Failed(e),
                 Err(_) => TrackList::Ready(all),
+            });
+        });
+    }
+
+    pub fn queue(&self) -> Option<TrackList> {
+        self.lib().queue.clone()
+    }
+
+    /// Charge la file d'attente (lecture seule : l'API ne permet ni d'y sauter ni de la réordonner). La liste affichée reste en
+    /// place pendant qu'on la rafraîchit.
+    pub fn load_queue(self: &Arc<Self>, rt: &tokio::runtime::Handle, force: bool) {
+        {
+            let mut l = self.lib();
+            if l.queue_loading || (!force && l.queue_at.is_some_and(|t| t.elapsed() < QUEUE_FRESH)) {
+                return;
+            }
+            l.queue_loading = true;
+            if l.queue.is_none() {
+                l.queue = Some(TrackList::Loading);
+            }
+        }
+        let (me, cid) = (self.clone(), self.client_id_now());
+        rt.spawn(async move {
+            let result = match me.api(&cid, "GET", "/v1/me/player/queue").await {
+                Ok((200, body)) => Ok(parse_queue(&serde_json::from_str(&body).unwrap_or(Value::Null))),
+                Ok((204, _)) => Ok(Vec::new()),
+                Ok((s, body)) => Err(describe_failure(s, &body)),
+                Err(e) => Err(e),
+            };
+            let mut l = me.lib();
+            l.queue_loading = false;
+            l.queue_at = Some(std::time::Instant::now());
+            l.queue = Some(match result {
+                Ok(v) => TrackList::Ready(v),
+                Err(e) => TrackList::Failed(e),
             });
         });
     }

@@ -135,6 +135,26 @@ impl Queue {
         self.current()
     }
 
+    /// Les titres qui viennent après le titre en cours, dans l'ordre de lecture (au plus `max`). Quand toute la file se répète,
+    /// le début suit la fin (en aléatoire, le prochain tour sera mélangé de nouveau : seul le tour en cours est annoncé).
+    pub fn upcoming(&self, max: usize) -> Vec<&Entry> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+        let after = self.order.len() - self.pos - 1;
+        let wrap = if self.repeat == Repeat::All && !self.shuffle { self.pos } else { 0 };
+        (1..=after + wrap).take(max).map(|d| &self.tracks[self.order[(self.pos + d) % self.order.len()]]).collect()
+    }
+
+    /// Saute au titre qui vient `offset` places après le titre en cours (1 = le suivant), dans l'ordre de `upcoming`.
+    pub fn jump(&mut self, offset: usize) -> Option<&Entry> {
+        if offset == 0 || offset > self.upcoming(usize::MAX).len() {
+            return None;
+        }
+        self.pos = (self.pos + offset) % self.order.len();
+        self.current()
+    }
+
     /// Active / désactive l'aléatoire sans changer le titre en cours.
     pub fn set_shuffle(&mut self, on: bool) {
         if on == self.shuffle || self.is_empty() {
@@ -177,6 +197,31 @@ mod tests {
     }
     fn name(q: &Queue) -> String {
         q.current().map(|e| e.title.clone()).unwrap_or_default()
+    }
+
+    fn titles(v: Vec<&Entry>) -> Vec<String> {
+        v.iter().map(|e| e.title.clone()).collect()
+    }
+
+    #[test]
+    fn upcoming_lists_what_plays_next_and_jump_goes_there() {
+        let mut q = Queue::new(entries(4), 1, false, Repeat::Off);
+        assert_eq!(titles(q.upcoming(10)), ["t2", "t3"]);
+        assert_eq!(titles(q.upcoming(1)), ["t2"]);
+        q.set_repeat(Repeat::All);
+        assert_eq!(titles(q.upcoming(10)), ["t2", "t3", "t0"]);
+        assert!(q.jump(0).is_none() && q.jump(4).is_none());
+        assert_eq!(q.jump(3).map(|e| e.title.clone()), Some("t0".into()));
+        assert_eq!(name(&q), "t0");
+        // en aléatoire : la liste annoncée est exactement ce qui sera joué
+        let mut q = Queue::new(entries(6), 0, true, Repeat::Off);
+        let announced = titles(q.upcoming(10));
+        assert_eq!(announced.len(), 5);
+        for want in announced {
+            assert_eq!(q.next(true).map(|e| e.title.clone()), Some(want));
+        }
+        assert!(q.upcoming(10).is_empty());
+        assert!(Queue::new(Vec::new(), 0, false, Repeat::All).upcoming(3).is_empty());
     }
 
     #[test]

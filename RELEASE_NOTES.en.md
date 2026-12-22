@@ -1,1 +1,1 @@
-New Spotify tab in the Playlists menu (account linked through the official API): your playlists, click a track to start it, and shuffle. If you were already signed in to Spotify, reconnect your account in Settings to grant playlist access. On the Discord voice bot page, the audio files step is removed and the server, channel and player are grouped together.
+Big lyrics with smooth scrolling and a music note during parts without lyrics. Local files: volume leveling between tracks. Queue in the Playlists menu (local files and Spotify).

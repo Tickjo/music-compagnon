@@ -3,7 +3,7 @@ members = ["relay", "bot"]
 
 [package]
 name = "music-compagnon"
-version = "1.17.1"
+version = "1.18.0"
 edition = "2024"
 
 [dependencies]
@@ -28,6 +28,8 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 songbird = { version = "0.6.1", default-features = false, features = ["driver", "gateway", "serenity", "rustls", "tungstenite", "builtin-queue"] }
 serenity = { version = "0.12.5", default-features = false, features = ["client", "gateway", "rustls_backend", "model", "cache", "voice"] }
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "flac", "ogg", "vorbis", "wav", "aac", "isomp4", "alac", "pcm"] }
+# Régulateur de volume des fichiers locaux : mesure de l'intensité sonore (EBU R128), Rust pur
+ebur128 = "0.1"
 base64 = "0.22"
 
 # Protocole et règles de validation partagés avec le serveur relais « Écouter avec des amis »

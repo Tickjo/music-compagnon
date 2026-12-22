@@ -853,12 +853,20 @@ impl GuiApp {
                 }
                 if let Some(vol) = volume {
                     let mut v = vol as f32;
+                    let is_local = st.get("provider").and_then(|v| v.as_str()) == Some("local");
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(crate::i18n::tr("Volume")).color(TEXT_DIM));
                         if ui.add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(false)).drag_stopped()
                             && let Err(e) = self.mgr.hub.command_from_gui(serde_json::json!({ "action": "volume", "value": v })) {
                                 self.notice = Some((crate::i18n::tr(&format!("Commande impossible : {e}")), true));
                             }
+                        // fichiers locaux : tous les morceaux au même niveau sonore, comme sur les plateformes de streaming
+                        if is_local {
+                            let mut on = self.mgr.local.view().settings.normalize;
+                            if ui.checkbox(&mut on, crate::i18n::tr("Volume égalisé")).on_hover_text(crate::i18n::tr("Met tous les morceaux au même niveau : aucun n'est beaucoup plus fort qu'un autre")).changed() {
+                                self.mgr.local.set_normalize(on);
+                            }
+                        }
                     });
                 }
             });

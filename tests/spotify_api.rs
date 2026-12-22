@@ -66,6 +66,11 @@ async fn start_mock() -> (Endpoints, Arc<Mock>) {
                         {"id":"PL1","name":"Ma playlist","items":{"total":2},"images":[{"url":"https://i.scdn.co/big"},{"url":"https://i.scdn.co/small"}]},
                         {"id":"PL2","name":"Ancien format","tracks":{"total":7},"images":[]},
                         {"id":"../evil","name":"Refusée","items":{"total":1}}]}).to_string()))
+                } else if path == "/v1/me/player/queue" {
+                    (200, json!({"currently_playing":{"type":"track","id":"4uLU6hMCjMI75M1A2tKUQC","name":"En cours"},"queue":[
+                        {"type":"track","id":"7ouMYWpwJ422jRcDASZB7P","name":"Suivant","duration_ms":61000,"artists":[{"name":"C"}],"album":{"images":[]}},
+                        {"type":"episode","id":"4uLU6hMCjMI75M1A2tKUQD","name":"Épisode"},
+                        null]}).to_string())
                 } else if path.starts_with("/v1/playlists/PL1/items") {
                     (200, json!({"items":[
                         {"item":{"type":"track","id":"4uLU6hMCjMI75M1A2tKUQC","name":"Un","duration_ms":201000,"artists":[{"name":"A"},{"name":"B"}],"album":{"images":[{"url":"https://i.scdn.co/c1"}]}}},
@@ -310,6 +315,19 @@ async fn playlists_tracks_and_playback_of_a_premium_account() {
     link.load_tracks(&rt, "../x", false);
     assert!(link.tracks("../x").is_none());
     assert!(!mock.seen.lock().unwrap().iter().any(|r| r.contains("..")));
+
+    // file d'attente : les titres à venir (les épisodes sont écartés), redemandée seulement après quelques secondes
+    link.load_queue(&rt, false);
+    wait(|| matches!(link.queue(), Some(music_compagnon::spotify_api::TrackList::Ready(_)))).await;
+    let Some(music_compagnon::spotify_api::TrackList::Ready(q)) = link.queue() else { unreachable!() };
+    assert_eq!(q.iter().map(|t| (t.title.as_str(), t.artist.as_str(), t.duration)).collect::<Vec<_>>(), [("Suivant", "C", 61.0)]);
+    let queue_asks = || mock.seen.lock().unwrap().iter().filter(|r| r.starts_with("GET /v1/me/player/queue")).count();
+    let n = queue_asks();
+    link.load_queue(&rt, false);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(queue_asks(), n);
+    link.load_queue(&rt, true);
+    wait(|| queue_asks() == n + 1).await;
 
     // lecture à partir d'un titre : aléatoire coupé, puis la playlist comme contexte
     link.play_playlist(&rt, "PL1", Some("7ouMYWpwJ422jRcDASZB7P"), false);

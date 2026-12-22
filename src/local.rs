@@ -9,6 +9,7 @@ use crate::audiolib::{self, Library, PlaylistInfo};
 use crate::state::Hub;
 use crate::voice::queue::{Entry, Queue, Repeat};
 use crate::LockExt;
+use crate::loudness::{Loudness, db_to_linear};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -28,11 +29,13 @@ pub struct LocalSettings {
     pub volume: f32,
     pub shuffle: bool,
     pub repeat: Repeat,
+    /// Régulateur de volume : ramène tous les morceaux au même niveau sonore.
+    pub normalize: bool,
 }
 
 impl Default for LocalSettings {
     fn default() -> Self {
-        Self { volume: 0.7, shuffle: false, repeat: Repeat::Off }
+        Self { volume: 0.7, shuffle: false, repeat: Repeat::Off, normalize: true }
     }
 }
 
@@ -197,6 +200,8 @@ pub struct LocalView {
     pub error: Option<String>,
     pub playlists: Vec<PlaylistInfo>,
     pub single_files: usize,
+    /// Les prochains titres de la file (titre, artiste), dans l'ordre de lecture.
+    pub upcoming: Vec<(String, String)>,
 }
 
 enum Cmd {
@@ -210,6 +215,9 @@ enum Cmd {
     Seek(f64),
     Volume(f32),
     SetShuffle(bool),
+    SetNormalize(bool),
+    /// Saute au n-ième titre à venir (1 = le suivant).
+    Jump(usize),
     SetRepeat(Repeat),
     Stop,
     /// Republie l'état tout de suite (le hub vient d'être branché).
@@ -225,6 +233,7 @@ fn online_cover_lookup() -> CoverLookup {
 }
 
 struct Shared {
+    loudness: Arc<Loudness>,
     hub: Arc<Hub>,
     /// Pochette trouvée en ligne pour le titre en cours : (artiste, titre, adresse). Republiée à chaque envoi d'état, sinon
     /// le battement régulier du lecteur effacerait la pochette que le hub vient de recevoir.
@@ -270,7 +279,7 @@ impl Local {
     /// `make_output` est appelé dans le thread du lecteur (la sortie son n'a pas à être `Send`).
     pub fn with_output(hub: Arc<Hub>, lyrics: Arc<crate::lyrics::Store>, library: Arc<Library>, dir: PathBuf, rt: tokio::runtime::Handle, make_output: impl FnOnce() -> Box<dyn Output> + Send + 'static) -> Arc<Local> {
         let settings = load_settings(&dir);
-        let shared = Arc::new(Shared { hub, web_cover: Mutex::new(Default::default()), cover_lookup: Mutex::new(online_cover_lookup()), lyrics, library, dir, rt, view: Mutex::new(LocalView { settings, ..Default::default() }), on_change: Mutex::new(None) });
+        let shared = Arc::new(Shared { loudness: Loudness::new(&dir), hub, web_cover: Mutex::new(Default::default()), cover_lookup: Mutex::new(online_cover_lookup()), lyrics, library, dir, rt, view: Mutex::new(LocalView { settings, ..Default::default() }), on_change: Mutex::new(None) });
         let (tx, rx) = channel();
         let sh = shared.clone();
         std::thread::Builder::new().name("local-player".into()).spawn(move || run(rx, sh, make_output())).expect("thread du lecteur");
@@ -392,6 +401,12 @@ impl Local {
     pub fn set_repeat(&self, r: Repeat) {
         self.send(Cmd::SetRepeat(r));
     }
+    pub fn set_normalize(&self, on: bool) {
+        self.send(Cmd::SetNormalize(on));
+    }
+    pub fn jump(&self, offset: usize) {
+        self.send(Cmd::Jump(offset));
+    }
     /// Tests : remplace la recherche de pochette en ligne (jamais de vrai réseau dans les tests).
     pub fn set_cover_lookup(&self, f: CoverLookup) {
         *self.shared.cover_lookup.relock() = f;
@@ -412,13 +427,41 @@ pub fn random_start(n: usize) -> usize {
 
 const HEARTBEAT: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_millis(250);
+/// Temps laissé à la mesure d'un fichier jamais analysé avant de commencer à le jouer (le titre suivant est mesuré d'avance).
+const ANALYSIS_WAIT: Duration = Duration::from_millis(1500);
+/// Si la mesure arrive après le début : correction par petits pas, sans saut audible.
+const RAMP_DB: f64 = 1.5;
+const UPCOMING: usize = 100;
+
+/// Correction de niveau du titre en cours.
+#[derive(Default)]
+struct Level {
+    applied: f64,
+    target: f64,
+    /// La mesure n'est pas encore prête.
+    pending: bool,
+}
+
+impl Level {
+    fn output(&self, settings: &LocalSettings) -> f32 {
+        gain(settings.volume) * if settings.normalize { db_to_linear(self.applied) } else { 1.0 }
+    }
+
+    /// Avance d'un cran vers la correction voulue ; vrai si elle a changé.
+    fn step(&mut self) -> bool {
+        let d = (self.target - self.applied).clamp(-RAMP_DB, RAMP_DB);
+        self.applied += d;
+        d != 0.0
+    }
+}
 
 fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
     let mut queue: Option<Queue> = None;
     let mut cur: Option<Current> = None;
     let mut playing = false;
     let mut settings = sh.view.relock().settings.clone();
-    out.set_volume(gain(settings.volume));
+    let mut level = Level::default();
+    out.set_volume(level.output(&settings));
     let mut last_pub = Instant::now();
 
     // publie l'état courant dans le hub et dans la vue de l'interface
@@ -442,6 +485,7 @@ fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
             }
             v.queue_len = queue.as_ref().map_or(0, |q| q.len());
             v.queue_number = queue.as_ref().map_or(0, |q| q.number());
+            v.upcoming = queue.as_ref().map_or_else(Vec::new, |q| q.upcoming(UPCOMING).into_iter().map(|e| (e.title.clone(), e.artist.clone())).collect());
             if let Some(n) = name {
                 v.playlist = n.to_string();
             }
@@ -459,14 +503,21 @@ fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
     };
 
     // charge l'entrée courante de la file ; saute les fichiers illisibles
-    let start_current = |out: &mut Box<dyn Output>, queue: &mut Option<Queue>, cur: &mut Option<Current>, playing: &mut bool| -> Result<(), String> {
+    let start_current = |out: &mut Box<dyn Output>, queue: &mut Option<Queue>, cur: &mut Option<Current>, playing: &mut bool, level: &mut Level, settings: &LocalSettings| -> Result<(), String> {
         let mut last_err = String::new();
         for _ in 0..queue.as_ref().map_or(0, |q| q.len()).max(1) {
             let Some(entry) = queue.as_ref().and_then(|q| q.current()).cloned() else { break };
+            // niveau du morceau réglé AVANT qu'il ne démarre
+            let known = if settings.normalize { sh.loudness.gain_within(&entry.path, ANALYSIS_WAIT) } else { None };
+            *level = Level { applied: known.unwrap_or(0.0), target: known.unwrap_or(0.0), pending: settings.normalize && known.is_none() };
+            out.set_volume(level.output(settings));
             match out.load(&entry.path, 0.0, false) {
                 Ok(()) => {
                     *cur = Some(describe(&sh, entry));
                     *playing = true;
+                    if settings.normalize && let Some(next) = queue.as_ref().and_then(|q| q.upcoming(1).first().copied()) {
+                        sh.loudness.prefetch(&next.path);
+                    }
                     return Ok(());
                 }
                 Err(e) => {
@@ -506,7 +557,7 @@ fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
                 } else {
                     queue = Some(Queue::new(entries, start, settings.shuffle, settings.repeat));
                     name = Some(n);
-                    if let Err(e) = start_current(&mut out, &mut queue, &mut cur, &mut playing) {
+                    if let Err(e) = start_current(&mut out, &mut queue, &mut cur, &mut playing, &mut level, &settings) {
                         error = Some(e);
                     }
                 }
@@ -538,7 +589,7 @@ fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
                 let q = queue.as_mut().unwrap();
                 let moved = if matches!(c, Cmd::Next) { q.next(false).is_some() } else { q.previous().is_some() };
                 if moved {
-                    if let Err(e) = start_current(&mut out, &mut queue, &mut cur, &mut playing) {
+                    if let Err(e) = start_current(&mut out, &mut queue, &mut cur, &mut playing, &mut level, &settings) {
                         error = Some(e);
                     }
                 } else {
@@ -560,7 +611,7 @@ fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
             }
             Ok(Cmd::Volume(v)) => {
                 settings.volume = v.clamp(0.0, 1.0);
-                out.set_volume(gain(settings.volume));
+                out.set_volume(level.output(&settings));
                 save_settings(&sh.dir, &settings);
                 changed = true;
             }
@@ -579,6 +630,21 @@ fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
                 }
                 save_settings(&sh.dir, &settings);
                 changed = true;
+            }
+            Ok(Cmd::SetNormalize(on)) => {
+                settings.normalize = on;
+                save_settings(&sh.dir, &settings);
+                level = Level { pending: on && cur.is_some(), ..Level::default() };
+                out.set_volume(level.output(&settings));
+                changed = true;
+            }
+            Ok(Cmd::Jump(offset)) => {
+                if queue.as_mut().and_then(|q| q.jump(offset)).is_some() {
+                    if let Err(e) = start_current(&mut out, &mut queue, &mut cur, &mut playing, &mut level, &settings) {
+                        error = Some(e);
+                    }
+                    changed = true;
+                }
             }
             Ok(Cmd::Republish) => changed = true,
             Ok(Cmd::Stop) => {
@@ -605,7 +671,7 @@ fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
             } else {
             let more = queue.as_mut().and_then(|q| q.next(true)).is_some();
             if more {
-                if let Err(e) = start_current(&mut out, &mut queue, &mut cur, &mut playing) {
+                if let Err(e) = start_current(&mut out, &mut queue, &mut cur, &mut playing, &mut level, &settings) {
                     error = Some(e);
                 }
             } else {
@@ -616,6 +682,15 @@ fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
             }
             changed = true;
             }
+        }
+
+        // mesure arrivée après le début du titre : on rejoint le bon niveau en douceur
+        if level.pending && let Some(c) = &cur && let Some(g) = sh.loudness.cached(&c.entry.path) {
+            level.target = g;
+            level.pending = false;
+        }
+        if level.step() {
+            out.set_volume(level.output(&settings));
         }
 
         let pos = if cur.is_some() { out.position() } else { 0.0 };
@@ -867,7 +942,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("mc-local-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         assert_eq!(load_settings(&d), LocalSettings::default());
-        let s = LocalSettings { volume: 0.3, shuffle: true, repeat: Repeat::All };
+        let s = LocalSettings { volume: 0.3, shuffle: true, repeat: Repeat::All, normalize: false };
         std::fs::create_dir_all(&d).unwrap();
         save_settings(&d, &s);
         assert_eq!(load_settings(&d), s);
@@ -1035,7 +1110,7 @@ mod tests {
         let (r, _rt) = rig("shuf", &[("a.wav", 20, None), ("b.wav", 20, None), ("c.wav", 20, None), ("d.wav", 20, None)]);
         r.local.play_playlist_with(0, 0, Some(true));
         wait("aléatoire mémorisé", || load_settings(&r.dir).shuffle);
-        assert!(r.local.view().settings.shuffle);
+        wait("réglage visible", || r.local.view().settings.shuffle);
         wait("lecture", || state(&r).is_some());
         // un clic simple sur un titre garde le réglage (aléatoire toujours actif)
         r.local.play_playlist(0, 1);
@@ -1043,5 +1118,47 @@ mod tests {
         assert!(load_settings(&r.dir).shuffle);
         r.local.play_playlist_with(0, 0, Some(false));
         wait("aléatoire coupé", || !load_settings(&r.dir).shuffle);
+    }
+
+    /// WAV 16 bits : sinus très fort (près de la pleine échelle).
+    fn loud_wav(path: &Path) {
+        let data: Vec<u8> = (0..44_100u32 * 2).flat_map(|i| ((0.95 * (2.0 * std::f64::consts::PI * 440.0 * f64::from(i) / 44_100.0).sin() * 32767.0) as i16).to_le_bytes()).collect();
+        let mut f = b"RIFF".to_vec();
+        f.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        f.extend_from_slice(b"WAVEfmt ");
+        for v in [16u32.to_le_bytes().to_vec(), 1u16.to_le_bytes().to_vec(), 1u16.to_le_bytes().to_vec(), 44_100u32.to_le_bytes().to_vec(), 88_200u32.to_le_bytes().to_vec(), 2u16.to_le_bytes().to_vec(), 16u16.to_le_bytes().to_vec()] {
+            f.extend(v);
+        }
+        f.extend_from_slice(b"data");
+        f.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        f.extend(data);
+        std::fs::write(path, f).unwrap();
+    }
+
+    #[test]
+    fn a_loud_track_is_turned_down_and_the_regulator_can_be_switched_off() {
+        let (r, _rt) = rig("norm", &[("a.wav", 1, None)]);
+        loud_wav(&r.dir.join("musique").join("a.wav"));
+        r.local.play_playlist(0, 0);
+        let slider = gain(LocalSettings::default().volume);
+        wait("morceau fort baissé", || r.sim.relock().loaded.is_some() && r.sim.relock().volume < slider * 0.6);
+        r.local.set_normalize(false);
+        wait("sans régulateur, le curseur seul", || (r.sim.relock().volume - slider).abs() < 1e-6);
+        assert!(!load_settings(&r.dir).normalize);
+        r.local.set_normalize(true);
+        wait("de nouveau baissé", || r.sim.relock().volume < slider * 0.6);
+        r.local.shutdown();
+    }
+
+    #[test]
+    fn the_queue_is_listed_and_a_title_can_be_picked_in_it() {
+        let (r, _rt) = rig("queue", &[("a.wav", 2, None), ("b.wav", 2, None), ("c.wav", 2, None)]);
+        r.local.play_playlist(0, 0);
+        wait("file annoncée", || r.local.view().upcoming.len() == 2);
+        let wanted = r.local.view().upcoming[1].0.clone();
+        r.local.jump(2);
+        wait("titre choisi", || r.local.view().title == wanted);
+        assert!(r.local.view().upcoming.is_empty());
+        r.local.shutdown();
     }
 }

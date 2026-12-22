@@ -1,5 +1,12 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.18.0
+- **Paroles en grand** : défilement fluide d'une ligne à l'autre (taille, opacité et couleur changent en continu).
+- **Paroles en grand** : une note de musique s'affiche pendant l'introduction quand les paroles ne commencent pas tout de suite, et pendant les passages sans paroles.
+- **Fichiers locaux** : régulateur de volume (« Volume égalisé », activé par défaut, à côté du curseur de volume) : chaque morceau est mesuré (norme EBU R128) puis ramené au même niveau, sans saturation. La mesure est faite une seule fois par fichier.
+- **File d'attente** dans le menu Playlists : pour les fichiers locaux (un clic sur un titre à venir y saute) et pour Spotify (affichage seul, Spotify ne permet pas d'y sauter).
+- **Playlists locales** : « Aléatoire » est aussi disponible pour « Fichiers isolés » ; les messages d'erreur ne chevauchent plus les onglets.
+
 ## 1.17.1
 - **Spotify** : nouvel onglet « Spotify » dans le menu Playlists quand un compte est relié par l'API officielle et n'est pas connu comme gratuit. Il liste tes playlists et leurs titres ; un clic sur un titre lance la playlist à partir de lui sur ton appareil Spotify actif, et « Aléatoire » la lance en ordre mélangé.
 - **Spotify** : l'abonnement Premium n'est plus renseigné par Spotify de façon fiable : tant qu'il est inconnu, l'onglet reste proposé, et il disparaît si Spotify refuse une commande pour cause d'abonnement gratuit.

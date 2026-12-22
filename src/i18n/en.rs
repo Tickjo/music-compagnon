@@ -899,4 +899,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Spotify refuse l'accès aux playlists : reconnecte ton compte Spotify dans les Paramètres pour donner l'autorisation", "Spotify refused access to playlists: reconnect your Spotify account in Settings to grant permission"),
     ("Playlist introuvable", "Playlist not found"),
     ("Playlist ou titre invalide", "Invalid playlist or track"),
+    ("Volume égalisé", "Volume leveling"),
+    ("Met tous les morceaux au même niveau : aucun n'est beaucoup plus fort qu'un autre", "Plays every track at the same level: none is much louder than another"),
+    ("File d'attente", "Queue"),
+    ("La file d'attente est vide", "The queue is empty"),
 ];

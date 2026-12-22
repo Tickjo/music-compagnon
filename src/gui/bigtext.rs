@@ -12,21 +12,112 @@ pub struct BigLyrics {
     mgr: Arc<Manager>,
     open: AtomicBool,
     raise: AtomicBool,
+    anim: std::sync::Mutex<Anim>,
+    /// Vrai quand la dernière image montrait une animation en cours.
+    animating: AtomicBool,
 }
 
-/// Lignes à afficher autour de la ligne en cours : (texte, écart avec la ligne en cours). Les lignes vides (instrumental) sont gardées
-/// mais représentées par « ♪ » pour la ligne en cours.
-pub fn window(lines: &[(f64, String)], pos: f64, before: usize, after: usize) -> Vec<(String, i32)> {
-    let cur = crate::lyrics::current(lines, pos).map_or(-1, |i| i as i32);
-    ((cur - before as i32)..=(cur + after as i32))
-        .filter(|i| *i >= 0 && (*i as usize) < lines.len())
-        .map(|i| (lines[i as usize].1.clone(), i - cur))
-        .collect()
+/// Une ligne affichée : une ligne de paroles, ou une note ♫ (introduction, passage instrumental, trou entre deux lignes).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub time: f64,
+    pub text: String,
+    pub note: bool,
+}
+
+/// Trou minimal (en secondes) entre la fin estimée d'une ligne et la suivante pour afficher une note.
+const GAP_NOTE: f64 = 4.5;
+/// Les paroles qui commencent après ce délai sont précédées d'une note.
+const INTRO_NOTE: f64 = 3.0;
+
+/// Durée estimée pendant laquelle une ligne est chantée : le format LRC ne donne que les débuts.
+fn sung_for(text: &str) -> f64 {
+    (text.chars().count() as f64 * 0.07 + 1.5).clamp(2.5, 7.0)
+}
+
+/// Paroles + notes : une note avant la première ligne si elle arrive tard, à la place des lignes vides (instrumental)
+/// et dans les trous entre deux lignes éloignées.
+pub fn with_notes(lines: &[(f64, String)]) -> Vec<Item> {
+    let mut out: Vec<Item> = Vec::new();
+    let push_note = |out: &mut Vec<Item>, time: f64| {
+        if !out.last().is_some_and(|l| l.note) {
+            out.push(Item { time, text: String::new(), note: true });
+        }
+    };
+    let Some(first) = lines.first() else { return out };
+    if first.0 >= INTRO_NOTE {
+        push_note(&mut out, 0.0);
+    }
+    for (i, (t, text)) in lines.iter().enumerate() {
+        if text.trim().is_empty() {
+            push_note(&mut out, *t);
+            continue;
+        }
+        out.push(Item { time: *t, text: text.trim().to_string(), note: false });
+        if let Some((next, next_text)) = lines.get(i + 1) {
+            let end = t + sung_for(text);
+            if !next_text.trim().is_empty() && next - end >= GAP_NOTE {
+                push_note(&mut out, end);
+            }
+        }
+    }
+    out
+}
+
+/// Indice de l'élément en cours à `pos` ; avant le premier, on regarde déjà vers lui (indice 0).
+pub fn current_item(items: &[Item], pos: f64) -> usize {
+    items.partition_point(|i| i.time <= pos).saturating_sub(1)
+}
+
+/// Rapproche `f` de `target` en douceur (lissage exponentiel indépendant du rythme d'affichage). Un grand saut (déplacement dans
+/// le morceau) ne fait pas défiler des centaines de lignes : on démarre à quelques lignes de la cible.
+pub fn ease(f: f32, target: f32, dt: f32) -> f32 {
+    const RATE: f32 = 7.5;
+    const MAX_TRAVEL: f32 = 5.0;
+    let f = f.clamp(target - MAX_TRAVEL, target + MAX_TRAVEL);
+    let next = f + (target - f) * (1.0 - (-RATE * dt.clamp(0.0, 0.1)).exp());
+    if (target - next).abs() < 0.002 { target } else { next }
+}
+
+fn smooth(x: f32) -> f32 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Taille et opacité d'une ligne selon sa distance `d` (signée, en lignes) au point de focus : tout varie de façon continue.
+pub fn style_at(d: f32, big: f32, small: f32) -> (f32, f32, f32) {
+    let a = d.abs();
+    let near = small * 1.1;
+    let size = if a < 1.0 { near + (big - near) * smooth(1.0 - a) } else { near + (small - near) * smooth(a - 1.0) };
+    let side = if d > 0.0 { 190.0 } else { 120.0 };
+    let alpha = if a < 1.0 { 255.0 + (side - 255.0) * smooth(a) } else { (side - 38.0 * (a - 1.0)).max(0.0) };
+    (size, alpha.clamp(0.0, 255.0), smooth(1.0 - a))
+}
+
+/// Dessine une croche double ♫ centrée en `c`, de hauteur d'environ `s`.
+fn draw_note(painter: &egui::Painter, c: Pos2, s: f32, color: Color32) {
+    let r = s * 0.2;
+    let heads = [Pos2::new(c.x - s * 0.32, c.y + s * 0.3), Pos2::new(c.x + s * 0.3, c.y + s * 0.15)];
+    let stems_top = [c.y - s * 0.42, c.y - s * 0.57];
+    let stroke = egui::Stroke::new((s * 0.075).max(1.2), color);
+    for (h, top) in heads.iter().zip(stems_top) {
+        painter.circle_filled(*h, r, color);
+        painter.line_segment([Pos2::new(h.x + r * 0.9, h.y), Pos2::new(h.x + r * 0.9, top)], stroke);
+    }
+    painter.line_segment([Pos2::new(heads[0].x + r * 0.9, stems_top[0]), Pos2::new(heads[1].x + r * 0.9, stems_top[1])], egui::Stroke::new((s * 0.17).max(2.0), color));
+}
+
+/// État de l'animation (point de focus fractionnaire parmi les lignes) d'une fenêtre de paroles.
+#[derive(Default)]
+struct Anim {
+    key: String,
+    focus: f32,
+    last: Option<std::time::Instant>,
 }
 
 impl BigLyrics {
     pub fn new(mgr: Arc<Manager>) -> Arc<Self> {
-        Arc::new(Self { mgr, open: AtomicBool::new(false), raise: AtomicBool::new(false) })
+        Arc::new(Self { mgr, open: AtomicBool::new(false), raise: AtomicBool::new(false), anim: Default::default(), animating: AtomicBool::new(false) })
     }
 
     pub fn open(&self, ctx: &egui::Context) {
@@ -54,7 +145,8 @@ impl BigLyrics {
                 return;
             }
             me.paint(ui);
-            ui.ctx().request_repaint_after(Duration::from_millis(60));
+            // 60 images par seconde tant que quelque chose bouge (défilement, note qui pulse), plus calme sinon
+            ui.ctx().request_repaint_after(Duration::from_millis(if me.animating.load(Ordering::Relaxed) { 16 } else { 100 }));
         });
     }
 
@@ -111,40 +203,88 @@ impl BigLyrics {
             self.controls(ui, rect, full);
             return;
         };
+        let items = with_notes(&lines);
+        if items.is_empty() {
+            painter.text(rect.center(), Align2::CENTER_CENTER, crate::i18n::ts("Pas de paroles synchronisées pour ce morceau."), FontId::proportional((h * 0.05).clamp(14.0, 36.0)), Color32::from_white_alpha(130));
+            self.controls(ui, rect, full);
+            return;
+        }
         let big = (h * 0.085).clamp(20.0, 80.0);
         let small = big * 0.58;
         let width = rect.width() * 0.86;
-        // lignes déjà passées au-dessus (de bas en haut), puis la ligne en cours, puis les suivantes
-        let win = window(&lines, pos, 3, 4);
-        let layout = |text: &str, size: f32, col: Color32| painter.layout(text.to_string(), FontId::proportional(size), col, width);
-        let mut galleys = Vec::new();
-        for (text, d) in &win {
-            let text = if text.trim().is_empty() { "♪" } else { text.as_str() };
-            let (size, col) = match d {
-                0 => (big, accent),
-                1 => (small * 1.1, Color32::from_white_alpha(190)),
-                -1 => (small * 1.1, Color32::from_white_alpha(120)),
-                d => (small, Color32::from_white_alpha((120 - d.unsigned_abs() as i32 * 22).clamp(25, 120) as u8)),
-            };
-            galleys.push((*d, layout(text, size, col)));
-        }
-        // ligne en cours centrée verticalement, les autres s'empilent autour
-        let cur_h = galleys.iter().find(|(d, _)| *d == 0).map_or(big, |(_, g)| g.size().y);
-        let y = rect.center().y - cur_h / 2.0;
+        let target = current_item(&items, pos) as f32;
+        // point de focus : suit la ligne en cours en douceur ; il saute directement à la cible quand le morceau change
+        let focus = {
+            let mut a = self.anim.lock().unwrap_or_else(|e| e.into_inner());
+            let now = std::time::Instant::now();
+            let dt = a.last.map_or(0.0, |t| now.duration_since(t).as_secs_f32());
+            let key = crate::lyrics::track_key(st.unwrap_or(&serde_json::Value::Null)).map(|(k, _)| k).unwrap_or_default();
+            if a.key != key || dt > 1.0 {
+                a.key = key;
+                a.focus = target;
+            } else {
+                a.focus = ease(a.focus, target, dt);
+            }
+            a.last = Some(now);
+            a.focus
+        };
+        let note_now = items.get(target as usize).is_some_and(|i| i.note);
+        self.animating.store(note_now || (focus - target).abs() > 0.0, Ordering::Relaxed);
+
+        // chaque ligne : taille, opacité et couleur calculées à partir de sa distance (continue) au focus
+        let (lo, hi) = ((focus.floor() as i32 - 5).max(0) as usize, ((focus.ceil() as i32 + 6).max(0) as usize).min(items.len() - 1));
         let gap = h * 0.025;
-        let mut above = y;
-        for (d, g) in galleys.iter().rev().filter(|(d, _)| *d < 0) {
-            let _ = d;
-            above -= g.size().y + gap;
-            painter.galley(Pos2::new(rect.center().x - g.size().x / 2.0, above), g.clone(), Color32::WHITE);
+        struct Row {
+            idx: usize,
+            h: f32,
+            galley: Option<std::sync::Arc<egui::Galley>>,
+            size: f32,
+            alpha: u8,
+            w: f32,
         }
-        let mut below = y;
-        for (d, g) in galleys.iter() {
-            if *d < 0 {
+        let mut rows: Vec<Row> = Vec::new();
+        for (idx, it) in items.iter().enumerate().take(hi + 1).skip(lo) {
+            let d = idx as f32 - focus;
+            let (size, alpha, w) = style_at(d, big, small);
+            let color = Color32::from_white_alpha(255).lerp_to_gamma(accent, w);
+            let color = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha as u8);
+            if it.note {
+                rows.push(Row { idx, h: size * 1.1, galley: None, size, alpha: alpha as u8, w });
+            } else {
+                let g = painter.layout(it.text.clone(), FontId::proportional(size), color, width);
+                rows.push(Row { idx, h: g.size().y, galley: Some(g), size, alpha: alpha as u8, w });
+            }
+        }
+        // empilement ; le centre de l'écran correspond au point situé entre les lignes `floor` et `ceil` du focus
+        let mut tops = Vec::with_capacity(rows.len());
+        let mut y = 0.0f32;
+        for r in &rows {
+            tops.push(y);
+            y += r.h + gap;
+        }
+        let center_of = |i: usize| tops[i] + rows[i].h / 2.0;
+        let i0 = (focus.floor() as usize).clamp(lo, hi) - lo;
+        let t = (focus - focus.floor()).clamp(0.0, 1.0);
+        let anchor = if i0 + 1 < rows.len() { center_of(i0) + (center_of(i0 + 1) - center_of(i0)) * t } else { center_of(i0) };
+        let shift = rect.center().y - anchor;
+        let pulse = 1.0 + 0.07 * (pos as f32 * 3.2).sin();
+        for (r, top) in rows.iter().zip(&tops) {
+            let top = top + shift;
+            if top > rect.bottom() || top + r.h < rect.top() {
                 continue;
             }
-            painter.galley(Pos2::new(rect.center().x - g.size().x / 2.0, below), g.clone(), Color32::WHITE);
-            below += g.size().y + gap;
+            match &r.galley {
+                Some(g) => {
+                    painter.galley(Pos2::new(rect.center().x - g.size().x / 2.0, top), g.clone(), Color32::WHITE);
+                }
+                None => {
+                    let c = Color32::from_white_alpha(255).lerp_to_gamma(accent, r.w);
+                    let c = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), r.alpha);
+                    // la note de la position en cours pulse doucement
+                    let k = if r.idx as f32 == target { 1.0 + (pulse - 1.0) * r.w } else { 1.0 };
+                    draw_note(painter, Pos2::new(rect.center().x, top + r.h / 2.0), r.size * 0.95 * k, c);
+                }
+            }
         }
         self.controls(ui, rect, full);
     }
@@ -170,13 +310,114 @@ impl BigLyrics {
 mod tests {
     use super::*;
 
+    fn lrc(s: &str) -> Vec<(f64, String)> {
+        crate::lyrics::parse_lrc(s)
+    }
+
     #[test]
-    fn window_surrounds_the_current_line() {
-        let l = crate::lyrics::parse_lrc("[00:01.00]a\n[00:02.00]b\n[00:03.00]c\n[00:04.00]d\n[00:05.00]e");
-        let w = window(&l, 3.2, 1, 1);
-        assert_eq!(w, vec![("b".into(), -1), ("c".into(), 0), ("d".into(), 1)]);
-        let start = window(&l, 0.0, 2, 2);
-        assert_eq!(start, vec![("a".into(), 1), ("b".into(), 2)], "avant la première ligne : seulement les suivantes");
-        assert_eq!(window(&l, 99.0, 1, 3).last().unwrap().1, 0, "dernière ligne en cours : rien après");
+    fn a_note_leads_late_lyrics_and_replaces_empty_lines() {
+        let items = with_notes(&lrc("[00:12.00]a\n[00:15.00]b\n[00:20.00]\n[00:30.00]c"));
+        let shape: Vec<(f64, bool)> = items.iter().map(|i| (i.time, i.note)).collect();
+        assert_eq!(shape, vec![(0.0, true), (12.0, false), (15.0, false), (20.0, true), (30.0, false)], "{items:?}");
+        // pas de note quand les paroles commencent tout de suite
+        assert!(!with_notes(&lrc("[00:01.00]a\n[00:03.00]b"))[0].note);
+    }
+
+    #[test]
+    fn a_note_fills_a_long_gap_between_two_lines_but_not_a_short_one() {
+        // « Bonjour » est chantée environ 2,5 s : un trou de 12 s laisse de la place, un trou de 5 s non
+        let items = with_notes(&lrc("[00:01.00]Bonjour\n[00:13.00]b\n[00:18.00]c"));
+        let notes: Vec<f64> = items.iter().filter(|i| i.note).map(|i| i.time).collect();
+        assert_eq!(notes.len(), 1, "{items:?}");
+        assert!((3.4..=3.6).contains(&notes[0]), "la note commence quand la ligne est finie : {notes:?}");
+        // deux lignes vides de suite ne font qu'une note ; liste vide : rien
+        assert_eq!(with_notes(&lrc("[00:01.00]a\n[00:05.00]\n[00:06.00]\n[00:09.00]b")).iter().filter(|i| i.note).count(), 1);
+        assert!(with_notes(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_current_item_follows_the_position() {
+        let items = with_notes(&lrc("[00:12.00]a\n[00:20.00]b"));
+        assert_eq!(current_item(&items, 0.0), 0, "l'introduction est une note");
+        assert_eq!(current_item(&items, 12.5), 1);
+        assert_eq!(current_item(&items, 99.0), items.len() - 1);
+        let direct = with_notes(&lrc("[00:01.00]a\n[00:02.00]b"));
+        assert_eq!(current_item(&direct, 0.2), 0, "avant la première ligne on regarde déjà vers elle");
+    }
+
+    #[test]
+    fn the_focus_glides_smoothly_and_never_overshoots() {
+        let (mut f, target) = (4.0f32, 5.0f32);
+        let mut prev = f;
+        for _ in 0..120 {
+            f = ease(f, target, 1.0 / 60.0);
+            assert!(f >= prev && f <= target, "monotone sans dépassement : {f}");
+            prev = f;
+        }
+        assert_eq!(f, target, "elle finit par arriver exactement");
+        // à 60 images/s, la moitié du chemin est faite en une dizaine d'images (environ 0,1 s) : pas de saut brutal ni de lenteur
+        let mut g = 0.0f32;
+        let mut frames = 0;
+        while g < 0.5 {
+            g = ease(g, 1.0, 1.0 / 60.0);
+            frames += 1;
+        }
+        assert!((4..=14).contains(&frames), "{frames}");
+        // un grand saut dans le morceau ne fait pas défiler plus de 5 lignes
+        assert!(ease(0.0, 300.0, 1.0 / 60.0) >= 295.0);
+        // l'écart d'image (fenêtre en veille) ne produit ni NaN ni retour en arrière
+        assert!(ease(1.0, 2.0, 5.0) >= 1.0);
+    }
+
+    #[test]
+    fn style_varies_continuously_and_highlights_the_focus() {
+        let (big, small) = (60.0, 34.8);
+        let at = |d: f32| style_at(d, big, small);
+        assert_eq!(at(0.0), (big, 255.0, 1.0));
+        let mut prev = at(-3.0);
+        for k in -299..=300 {
+            let cur = at(k as f32 / 100.0);
+            assert!((cur.0 - prev.0).abs() < 2.0 && (cur.1 - prev.1).abs() < 12.0, "pas de saut brutal en {k} : {prev:?} → {cur:?}");
+            prev = cur;
+        }
+        assert!(at(1.0).1 > at(-1.0).1, "la ligne qui vient est plus lisible que celle qui est passée");
+        assert!(at(6.0).1 <= 1.0 && at(-6.0).1 <= 1.0, "les lignes lointaines disparaissent");
+        assert!(at(0.5).0 < big && at(0.5).0 > at(1.0).0);
+    }
+
+    /// Dessine la fenêtre avec de vraies paroles (introduction, trou, ligne courante) sans paniquer, y compris quand le morceau change.
+    #[tokio::test]
+    async fn the_window_paints_lyrics_notes_and_changes_of_track() {
+        use crate::config::{BridgeConfig, Settings};
+        let dir = std::env::temp_dir().join(format!("bt-ui-{}", crate::config::random_token(6)));
+        let mgr = Manager::new(tokio::runtime::Handle::current(), dir.clone(), BridgeConfig { port: 0, token: "t".into() }, Settings::default());
+        let big = BigLyrics::new(mgr.clone());
+        let ctx = egui::Context::default();
+        let paint = |ctx: &egui::Context| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 560.0))), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| big.paint(ui));
+            out.textures_delta.clear();
+        };
+        // sans paroles
+        paint(&ctx);
+        // avec paroles : l'état fixe la position à 0 s (introduction → note)
+        mgr.hub.set_flags(crate::state::Flags::ALL_ON);
+        mgr.hub.set_active(&[crate::config::Platform::Spotify], crate::config::Platform::Spotify);
+        mgr.hub.set_spotify_api(true, None);
+        let state = serde_json::json!({ "title": "Titre", "artist": "Artiste", "album": "Album", "duration": 60, "position": 0.0, "playing": false });
+        mgr.hub.from_spotify_api(Some(state.clone()));
+        let key = crate::lyrics::track_key(&mgr.hub.view().state.expect("l'état est reçu")).expect("clé du morceau").0;
+        let lines = std::sync::Arc::new(lrc("[00:10.00]Première ligne\n[00:14.00]Deuxième ligne\n[00:40.00]Troisième ligne"));
+        mgr.hub.set_lyrics(Some((key, lines.clone())));
+        for _ in 0..3 {
+            paint(&ctx);
+        }
+        assert!(big.animating.load(Ordering::Relaxed), "une note en cours doit demander des images fluides");
+        // changement de morceau : le focus saute à la cible, sans traverser toutes les lignes
+        mgr.hub.set_lyrics(Some(("autre".into(), lines)));
+        paint(&ctx);
+        mgr.hub.set_lyrics(None);
+        paint(&ctx);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
