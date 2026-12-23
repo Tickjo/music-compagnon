@@ -4,10 +4,18 @@ updates:
   - package-ecosystem: cargo
     directory: /
     schedule: { interval: monthly }
+    # Ces mises à jour demandent de réécrire du code : à faire à la main, comme une tâche à part.
+    ignore:
+      - dependency-name: rodio
+      - dependency-name: symphonia
+      - dependency-name: windows
     groups:
       rust-mineures: { update-types: [minor, patch] }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
+    # Ici le « numéro de version » est la version de Rust elle-même, fixée à la main dans build.yml.
+    ignore:
+      - dependency-name: dtolnay/rust-toolchain
     groups:
       actions: { patterns: ['*'] }
