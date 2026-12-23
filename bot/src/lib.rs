@@ -62,6 +62,8 @@ pub struct Config {
     pub msgs_per_sec: f64,
     /// Intervalle minimal entre deux commandes d'un même ami.
     pub ctl_interval: Duration,
+    /// Écart minimal entre deux changements du statut d'un salon.
+    pub status_gap: Duration,
     pub max_allowed: usize,
     pub reap_every: Duration,
 }
@@ -86,6 +88,7 @@ impl Default for Config {
             proxy_hops: 1,
             msgs_per_sec: 10.0,
             ctl_interval: Duration::from_millis(250),
+            status_gap: Duration::from_millis(2500),
             max_allowed: 8,
             reap_every: Duration::from_secs(5),
         }
@@ -115,6 +118,9 @@ struct Session {
     paused: bool,
     volume: f32,
     last_state: Option<Value>,
+    /// Statut écrit sous le nom du salon, et quand.
+    status: String,
+    status_at: Option<Instant>,
     created: Instant,
     last_active: Instant,
     owner_gone: Option<Instant>,
@@ -219,11 +225,16 @@ fn owned(reg: &Registry, user: u64) -> Option<u64> {
 
 /// Termine une session : l'hôte et les amis connectés sont prévenus, le bot s'arrête et quitte le salon, les pistes sont libérées.
 async fn end_session(sh: &Shared, guild: u64, reason: &str) {
-    let txs: Vec<Tx> = {
+    let (txs, written): (Vec<Tx>, Option<u64>) = {
         let mut reg = sh.lock();
         let Some(s) = reg.sessions.remove(&guild) else { return };
-        std::iter::once(s.owner).chain(s.joined.iter().copied()).filter_map(|u| reg.conns.get(&u).map(|m| m.tx.clone())).collect()
+        let written = (!s.status.is_empty()).then_some(s.channel);
+        (std::iter::once(s.owner).chain(s.joined.iter().copied()).filter_map(|u| reg.conns.get(&u).map(|m| m.tx.clone())).collect(), written)
     };
+    // on efface avant de quitter le salon : ensuite le bot n'en a plus le droit
+    if let Some(channel) = written {
+        let _ = sh.discord.status(channel, String::new()).await;
+    }
     sh.discord.stop(guild).await;
     sh.discord.leave(guild).await;
     for tx in txs {
@@ -251,7 +262,7 @@ async fn start(sh: &Shared, cx: &Ctx, msg: &Value) {
         reg.sessions.insert(guild, Session {
             guild, guild_name: clean_text(&g.name, 100), channel: chan.id, channel_name: clean_text(&chan.name, 100),
             owner: cx.id, owner_name: cx.name.clone(), allowed: BTreeMap::new(), joined: BTreeSet::new(), tracks: HashMap::new(),
-            current: None, generation: 0, paused: false, volume: 0.5, last_state: None, created: now, last_active: now, owner_gone: None, empty_since: None,
+            current: None, generation: 0, paused: false, volume: 0.5, last_state: None, status: String::new(), status_at: None, created: now, last_active: now, owner_gone: None, empty_since: None,
         });
     }
     if let Err(why) = sh.discord.join(guild, chan.id).await {
@@ -450,6 +461,25 @@ async fn owner_cmd(sh: &Shared, cx: &Ctx, t: &str, msg: &Value) {
                 s.tracks.remove(&id);
             }
         }
+        "status" => {
+            let Some(text) = msg["text"].as_str() else { return err(tx, "bad_message") };
+            let text = clean_text(text, 500);
+            let channel = {
+                let mut reg = sh.lock();
+                let Some(s) = reg.sessions.get_mut(&guild) else { return };
+                // l'application espace déjà les envois ; le serveur ne fait pas confiance pour autant (effacer reste toujours permis)
+                let too_soon = !text.is_empty() && s.status_at.is_some_and(|t| t.elapsed() < sh.cfg.status_gap);
+                if text == s.status || too_soon {
+                    return;
+                }
+                s.status = text.clone();
+                s.status_at = Some(Instant::now());
+                s.channel
+            };
+            if sh.discord.status(channel, text).await.is_err() {
+                err(tx, "status_denied");
+            }
+        }
         "leave" => end_session(sh, guild, "left").await,
         "state" => {
             let st = clean_state(msg);
@@ -548,7 +578,7 @@ async fn handle(sh: &Arc<Shared>, cx: &mut Ctx, msg: &Value, up: &mut Option<Inc
         }
         Some("ctl") => ctl(sh, cx, msg).await,
         Some("track") => announce(sh, cx, msg, up),
-        Some(t @ ("play" | "pause" | "resume" | "volume" | "stop" | "drop" | "leave" | "state" | "members" | "allow" | "deny")) => owner_cmd(sh, cx, t, msg).await,
+        Some(t @ ("play" | "pause" | "resume" | "volume" | "stop" | "drop" | "leave" | "state" | "status" | "members" | "allow" | "deny")) => owner_cmd(sh, cx, t, msg).await,
         _ => err(&cx.tx, "bad_message"),
     }
 }
@@ -729,7 +759,7 @@ async fn connection(sh: Arc<Shared>, mut stream: TcpStream, peer: IpAddr) {
                     conn
                 };
                 let c = Ctx { id: who.id, name: name.clone(), conn, tx: tx.clone(), guilds: who.guilds, last_ctl: None };
-                send(&tx, &json!({"t": "ready", "user": {"id": c.id.to_string(), "name": name}, "limits": {"track_bytes": MAX_TRACK, "chunk_bytes": MAX_CHUNK, "tracks": MAX_TRACKS}}));
+                send(&tx, &json!({"t": "ready", "features": ["status"], "user": {"id": c.id.to_string(), "name": name}, "limits": {"track_bytes": MAX_TRACK, "chunk_bytes": MAX_CHUNK, "tracks": MAX_TRACKS}}));
                 let g = guilds_json(&sh, &c).await;
                 send(&tx, &g);
                 let mine = sh.lock().sessions.values().find(|s| s.owner == c.id).map(|s| session_json(s, c.id));

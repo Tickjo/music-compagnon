@@ -16,6 +16,7 @@ struct State {
     joined: HashMap<u64, u64>,
     playing: HashMap<u64, (Bytes, f32, bool, u64)>,
     said: Vec<(u64, String)>,
+    statuses: Vec<(u64, String)>,
     fail_join: Option<String>,
     volumes: HashMap<u64, f32>,
 }
@@ -87,6 +88,10 @@ impl FakeDiscord {
 
     pub fn volume(&self, guild: u64) -> Option<f32> {
         self.st().volumes.get(&guild).copied()
+    }
+
+    pub fn statuses(&self) -> Vec<(u64, String)> {
+        self.st().statuses.clone()
     }
 
     pub fn said(&self) -> Vec<(u64, String)> {
@@ -162,6 +167,11 @@ impl Discord for FakeDiscord {
 
     async fn say(&self, channel: u64, text: String) {
         self.st().said.push((channel, text));
+    }
+
+    async fn status(&self, channel: u64, text: String) -> Result<(), ()> {
+        self.st().statuses.push((channel, text));
+        Ok(())
     }
 
     fn events(&self) -> broadcast::Receiver<DiscordEvent> {

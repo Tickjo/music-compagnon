@@ -138,6 +138,8 @@ impl Manager {
         let local = crate::local::Local::new(hub.clone(), lyrics_store.clone(), library.clone(), dir.clone(), rt.clone());
         let voice = crate::voice::Voice::new(rt.clone(), dir.clone(), library.clone());
         let global = crate::globalbot::GlobalBot::new(rt.clone(), dir.clone(), library.clone());
+        voice.set_lyrics_fetcher(crate::lyrics::lrclib_fetcher());
+        global.set_lyrics_fetcher(crate::lyrics::lrclib_fetcher());
         let me = Arc::new(Self {
             rt,
             updater: crate::update::Updater::new(),

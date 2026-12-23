@@ -311,3 +311,19 @@ async fn nothing_secret_is_written_to_the_settings_file() {
     assert!(settings.contains("0.3"));
 }
 
+
+#[tokio::test]
+async fn the_lyrics_of_the_current_track_become_the_voice_channel_status() {
+    let r = rig(|_| {}).await;
+    let host = user(&r, "Tickjo", HOST, true);
+    host.add_album(&["a"], 20);
+    host.bot.set_lyrics_fetcher(Arc::new(|_| Box::pin(async { vec!["[00:00.50]Première ligne".to_string()] })));
+    host.bot.start(); // lance la tâche qui suit les paroles
+    host.online().await;
+    host.bot.start_session(&GUILD.to_string());
+    wait("session", || host.bot.view().session.is_some()).await;
+    host.bot.play_playlist(0, 0);
+    wait("statut avec les paroles", || r.discord.statuses().iter().any(|(c, t)| *c == CHAN && t == "♫ Première ligne")).await;
+    host.bot.set_status_lyrics(false);
+    wait("statut effacé", || r.discord.statuses().last().is_some_and(|(_, t)| t.is_empty())).await;
+}

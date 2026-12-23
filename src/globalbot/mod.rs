@@ -47,11 +47,13 @@ pub struct GlobalSettings {
     pub volume: f32,
     pub shuffle: bool,
     pub repeat: Repeat,
+    /// Écrire les paroles dans le statut du salon vocal.
+    pub status_lyrics: bool,
 }
 
 impl Default for GlobalSettings {
     fn default() -> Self {
-        Self { enabled: false, url: DEFAULT_URL.into(), client_id: DEFAULT_CLIENT_ID.into(), volume: 0.5, shuffle: false, repeat: Repeat::Off }
+        Self { enabled: false, url: DEFAULT_URL.into(), client_id: DEFAULT_CLIENT_ID.into(), volume: 0.5, shuffle: false, repeat: Repeat::Off, status_lyrics: true }
     }
 }
 
@@ -232,6 +234,10 @@ pub(crate) struct Inner {
     /// Numéro de la tâche de connexion en cours : une nouvelle tâche (ou l'arrêt) rend l'ancienne obsolète.
     conn_gen: AtomicU64,
     login_gen: AtomicU64,
+    feed: crate::voice::status::Feed,
+    pacer: Mutex<crate::voice::status::Pacer>,
+    /// Le serveur sait écrire le statut du salon (les anciens ne le savent pas).
+    server_status: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -260,6 +266,9 @@ impl GlobalBot {
             pending: Mutex::new(HashMap::new()),
             conn_gen: AtomicU64::new(0),
             login_gen: AtomicU64::new(0),
+            feed: Default::default(),
+            pacer: Mutex::default(),
+            server_status: AtomicBool::new(false),
         });
         if oauth::load(&inner.store).is_some() {
             lock(&inner.view).account = AccountStatus::In(String::new()); // nom connu à la première connexion
@@ -289,7 +298,23 @@ impl GlobalBot {
     }
 
     /// À appeler au démarrage de l'application.
+    pub fn set_lyrics_fetcher(&self, f: crate::lyrics::Fetcher) {
+        self.inner.feed.set_fetcher(f);
+    }
+
+    pub fn set_status_lyrics(&self, on: bool) {
+        let s = {
+            let mut s = lock(&self.inner.settings);
+            s.status_lyrics = on;
+            s.clone()
+        };
+        save_settings(&self.inner.dir, &s);
+        lock(&self.inner.view).settings = s;
+        self.inner.notify();
+    }
+
     pub fn start(&self) {
+        self.inner.spawn_status_watch();
         if self.enabled() {
             self.inner.connect();
         }
@@ -504,6 +529,7 @@ pub fn describe_error(code: &str, msg: &str) -> String {
         "unauthorized" => "Discord a refusé ton compte : reconnecte-toi".into(),
         "id_unavailable" => "Discord ne répond pas au serveur du bot : réessaie dans un instant".into(),
         "no_bot" => "Le bot n'est pas sur ce serveur : invite-le d'abord".into(),
+        "status_denied" => "Les paroles ne peuvent pas être mises en statut du salon : le bot n'a pas le droit « Définir le statut du salon vocal » sur ce serveur (réinvite-le avec « Inviter le bot »)".into(),
         "not_in_voice" => "Rejoins d'abord un salon vocal de ce serveur (le bot vient dans ton salon)".into(),
         "busy" => "Une session du bot est déjà ouverte sur ce serveur (ou tu en as déjà une ailleurs)".into(),
         "server_full" => "Le serveur du bot est plein pour le moment : réessaie plus tard".into(),
@@ -639,6 +665,36 @@ impl Inner {
             }
             Err(e) => fail(self, &e),
         }
+    }
+
+    // ----- statut du salon -----
+
+    /// Envoie au serveur la ligne de paroles à écrire sous le nom du salon (vide : effacer).
+    fn update_status(&self) {
+        if !self.server_status.load(Ordering::SeqCst) || !self.session_is_mine() || lock(&self.tx).is_none() {
+            return;
+        }
+        let (enabled, now) = (lock(&self.settings).status_lyrics, lock(&self.view).now.clone());
+        let want = if !enabled || now.state == PlayState::Stopped {
+            String::new()
+        } else {
+            let position = lock(&self.clock).position();
+            let track = crate::voice::status::Track { title: &now.title, artist: &now.artist, duration: now.duration, position, paused: now.state == PlayState::Paused };
+            self.feed.text(&self.rt, &track)
+        };
+        let Some(text) = lock(&self.pacer).next(&want, Instant::now()) else { return };
+        self.send_quiet(json!({"t": "status", "text": text}));
+    }
+
+    fn spawn_status_watch(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        self.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                let Some(i) = weak.upgrade() else { return };
+                i.update_status();
+            }
+        });
     }
 
     // ----- état publié aux amis -----

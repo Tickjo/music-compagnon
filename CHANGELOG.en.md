@@ -1,5 +1,12 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.18.1
+- **Discord bot**: the current lyric line is shown as the voice channel status (both bots, "Lyrics in the voice channel status" checkbox). The bot needs the "Set Voice Channel Status" permission: invite it again. Lines that follow each other very quickly may be skipped.
+- **Big lyrics**: lines no longer re-wrap while their size animates.
+- **Overlay and dashboard**: the music note is also shown during the intro and the parts without lyrics.
+- **Playlists menu**: the scrollbar on the right works (click and drag).
+- **Playlists menu**: it opens on the list and track currently playing.
+
 ## 1.18.0
 - **Big lyrics**: smooth scrolling from one line to the next (size, opacity and colour change continuously).
 - **Big lyrics**: a music note is shown during the intro when the lyrics do not start right away, and during instrumental breaks.

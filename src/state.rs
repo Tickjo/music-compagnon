@@ -980,6 +980,11 @@ impl Hub {
         g.gui_tracks.clear();
     }
 
+    /// Oublie les titres gardés pour une liste : ils seront redemandés à Deezer.
+    pub fn forget_gui_tracks(&self, playlist_id: &str) {
+        self.inner.relock().gui_tracks.remove(playlist_id);
+    }
+
     pub fn gui_playlists(&self) -> Option<Value> {
         self.inner.relock().gui_playlists.clone()
     }

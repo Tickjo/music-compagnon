@@ -1,1 +1,1 @@
-Big lyrics with smooth scrolling and a music note during parts without lyrics. Local files: volume leveling between tracks. Queue in the Playlists menu (local files and Spotify).
+Lyrics in the voice channel status with the Discord bot. Fixes: big lyrics animation, music note in the overlay, Playlists menu scrollbar and opening on the current track.

@@ -263,6 +263,10 @@ impl GuiApp {
                     self.mgr.global.cycle_repeat();
                 }
             });
+            let mut lyrics = v.settings.status_lyrics;
+            if ui.checkbox(&mut lyrics, crate::i18n::tr("Paroles dans le statut du salon vocal")).changed() {
+                self.mgr.global.set_status_lyrics(lyrics);
+            }
         });
     }
 

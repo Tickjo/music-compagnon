@@ -136,6 +136,71 @@ pub fn lines_at(lines: &[(f64, String)], pos: f64) -> (String, String) {
     (cur, next)
 }
 
+/// Une ligne affichée : une ligne de paroles, ou une note ♫ (introduction, passage instrumental, trou entre deux lignes).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub time: f64,
+    pub text: String,
+    pub note: bool,
+}
+
+/// Trou minimal (en secondes) entre la fin estimée d'une ligne et la suivante pour afficher une note.
+const GAP_NOTE: f64 = 4.5;
+/// Les paroles qui commencent après ce délai sont précédées d'une note.
+const INTRO_NOTE: f64 = 3.0;
+
+/// Durée estimée pendant laquelle une ligne est chantée : le format LRC ne donne que les débuts.
+fn sung_for(text: &str) -> f64 {
+    (text.chars().count() as f64 * 0.07 + 1.5).clamp(2.5, 7.0)
+}
+
+/// Paroles + notes : une note avant la première ligne si elle arrive tard, à la place des lignes vides (instrumental)
+/// et dans les trous entre deux lignes éloignées.
+pub fn with_notes(lines: &[(f64, String)]) -> Vec<Item> {
+    let mut out: Vec<Item> = Vec::new();
+    let push_note = |out: &mut Vec<Item>, time: f64| {
+        if !out.last().is_some_and(|l| l.note) {
+            out.push(Item { time, text: String::new(), note: true });
+        }
+    };
+    let Some(first) = lines.first() else { return out };
+    if first.0 >= INTRO_NOTE {
+        push_note(&mut out, 0.0);
+    }
+    for (i, (t, text)) in lines.iter().enumerate() {
+        if text.trim().is_empty() {
+            push_note(&mut out, *t);
+            continue;
+        }
+        out.push(Item { time: *t, text: text.trim().to_string(), note: false });
+        if let Some((next, next_text)) = lines.get(i + 1) {
+            let end = t + sung_for(text);
+            if !next_text.trim().is_empty() && next - end >= GAP_NOTE {
+                push_note(&mut out, end);
+            }
+        }
+    }
+    out
+}
+
+/// Indice de l'élément en cours à `pos` ; avant le premier, on regarde déjà vers lui (indice 0).
+pub fn current_item(items: &[Item], pos: f64) -> usize {
+    items.partition_point(|i| i.time <= pos).saturating_sub(1)
+}
+
+/// Ce qu'affiche une ligne unique pendant un passage sans paroles.
+pub const NOTE: &str = "♫";
+
+/// La ligne à montrer à `pos` là où il n'y en a qu'une (overlay, tableau de bord) : la ligne chantée, `NOTE` pendant
+/// l'introduction et les trous, rien avant une première ligne qui arrive tout de suite.
+pub fn shown_at(lines: &[(f64, String)], pos: f64) -> String {
+    let items = with_notes(lines);
+    match items.get(current_item(&items, pos)) {
+        Some(i) if i.time <= pos => if i.note { NOTE.into() } else { i.text.clone() },
+        _ => String::new(),
+    }
+}
+
 /// Vrai accès réseau : LRCLIB `/api/get` (correspondance exacte), puis recherche en secours.
 pub fn lrclib_fetcher() -> Fetcher {
     Arc::new(|q: Query| {
@@ -553,6 +618,16 @@ pub fn spawn(hub: &Arc<Hub>, fetcher: Fetcher, store: Arc<Store>) -> AbortHandle
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_single_line_views_show_a_note_during_the_intro_and_the_gaps() {
+        let l = vec![(20.0, "un".to_string()), (23.0, "deux".to_string()), (60.0, "trois".to_string())];
+        assert_eq!(shown_at(&l, 0.0), NOTE);
+        assert_eq!(shown_at(&l, 21.0), "un");
+        assert_eq!(shown_at(&l, 45.0), NOTE);
+        assert_eq!(shown_at(&l, 61.0), "trois");
+        assert_eq!(shown_at(&[(1.0, "un".to_string())], 0.2), "");
+    }
+
     use super::*;
 
     #[test]

@@ -25,11 +25,13 @@ pub struct VoiceSettings {
     pub repeat: Repeat,
     /// Minutes sans lecture avant que le bot quitte le salon.
     pub idle_leave_minutes: u32,
+    /// Écrire les paroles dans le statut du salon vocal.
+    pub status_lyrics: bool,
 }
 
 impl Default for VoiceSettings {
     fn default() -> Self {
-        Self { enabled: false, client_id: String::new(), guild_id: String::new(), channel_id: String::new(), folders: vec![], files: vec![], volume: 0.5, shuffle: false, repeat: Repeat::Off, idle_leave_minutes: 10 }
+        Self { enabled: false, client_id: String::new(), guild_id: String::new(), channel_id: String::new(), folders: vec![], files: vec![], volume: 0.5, shuffle: false, repeat: Repeat::Off, idle_leave_minutes: 10, status_lyrics: true }
     }
 }
 

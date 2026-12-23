@@ -17,8 +17,10 @@ pub const VIEW_CHANNEL: u64 = 1 << 10;
 pub const SEND_MESSAGES: u64 = 1 << 11;
 pub const CONNECT: u64 = 1 << 20;
 pub const SPEAK: u64 = 1 << 21;
+/// Écrire le statut d'un salon vocal (les paroles).
+pub const SET_VOICE_CHANNEL_STATUS: u64 = 1 << 48;
 /// Permissions demandées à l'invitation du bot : voir, se connecter, parler, et écrire (une seule phrase, à son arrivée dans le salon vocal).
-pub const BOT_INVITE_PERMISSIONS: u64 = VIEW_CHANNEL | SEND_MESSAGES | CONNECT | SPEAK;
+pub const BOT_INVITE_PERMISSIONS: u64 = VIEW_CHANNEL | SEND_MESSAGES | CONNECT | SPEAK | SET_VOICE_CHANNEL_STATUS;
 
 /// Type de salon « vocal » (les salons de conférence demandent une autorisation de parler : non gérés).
 const GUILD_VOICE: u64 = 2;
@@ -123,20 +125,25 @@ fn client() -> Result<reqwest::Client, ApiError> {
 
 /// `GET {api}{path}` → JSON. Une seule nouvelle tentative si Discord répond « trop de requêtes » (429) avec un délai court.
 pub async fn get(ep: &Endpoints, auth: &Auth, path: &str) -> Result<Value, ApiError> {
-    request(ep, auth, path, None).await
+    request(ep, auth, path, None, false).await
 }
 
 /// `POST {api}{path}` avec un corps JSON → JSON (mêmes règles que `get`).
 pub async fn post(ep: &Endpoints, auth: &Auth, path: &str, body: &Value) -> Result<Value, ApiError> {
-    request(ep, auth, path, Some(body)).await
+    request(ep, auth, path, Some(body), false).await
 }
 
-async fn request(ep: &Endpoints, auth: &Auth, path: &str, body: Option<&Value>) -> Result<Value, ApiError> {
+/// `PUT {api}{path}` : Discord répond souvent sans contenu (204).
+pub async fn put(ep: &Endpoints, auth: &Auth, path: &str, body: &Value) -> Result<(), ApiError> {
+    request(ep, auth, path, Some(body), true).await.map(|_| ())
+}
+
+async fn request(ep: &Endpoints, auth: &Auth, path: &str, body: Option<&Value>, put: bool) -> Result<Value, ApiError> {
     let c = client()?;
     for attempt in 0..2 {
         let url = format!("{}{}", ep.api, path);
         let req = match body {
-            Some(b) => c.post(url).header("Content-Type", "application/json").body(b.to_string()),
+            Some(b) => if put { c.put(url) } else { c.post(url) }.header("Content-Type", "application/json").body(b.to_string()),
             None => c.get(url),
         };
         let resp = req
@@ -150,6 +157,7 @@ async fn request(ep: &Endpoints, auth: &Auth, path: &str, body: Option<&Value>) 
             return Err(ApiError::Bad("réponse trop grande de Discord".into()));
         }
         match status {
+            200..=299 if put => return Ok(Value::Null),
             200..=299 => return serde_json::from_slice(&bytes).map_err(|_| ApiError::Bad("réponse illisible de Discord".into())),
             401 => return Err(ApiError::Unauthorized),
             403 => return Err(ApiError::Forbidden),
@@ -429,8 +437,8 @@ mod tests {
         assert!(u.starts_with("https://discord.com/oauth2/authorize?"));
         assert!(u.contains("client_id=123456789012345678"));
         assert!(u.contains("scope=bot"));
-        assert!(u.contains("permissions=3148800"), "{u}");
-        assert_eq!(BOT_INVITE_PERMISSIONS, 3_148_800);
+        assert!(u.contains("permissions=281474979859456"), "{u}");
+        assert_eq!(BOT_INVITE_PERMISSIONS, 281_474_979_859_456);
     }
 
     #[test]

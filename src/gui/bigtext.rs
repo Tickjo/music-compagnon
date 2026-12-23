@@ -1,6 +1,7 @@
 //! « Paroles en grand » : fenêtre à part (redimensionnable, plein écran avec F11 ou double-clic) qui affiche les paroles
 //! synchronisées en gros, la ligne en cours mise en valeur au centre.
 
+use crate::lyrics::{current_item, with_notes};
 use super::theme;
 use crate::manager::Manager;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
@@ -15,58 +16,6 @@ pub struct BigLyrics {
     anim: std::sync::Mutex<Anim>,
     /// Vrai quand la dernière image montrait une animation en cours.
     animating: AtomicBool,
-}
-
-/// Une ligne affichée : une ligne de paroles, ou une note ♫ (introduction, passage instrumental, trou entre deux lignes).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Item {
-    pub time: f64,
-    pub text: String,
-    pub note: bool,
-}
-
-/// Trou minimal (en secondes) entre la fin estimée d'une ligne et la suivante pour afficher une note.
-const GAP_NOTE: f64 = 4.5;
-/// Les paroles qui commencent après ce délai sont précédées d'une note.
-const INTRO_NOTE: f64 = 3.0;
-
-/// Durée estimée pendant laquelle une ligne est chantée : le format LRC ne donne que les débuts.
-fn sung_for(text: &str) -> f64 {
-    (text.chars().count() as f64 * 0.07 + 1.5).clamp(2.5, 7.0)
-}
-
-/// Paroles + notes : une note avant la première ligne si elle arrive tard, à la place des lignes vides (instrumental)
-/// et dans les trous entre deux lignes éloignées.
-pub fn with_notes(lines: &[(f64, String)]) -> Vec<Item> {
-    let mut out: Vec<Item> = Vec::new();
-    let push_note = |out: &mut Vec<Item>, time: f64| {
-        if !out.last().is_some_and(|l| l.note) {
-            out.push(Item { time, text: String::new(), note: true });
-        }
-    };
-    let Some(first) = lines.first() else { return out };
-    if first.0 >= INTRO_NOTE {
-        push_note(&mut out, 0.0);
-    }
-    for (i, (t, text)) in lines.iter().enumerate() {
-        if text.trim().is_empty() {
-            push_note(&mut out, *t);
-            continue;
-        }
-        out.push(Item { time: *t, text: text.trim().to_string(), note: false });
-        if let Some((next, next_text)) = lines.get(i + 1) {
-            let end = t + sung_for(text);
-            if !next_text.trim().is_empty() && next - end >= GAP_NOTE {
-                push_note(&mut out, end);
-            }
-        }
-    }
-    out
-}
-
-/// Indice de l'élément en cours à `pos` ; avant le premier, on regarde déjà vers lui (indice 0).
-pub fn current_item(items: &[Item], pos: f64) -> usize {
-    items.partition_point(|i| i.time <= pos).saturating_sub(1)
 }
 
 /// Rapproche `f` de `target` en douceur (lissage exponentiel indépendant du rythme d'affichage). Un grand saut (déplacement dans
@@ -105,6 +54,20 @@ fn draw_note(painter: &egui::Painter, c: Pos2, s: f32, color: Color32) {
         painter.line_segment([Pos2::new(h.x + r * 0.9, h.y), Pos2::new(h.x + r * 0.9, top)], stroke);
     }
     painter.line_segment([Pos2::new(heads[0].x + r * 0.9, stems_top[0]), Pos2::new(heads[1].x + r * 0.9, stems_top[1])], egui::Stroke::new((s * 0.17).max(2.0), color));
+}
+
+/// Mise en page d'une ligne de paroles, centrée, à la taille `size` ; la couleur est choisie au moment du dessin.
+fn line_job(text: &str, size: f32, width: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::simple(text.to_string(), FontId::proportional(size), Color32::PLACEHOLDER, width);
+    job.halign = egui::Align::Center;
+    job
+}
+
+/// Le texte déjà mis en page, réduit d'un facteur `scale`, son haut au milieu placé en `at`.
+fn scaled_text(galley: Arc<egui::Galley>, at: Pos2, scale: f32, color: Color32) -> egui::Shape {
+    let mut shape = egui::Shape::Text(egui::epaint::TextShape::new(Pos2::ZERO, galley, color));
+    shape.transform(egui::emath::TSTransform::new(at.to_vec2(), scale));
+    shape
 }
 
 /// État de l'animation (point de focus fractionnaire parmi les lignes) d'une fenêtre de paroles.
@@ -238,6 +201,8 @@ impl BigLyrics {
             idx: usize,
             h: f32,
             galley: Option<std::sync::Arc<egui::Galley>>,
+            scale: f32,
+            color: Color32,
             size: f32,
             alpha: u8,
             w: f32,
@@ -249,10 +214,13 @@ impl BigLyrics {
             let color = Color32::from_white_alpha(255).lerp_to_gamma(accent, w);
             let color = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha as u8);
             if it.note {
-                rows.push(Row { idx, h: size * 1.1, galley: None, size, alpha: alpha as u8, w });
+                rows.push(Row { idx, h: size * 1.1, galley: None, scale: 1.0, color, size, alpha: alpha as u8, w });
             } else {
-                let g = painter.layout(it.text.clone(), FontId::proportional(size), color, width);
-                rows.push(Row { idx, h: g.size().y, galley: Some(g), size, alpha: alpha as u8, w });
+                // mise en page UNE fois, à la grande taille : les retours à la ligne ne changent pas pendant l'animation,
+                // la ligne est ensuite simplement réduite à sa taille du moment
+                let g = painter.layout_job(line_job(&it.text, big, width));
+                let scale = size / big;
+                rows.push(Row { idx, h: g.size().y * scale, galley: Some(g), scale, color, size, alpha: alpha as u8, w });
             }
         }
         // empilement ; le centre de l'écran correspond au point situé entre les lignes `floor` et `ceil` du focus
@@ -275,7 +243,7 @@ impl BigLyrics {
             }
             match &r.galley {
                 Some(g) => {
-                    painter.galley(Pos2::new(rect.center().x - g.size().x / 2.0, top), g.clone(), Color32::WHITE);
+                    painter.add(scaled_text(g.clone(), Pos2::new(rect.center().x, top), r.scale, r.color));
                 }
                 None => {
                     let c = Color32::from_white_alpha(255).lerp_to_gamma(accent, r.w);
@@ -419,5 +387,30 @@ mod tests {
         mgr.hub.set_lyrics(None);
         paint(&ctx);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Le défaut vu à l'écran : une ligne passait d'une à deux lignes (ou l'inverse) en changeant de taille.
+    #[test]
+    fn a_line_keeps_its_wrapping_and_scales_smoothly_while_it_changes_size() {
+        let ctx = egui::Context::default();
+        let mut checked = false;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let g = ui.painter().layout_job(line_job("You should be grateful, it's a wonderful day to die", 60.0, 900.0));
+            let rows = g.rows.len();
+            assert!(rows >= 2, "la ligne doit être assez longue pour se couper");
+            let mut last = 0.0;
+            for step in 0..=20 {
+                let scale = 0.58 + 0.021 * step as f32;
+                let egui::Shape::Text(t) = scaled_text(g.clone(), Pos2::new(500.0, 100.0), scale, Color32::WHITE) else { panic!("texte") };
+                assert_eq!(t.galley.rows.len(), rows, "mêmes retours à la ligne à toutes les tailles");
+                let r = t.visual_bounding_rect();
+                assert!((r.center().x - 500.0).abs() < 3.0, "toujours centré : {r:?}");
+                assert!(r.height() > last, "la taille grandit sans à-coups");
+                last = r.height();
+            }
+            checked = true;
+        });
+        out.textures_delta.clear();
+        assert!(checked);
     }
 }

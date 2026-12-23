@@ -683,6 +683,11 @@ fn lyrics_strip(cv: &mut Canvas, fx: &mut Fx, c: &Ctx) {
     let tw = cv.width(line, 1.0);
     let col = if c.np.playing { cv.hi(c.w as f32 / 2.0, y as f32) } else { MUTED };
     let col = a3(col, c.al * (0.4 + 0.6 * c.fade));
+    // passage sans paroles : une note dessinée (la police de l'overlay n'a pas le caractère ♫)
+    if line == crate::lyrics::NOTE {
+        note_icon(cv, c.w / 2, y + 2, col);
+        return;
+    }
     if tw <= avail {
         cv.text((c.w as f32 - tw) / 2.0, (y + 4) as f32, line, col);
         return;
@@ -692,6 +697,16 @@ fn lyrics_strip(cv: &mut Canvas, fx: &mut Fx, c: &Ctx) {
     let off = if c.np.playing && c.anim { marquee_offset(elapsed, tw - avail) } else { 0.0 };
     fx.scrolling = c.np.playing && c.anim;
     cv.text_clipped(8.0 - off, (y + 4) as f32, line, col, (8.0, y as f32 + 1.0, avail, super::layout::LYRICS_H - 1.0));
+}
+
+/// Deux croches liées (♫), 11 × 11 unités, centrées en `cx`.
+fn note_icon(cv: &mut Canvas, cx: i32, y: i32, col: Color32) {
+    let x = cx - 5;
+    cv.fill(x + 3, y, x + 11, y + 2, col); // barre
+    cv.fill(x + 3, y, x + 4, y + 9, col); // hampes
+    cv.fill(x + 10, y, x + 11, y + 8, col);
+    cv.fill(x, y + 8, x + 4, y + 11, col); // têtes
+    cv.fill(x + 7, y + 7, x + 11, y + 10, col);
 }
 
 /// Décalage horizontal (unités) d'une ligne qui dépasse de `overflow` : pause au début, défilement jusqu'au bout, pause, retour, en boucle.

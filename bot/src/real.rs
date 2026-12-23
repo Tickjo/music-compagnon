@@ -334,6 +334,16 @@ impl Discord for RealDiscord {
         let _ = self.web.post(format!("{API}/channels/{channel}/messages")).header("Authorization", format!("Bot {}", self.token)).header("Content-Type", "application/json").body(body.to_string()).send().await;
     }
 
+    async fn status(&self, channel: u64, text: String) -> Result<(), ()> {
+        let body = serde_json::json!({ "status": text });
+        let sent = self.web.put(format!("{API}/channels/{channel}/voice-status")).header("Authorization", format!("Bot {}", self.token)).header("Content-Type", "application/json").body(body.to_string()).send().await;
+        match sent {
+            Ok(r) if r.status().is_success() => Ok(()),
+            Ok(r) if r.status().as_u16() == 403 => Err(()),
+            _ => Ok(()), // limite de débit ou panne passagère : la ligne suivante réessaiera
+        }
+    }
+
     fn events(&self) -> broadcast::Receiver<DiscordEvent> {
         self.ev.subscribe()
     }

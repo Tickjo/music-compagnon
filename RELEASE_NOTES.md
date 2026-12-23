@@ -1,1 +1,1 @@
-Paroles en grand avec défilement fluide et note de musique pendant les passages sans paroles. Fichiers locaux : volume égalisé entre les morceaux. File d'attente dans le menu Playlists (fichiers locaux et Spotify).
+Paroles dans le statut du salon vocal avec le bot Discord. Corrections : animation des paroles en grand, note de musique sur l'overlay, barre de défilement et ouverture du menu Playlists sur le titre en cours.

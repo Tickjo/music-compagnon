@@ -14,6 +14,7 @@ pub mod oauth;
 pub mod queue;
 pub mod secrets;
 pub mod settings;
+pub mod status;
 #[cfg(test)]
 pub(crate) mod testutil;
 
@@ -180,6 +181,9 @@ struct Inner {
     login_gen: AtomicU64,
     clock: Mutex<Clock>,
     bot_id: Mutex<Option<String>>,
+    /// Paroles du titre joué et rythme d'écriture du statut du salon.
+    feed: status::Feed,
+    pacer: Mutex<status::Pacer>,
 }
 
 #[derive(Clone)]
@@ -220,6 +224,8 @@ impl Voice {
             login_gen: AtomicU64::new(0),
             clock: Mutex::new(Clock::default()),
             bot_id: Mutex::new(None),
+            feed: status::Feed::default(),
+            pacer: Mutex::default(),
         });
         {
             let mut v = lock(&inner.view);
@@ -230,6 +236,15 @@ impl Voice {
         }
         inner.sync_settings_into_view();
         Voice { inner }
+    }
+
+    /// Recherche de paroles utilisée pour le statut du salon vocal.
+    pub fn set_lyrics_fetcher(&self, f: crate::lyrics::Fetcher) {
+        self.inner.feed.set_fetcher(f);
+    }
+
+    pub fn set_status_lyrics(&self, on: bool) {
+        self.inner.update_settings(|s| s.status_lyrics = on);
     }
 
     /// Appelé à chaque changement d'état (pour rafraîchir l'écran).
@@ -254,6 +269,7 @@ impl Voice {
         let i = &self.inner;
         i.rescan_library();
         i.spawn_idle_watch();
+        i.spawn_status_watch();
         if lock(&i.settings).enabled && i.store.exists(BOT_TOKEN) {
             i.start_bot();
         }
@@ -681,6 +697,9 @@ impl Inner {
             (s.bot.take(), s.joined.take())
         };
         if let Some(b) = bot {
+            if let Some((_, c)) = joined {
+                self.clear_status(c).await;
+            }
             b.shutdown(joined.map(|(g, _)| g)).await;
         }
         lock(&self.clock).stop();
@@ -917,6 +936,11 @@ impl Inner {
             return Ok(());
         }
         self.set_conn(ConnStatus::Joining);
+        if let Some((_, old)) = sess.joined
+            && old != target.1
+        {
+            self.clear_status(old).await;
+        }
         if sess.joined.is_some_and(|(g, _)| g != target.0) {
             if let Some((g, _)) = sess.joined {
                 let _ = bot.sb.remove(g).await;
@@ -1073,6 +1097,55 @@ impl Inner {
     }
 
     /// Arrête et quitte le salon ; `why` = information à montrer.
+    /// Texte voulu pour le statut du salon (vide : rien).
+    fn wanted_status(&self) -> String {
+        let (enabled, now) = (lock(&self.settings).status_lyrics, lock(&self.view).now.clone());
+        if !enabled || now.state == PlayState::Stopped {
+            return String::new();
+        }
+        let position = lock(&self.clock).position();
+        let track = status::Track { title: &now.title, artist: &now.artist, duration: now.duration, position, paused: now.state == PlayState::Paused };
+        self.feed.text(&self.rt, &track)
+    }
+
+    fn spawn_status_watch(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        self.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                let Some(i) = weak.upgrade() else { return };
+                i.update_status().await;
+            }
+        });
+    }
+
+    async fn update_status(self: &Arc<Self>) {
+        let Some((_, channel)) = i_joined(self).await else { return };
+        let want = self.wanted_status();
+        let Some(text) = lock(&self.pacer).next(&want, std::time::Instant::now()) else { return };
+        let Some(auth) = self.bot_auth().await else { return };
+        match status::write(&self.ep, &auth, channel.get(), &text).await {
+            Ok(()) => {}
+            Err(ApiError::Forbidden) => {
+                lock(&self.pacer).pause_for(Duration::from_secs(600), std::time::Instant::now());
+                self.set_message(Some("les paroles ne peuvent pas être mises en statut du salon : le bot n'a pas le droit « Définir le statut du salon vocal » (réinvite-le avec « Inviter le bot »)".into()));
+            }
+            Err(e) => {
+                lock(&self.pacer).pause_for(Duration::from_secs(15), std::time::Instant::now());
+                tracing::warn!("bot vocal : statut du salon non écrit : {e}");
+            }
+        }
+    }
+
+    /// Efface le statut tant que le bot est encore dans le salon (ensuite Discord le lui refuserait).
+    async fn clear_status(&self, channel: ChannelId) {
+        let shown = lock(&self.pacer).shown();
+        lock(&self.pacer).reset();
+        if shown && let Some(auth) = self.bot_auth().await {
+            let _ = tokio::time::timeout(Duration::from_secs(2), status::write(&self.ep, &auth, channel.get(), "")).await;
+        }
+    }
+
     async fn stop(self: &Arc<Self>, why: Option<&str>) {
         let (bot, joined) = {
             let mut s = self.session.lock().await;
@@ -1086,7 +1159,8 @@ impl Inner {
             s.idle_since = None;
             (s.bot.clone(), s.joined.take())
         };
-        if let (Some(b), Some((g, _))) = (bot, joined) {
+        if let (Some(b), Some((g, c))) = (bot, joined) {
+            self.clear_status(c).await;
             let _ = b.sb.remove(g).await;
         }
         lock(&self.clock).stop();
@@ -1144,6 +1218,11 @@ impl Inner {
         lock(&self.view).conn = ConnStatus::Idle;
         self.ensure_joined(sess, bot, target).await
     }
+}
+
+/// Le salon où le bot se trouve.
+async fn i_joined(i: &Inner) -> Option<(GuildId, ChannelId)> {
+    i.session.lock().await.joined
 }
 
 /// Texte lisible pour une erreur de connexion vocale.
@@ -1300,7 +1379,7 @@ mod tests {
         assert!(v.set_client_id("abc").is_err());
         assert!(v.set_client_id("12345678901234567").is_ok());
         assert_eq!(v.view().settings.client_id, "12345678901234567");
-        assert!(v.invite_url().unwrap().contains("permissions=3148800"));
+        assert!(v.invite_url().unwrap().contains("permissions=281474979859456"));
         let json = std::fs::read_to_string(dir.join("voice.json")).unwrap();
         assert!(json.contains("12345678901234567") && !json.to_lowercase().contains("token"));
         let again = Voice::new(Handle::current(), dir.clone(), crate::audiolib::Library::load(&dir));
@@ -1423,6 +1502,28 @@ mod tests {
         let (v2, _d) = voice("announce-none");
         v2.inner.announce_join(ChannelId::new(222222222222222222)).await;
         assert!(v2.view().message.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_channel_status_is_written_while_playing_and_cleared_before_leaving() {
+        let ch = "222222222222222222";
+        let m = mock(vec![Route::put(&format!("/channels/{ch}/voice-status"), 204, "")]).await;
+        let dir = tmp_dir("status");
+        let ep = api::Endpoints { api: m.base.clone(), authorize: format!("{}/authorize", m.base) };
+        let v = Voice::with_endpoints(Handle::current(), dir.clone(), ep, crate::audiolib::Library::load(&dir));
+        v.inner.store.save(BOT_TOKEN, &token()).unwrap();
+        v.inner.session.lock().await.joined = Some((GuildId::new(111111111111111111), ChannelId::new(222222222222222222)));
+        lock(&v.inner.view).now = NowPlaying { state: PlayState::Playing, title: "Titre".into(), artist: "Artiste".into(), ..Default::default() };
+        v.inner.update_status().await;
+        v.inner.update_status().await; // inchangé : une seule requête
+        v.inner.clear_status(ChannelId::new(222222222222222222)).await;
+        let bodies: Vec<serde_json::Value> = m.bodies().iter().map(|b| serde_json::from_str(b).unwrap()).collect();
+        assert_eq!(bodies, [serde_json::json!({"status": "♫ Titre · Artiste"}), serde_json::json!({"status": ""})]);
+        assert!(m.requests().iter().all(|(r, _)| r == &format!("PUT /channels/{ch}/voice-status")));
+        // option coupée : rien n'est écrit
+        v.set_status_lyrics(false);
+        v.inner.update_status().await;
+        assert_eq!(m.requests().len(), 2);
     }
 
     #[tokio::test]

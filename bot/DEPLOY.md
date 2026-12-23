@@ -20,8 +20,8 @@ en mémoire le temps de la lecture et l'état est perdu au redémarrage (les ses
 5. **Installation** : garde « Guild Install » coché.
 6. **Si un jeton a déjà été collé quelque part (chat, ticket, capture)**, fais de nouveau *Reset Token* : l'ancien est compromis.
 
-Invitation du bot (bouton « Inviter le bot » de l'appli) : permissions « Voir le salon, Envoyer des messages, Se connecter, Parler »
-(valeur `3148800`), aucune autre.
+Invitation du bot (bouton « Inviter le bot » de l'appli) : permissions « Voir le salon, Envoyer des messages, Se connecter, Parler, Définir le statut du salon vocal »
+(valeur `281474979859456`), aucune autre.
 
 ## 2. Déployer sur Render (gratuit)
 

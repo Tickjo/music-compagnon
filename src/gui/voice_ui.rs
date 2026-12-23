@@ -337,6 +337,10 @@ impl GuiApp {
                     self.mgr.voice.cycle_repeat();
                 }
             });
+            let mut lyrics = v.settings.status_lyrics;
+            if ui.checkbox(&mut lyrics, crate::i18n::tr("Paroles dans le statut du salon vocal")).changed() {
+                self.mgr.voice.set_status_lyrics(lyrics);
+            }
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::tr("Quitter le salon après"));
                 let mut m = v.settings.idle_leave_minutes;

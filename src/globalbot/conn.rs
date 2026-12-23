@@ -61,6 +61,9 @@ fn on_message(i: &Arc<Inner>, v: &Value) {
         Some("ready") => {
             let name = text(&v["user"]["name"], 40);
             lock(&i.view).account = AccountStatus::In(name);
+            let status = v["features"].as_array().is_some_and(|f| f.iter().any(|x| x == "status"));
+            i.server_status.store(status, Ordering::SeqCst);
+            lock(&i.pacer).reset();
             // les pistes déjà reçues par le serveur ne sont pas perdues : l'état est republié
             i.publish_state();
             i.notify();
@@ -85,6 +88,9 @@ fn on_message(i: &Arc<Inner>, v: &Value) {
         }
         Some("session") => {
             let Some(s) = session_from(v) else { return };
+            if lock(&i.view).session.is_none() {
+                lock(&i.pacer).reset(); // nouveau salon : rien n'y est encore écrit
+            }
             let mine = s.mine;
             let current = v["current"].as_u64().and_then(|c| u32::try_from(c).ok());
             lock(&i.view).session = Some(s);

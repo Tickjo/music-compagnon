@@ -48,6 +48,12 @@ struct St {
     spotify_source: bool,
     /// Playlist Spotify choisie.
     spotify_sel: Option<String>,
+    /// Onglet dessiné à l'image précédente (`None` après une ouverture) : à chaque changement, on se replace sur le titre en cours.
+    tab: Option<(bool, bool)>,
+    /// À faire : choisir la liste en cours, puis amener à l'écran la liste choisie et le titre en cours.
+    pick: bool,
+    show_list: bool,
+    show_track: bool,
 }
 
 pub struct Playlists {
@@ -206,6 +212,10 @@ impl Playlists {
             self.placed.store(false, Ordering::SeqCst);
         }
         self.raise.store(true, Ordering::SeqCst);
+        self.st.relock().tab = None;
+        // la liste de lecture de Deezer a pu changer depuis la dernière ouverture : on la redemande
+        self.mgr.hub.forget_gui_tracks(QUEUE_ID);
+        self.st.relock().tracks_req.remove(QUEUE_ID);
         ctx.request_repaint_of(ViewportId::ROOT);
     }
 
@@ -266,6 +276,30 @@ impl Playlists {
         }
     }
 
+    /// Choisit la liste où se trouve le titre en cours, sans remplacer un choix qui le contient déjà.
+    fn pick_current(&self, st: &mut St, view: &crate::state::View, local_mode: bool, spotify_mode: bool, bot: bool) {
+        let playing = view.state.as_ref().is_some_and(|v| v.get("title").and_then(Value::as_str).is_some_and(|t| !t.is_empty()));
+        if spotify_mode {
+            if st.spotify_sel.is_none() && playing {
+                st.spotify_sel = Some(SPOTIFY_QUEUE.to_string());
+            }
+        } else if !local_mode {
+            if st.selected.is_none() && playing {
+                st.selected = Some(QUEUE_ID.to_string());
+            }
+        } else if !bot {
+            let lv = self.mgr.local.view();
+            let Some(path) = lv.path.filter(|_| lv.active) else { return };
+            let lib = &self.mgr.library;
+            let has = |i: usize| lib.tracks(i).contains(&path);
+            if st.local_sel == Some(LOCAL_QUEUE) || st.local_sel.is_some_and(has) {
+                return;
+            }
+            st.local_sel = Some((0..=lib.files_index()).find(|i| has(*i)).unwrap_or(LOCAL_QUEUE));
+            st.tr_scroll = 0.0;
+        }
+    }
+
     /// Dessine la fenêtre ; renvoie vrai quand l'utilisateur la ferme.
     fn ui(&self, ui: &mut egui::Ui) -> bool {
         let pal = theme::get();
@@ -307,6 +341,14 @@ impl Playlists {
         // l'onglet Spotify n'existe que si un compte Premium est relié par l'API officielle
         let spotify_tab = !bot && self.mgr.spotify_playlists_available();
         let spotify_mode = spotify_tab && st.spotify_source;
+        // à l'ouverture et à chaque changement d'onglet : on se replace là où l'on en est
+        if st.tab != Some((local_mode, spotify_mode)) {
+            st.tab = Some((local_mode, spotify_mode));
+            (st.pick, st.show_list, st.show_track) = (true, true, true);
+        }
+        if std::mem::take(&mut st.pick) {
+            self.pick_current(&mut st, &view, local_mode, spotify_mode, bot);
+        }
         if bot {
             g.text(70.0, 13.0, crate::i18n::ts("Bot vocal Discord"), a(pal.accent_hi, 1.0));
         } else {
@@ -427,6 +469,13 @@ impl Playlists {
                 }
                 let max = list.len().saturating_sub(rows) as f32;
                 st.pl_scroll = st.pl_scroll.clamp(0.0, max);
+                if st.show_list
+                    && let Some(sel) = st.selected.as_deref()
+                    && let Some(at) = list.iter().position(|(id, ..)| id == sel)
+                {
+                    st.pl_scroll = scroll_to(at, list.len(), rows);
+                    st.show_list = false;
+                }
                 let first = st.pl_scroll.floor() as usize;
                 for i in 0..rows {
                     let Some((id, title, cover, count)) = list.get(first + i) else { break };
@@ -451,10 +500,11 @@ impl Playlists {
                     }
                     if r.clicked() {
                         st.selected = Some(id.clone());
-                        st.tr_scroll = 0.0;
+                        st.tr_scroll = 0.0; st.show_track = true;
+                        st.show_list = false;
                     }
                 }
-                scrollbar(&g, lx + LEFT_W - 3.0, list_top + 2.0, list_h - 4.0, st.pl_scroll.floor() as usize, list.len(), rows);
+                scrollbar(&g, ui, "left", lx + LEFT_W - 3.0, list_top + 2.0, list_h - 4.0, &mut st.pl_scroll, list.len(), rows);
             }
         }
 
@@ -485,6 +535,12 @@ impl Playlists {
                         if wheel != 0.0 && pointer.is_some_and(|p| g.r(rx, list_top, rw, list_h).contains(p)) {
                             st.tr_scroll -= wheel / (ROW_TR * k);
                         }
+                        if st.show_track {
+                            if let Some(at) = items.iter().position(|t| is_current(now.as_ref(), t)) {
+                                st.tr_scroll = scroll_to(at, items.len(), rows);
+                            }
+                            st.show_track = false;
+                        }
                         st.tr_scroll = st.tr_scroll.clamp(0.0, items.len().saturating_sub(rows) as f32);
                         let first = st.tr_scroll.floor() as usize;
                         let mut play: Option<String> = None;
@@ -511,7 +567,7 @@ impl Playlists {
                                 play = Some(s(t, "id"));
                             }
                         }
-                        scrollbar(&g, rx + rw - 5.0, list_top + 2.0, list_h - 4.0, first, items.len(), rows);
+                        scrollbar(&g, ui, "right", rx + rw - 5.0, list_top + 2.0, list_h - 4.0, &mut st.tr_scroll, items.len(), rows);
                         if let Some(track) = play {
                             let msg = json!({"action": "playPlaylist", "playlistId": sel, "trackId": track});
                             drop(st);
@@ -590,6 +646,10 @@ impl Playlists {
                     st.pl_scroll -= wheel / (ROW_PL * k);
                 }
                 st.pl_scroll = st.pl_scroll.clamp(0.0, total.saturating_sub(rows) as f32);
+                if st.show_list && let Some(sel) = st.spotify_sel.as_deref() {
+                    st.pl_scroll = list.iter().position(|p| p.id == sel).map_or(0.0, |at| scroll_to(at + 1, total, rows));
+                    st.show_list = false;
+                }
                 let first = st.pl_scroll.floor() as usize;
                 for i in 0..rows {
                     let ry = list_top + 2.0 + i as f32 * ROW_PL;
@@ -616,10 +676,11 @@ impl Playlists {
                     g.text(lx + 32.0, ry + 13.0, &crate::i18n::tr(&format!("{} titres", p.tracks)), a(MUTED, 1.0));
                     if r.clicked() {
                         st.spotify_sel = Some(p.id.clone());
-                        st.tr_scroll = 0.0;
+                        st.tr_scroll = 0.0; st.show_track = true;
+                        st.show_list = false;
                     }
                 }
-                scrollbar(g, lx + LEFT_W - 3.0, list_top + 2.0, list_h - 4.0, first, total, rows);
+                scrollbar(g, ui, "left", lx + LEFT_W - 3.0, list_top + 2.0, list_h - 4.0, &mut st.pl_scroll, total, rows);
             }
         }
 
@@ -650,6 +711,13 @@ impl Playlists {
                         if wheel != 0.0 && pointer.is_some_and(|p| g.r(rx, list_top, rw, list_h).contains(p)) {
                             st.tr_scroll -= wheel / (ROW_TR * k);
                         }
+                        if st.show_track {
+                            // la file d'attente commence déjà au titre suivant
+                            if !queue && let Some(at) = items.iter().position(|t| is_current(now.as_ref(), &json!({"title": t.title, "artist": t.artist}))) {
+                                st.tr_scroll = scroll_to(at, items.len(), rows);
+                            }
+                            st.show_track = false;
+                        }
                         st.tr_scroll = st.tr_scroll.clamp(0.0, items.len().saturating_sub(rows) as f32);
                         let first = st.tr_scroll.floor() as usize;
                         let mut play: Option<String> = None;
@@ -674,7 +742,7 @@ impl Playlists {
                                 play = Some(t.id.clone());
                             }
                         }
-                        scrollbar(g, rx + rw - 5.0, list_top + 2.0, list_h - 4.0, first, items.len(), rows);
+                        scrollbar(g, ui, "right", rx + rw - 5.0, list_top + 2.0, list_h - 4.0, &mut st.tr_scroll, items.len(), rows);
                         if let Some(track) = play {
                             self.mgr.spotify_play_playlist(&sel, Some(&track), false);
                         }
@@ -744,6 +812,12 @@ impl Playlists {
                 st.pl_scroll -= wheel / (ROW_PL * k);
             }
             st.pl_scroll = st.pl_scroll.clamp(0.0, entries.len().saturating_sub(rows) as f32);
+            if st.show_list && let Some(sel) = st.local_sel {
+                if let Some(at) = entries.iter().position(|e| e.0 == sel) {
+                    st.pl_scroll = scroll_to(at, entries.len(), rows);
+                }
+                st.show_list = false;
+            }
             let first = st.pl_scroll.floor() as usize;
             for i in 0..rows {
                 let Some((idx, name, count, missing)) = entries.get(first + i) else { break };
@@ -769,7 +843,8 @@ impl Playlists {
                 g.text(lx + 32.0, ry + 13.0, &sub, if *missing { ERROR } else { a(MUTED, 1.0) });
                 if r.clicked() {
                     st.local_sel = Some(*idx);
-                    st.tr_scroll = 0.0;
+                    st.tr_scroll = 0.0; st.show_track = true;
+                        st.show_list = false;
                 }
                 // retirer ce dossier de la bibliothèque (les fichiers ne sont pas touchés)
                 let rm = hit(ui, &format!("rm{i}"), lx + LEFT_W - 22.0, ry + 4.0, 16.0, 16.0);
@@ -789,7 +864,7 @@ impl Playlists {
                     }
                 }
             }
-            scrollbar(g, lx + LEFT_W - 3.0, list_top + 2.0, left_h - 4.0, first, entries.len(), rows);
+            scrollbar(g, ui, "left", lx + LEFT_W - 3.0, list_top + 2.0, left_h - 4.0, &mut st.pl_scroll, entries.len(), rows);
         }
 
         // boutons : choisir des dossiers (sélecteur Windows ; glisser-déposer aussi) et actualiser
@@ -852,7 +927,7 @@ impl Playlists {
                             self.mgr.local.jump(first + i + 1 - head);
                         }
                     }
-                    scrollbar(g, rx + rw - 5.0, list_top + 2.0, list_h - 4.0, first, items.len(), rows);
+                    scrollbar(g, ui, "right", rx + rw - 5.0, list_top + 2.0, list_h - 4.0, &mut st.tr_scroll, items.len(), rows);
                 }
             }
             Some(sel) => {
@@ -864,6 +939,12 @@ impl Playlists {
                     if wheel != 0.0 && pointer.is_some_and(|p| g.r(rx, list_top, rw, list_h).contains(p)) {
                         st.tr_scroll -= wheel / (ROW_TR * k);
                     }
+                    if st.show_track {
+                        if let Some(at) = tracks.iter().position(|p| Some(p) == lv.path.as_ref()) {
+                            st.tr_scroll = scroll_to(at, tracks.len(), rows);
+                        }
+                        st.show_track = false;
+                    }
                     st.tr_scroll = st.tr_scroll.clamp(0.0, tracks.len().saturating_sub(rows) as f32);
                     let first = st.tr_scroll.floor() as usize;
                     let mut play: Option<usize> = None;
@@ -872,7 +953,7 @@ impl Playlists {
                         let ry = list_top + 2.0 + i as f32 * ROW_TR;
                         let r = hit(ui, &format!("tr{i}"), rx + 2.0, ry, rw - 10.0, ROW_TR - 2.0);
                         let name = crate::audiolib::entry_from_path(path).title;
-                        let current = lv.active && !lv.title.is_empty() && lv.title.eq_ignore_ascii_case(&name);
+                        let current = lv.active && lv.path.as_ref() == Some(path);
                         if current {
                             g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, a(accent, 0.30));
                         } else if r.hovered() {
@@ -887,7 +968,7 @@ impl Playlists {
                             play = Some(first + i);
                         }
                     }
-                    scrollbar(g, rx + rw - 5.0, list_top + 2.0, list_h - 4.0, first, tracks.len(), rows);
+                    scrollbar(g, ui, "right", rx + rw - 5.0, list_top + 2.0, list_h - 4.0, &mut st.tr_scroll, tracks.len(), rows);
                     if let Some(t) = play {
                         self.start_local(sel, t, false, local_on, bot);
                     }
@@ -993,13 +1074,34 @@ fn draw_loading(g: &G, ui: &egui::Ui, x: f32, _y: f32, w: f32, top: f32, bot: f3
     }
 }
 
-fn scrollbar(g: &G, x: f32, y: f32, h: f32, scroll: usize, total: usize, rows: usize) {
+/// Barre de défilement : on peut la faire glisser, ou cliquer à l'endroit voulu. `scroll` est en lignes.
+#[allow(clippy::too_many_arguments)]
+fn scrollbar(g: &G, ui: &mut egui::Ui, id: &str, x: f32, y: f32, h: f32, scroll: &mut f32, total: usize, rows: usize) {
     if total <= rows {
         return;
     }
     let thumb = (h * rows as f32 / total as f32).max(12.0);
-    let ty = y + (h - thumb) * scroll as f32 / (total - rows) as f32;
-    g.rrect(x, ty, 2.0, thumb, 1.0, a(MUTED, 0.6));
+    let max = (total - rows) as f32;
+    // zone saisissable plus large que le trait
+    let r = ui.interact(g.r(x - 4.0, y, 9.0, h), egui::Id::unique(("pl-scroll", id)), Sense::click_and_drag());
+    let held = r.is_pointer_button_down_on() || r.dragged();
+    if held && let Some(p) = r.interact_pointer_pos() {
+        let at = (p.y - g.r(x, y, 1.0, 1.0).top()) / g.k;
+        *scroll = scroll_at(at, h, thumb, max);
+    }
+    let ty = y + (h - thumb) * scroll.floor().clamp(0.0, max) / max;
+    let on = held || r.hovered();
+    g.rrect(x - if on { 1.0 } else { 0.0 }, ty, if on { 4.0 } else { 2.0 }, thumb, 2.0, a(MUTED, if on { 1.0 } else { 0.6 }));
+}
+
+/// Position de défilement quand le pointeur est à `at` sous le haut de la barre (le curseur se centre sous le pointeur).
+fn scroll_at(at: f32, h: f32, thumb: f32, max: f32) -> f32 {
+    ((at - thumb / 2.0) / (h - thumb).max(1.0)).clamp(0.0, 1.0) * max
+}
+
+/// Défilement qui met la ligne `index` bien en vue (un tiers sous le haut de la liste).
+fn scroll_to(index: usize, total: usize, rows: usize) -> f32 {
+    index.saturating_sub(rows / 3).min(total.saturating_sub(rows)) as f32
 }
 
 #[cfg(test)]
@@ -1083,5 +1185,62 @@ mod tests {
         assert!(!is_current(Some(&json!({"title": "Other", "artist": "Adele"})), &t));
         assert!(!is_current(None, &t));
         assert_eq!(fmt_dur(125.0), "2:05");
+    }
+
+    #[test]
+    fn the_scrollbar_maps_the_pointer_to_a_line_and_lists_open_on_the_current_title() {
+        // barre de 200, curseur de 40, 90 lignes hors écran
+        assert_eq!(scroll_at(0.0, 200.0, 40.0, 90.0), 0.0);
+        assert_eq!(scroll_at(100.0, 200.0, 40.0, 90.0), 45.0);
+        assert_eq!(scroll_at(500.0, 200.0, 40.0, 90.0), 90.0);
+        assert_eq!(scroll_to(0, 100, 10), 0.0);
+        assert_eq!(scroll_to(50, 100, 10), 47.0);
+        assert_eq!(scroll_to(99, 100, 10), 90.0);
+        assert_eq!(scroll_to(2, 4, 10), 0.0);
+    }
+
+    /// Ouvrir la fenêtre pendant qu'un titre joue : la liste de lecture est choisie et placée sur ce titre ; faire glisser la
+    /// barre de droite fait défiler.
+    #[tokio::test]
+    async fn opening_shows_the_current_title_and_the_scrollbar_can_be_dragged() {
+        let dir = std::env::temp_dir().join(format!("pl-at-{}", crate::config::random_token(6)));
+        let mgr = Manager::new(tokio::runtime::Handle::current(), dir.clone(), BridgeConfig { port: 0, token: "t".into() }, Settings::default());
+        mgr.hub.set_flags(crate::state::Flags::ALL_ON);
+        let (tx, _rx) = mpsc::unbounded_channel();
+        mgr.hub.register(Role::Extension, tx).unwrap();
+        mgr.hub.from_extension(json!({"type": "state", "state": {"title": "Titre 60", "artist": "Artiste", "duration": 200, "position": 1, "playing": true}}));
+        mgr.hub.from_extension(json!({"type": "playlists", "items": []}));
+        let pl = Playlists::new(mgr.clone(), CoverSet::new(tokio::runtime::Handle::current()));
+        let ctx = egui::Context::default();
+        let size = Vec2::new(PW * 1.5, PH * 1.5);
+        pl.open(&ctx);
+        frame(&pl, &ctx, size);
+        assert_eq!(pl.st.relock().selected.as_deref(), Some(QUEUE_ID));
+        let items: Vec<Value> = (0..100).map(|i| json!({"id": format!("{i}"), "title": format!("Titre {i}"), "artist": "Artiste", "duration": 200})).collect();
+        mgr.hub.from_extension(json!({"type": "tracks", "playlistId": QUEUE_ID, "items": items}));
+        frame(&pl, &ctx, size);
+        frame(&pl, &ctx, size);
+        let at = pl.st.relock().tr_scroll;
+        assert!(at > 50.0 && at <= 60.0, "le titre 60 est à l'écran : {at}");
+
+        // glisser la barre tout en bas
+        let k = 1.5;
+        let x = (PW - 12.0 - 5.0 + 1.0) * k;
+        let press = |ctx: &egui::Context, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                pl.ui(ui);
+            });
+            out.textures_delta.clear();
+        };
+        let start = Pos2::new(x, 60.0 * k);
+        let end = Pos2::new(x, (PH - 12.0) * k);
+        press(&ctx, vec![egui::Event::PointerMoved(start)]);
+        press(&ctx, vec![egui::Event::PointerButton { pos: start, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
+        press(&ctx, vec![egui::Event::PointerMoved(end)]);
+        press(&ctx, vec![egui::Event::PointerButton { pos: end, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
+        let after = pl.st.relock().tr_scroll;
+        assert!(after > 85.0, "tout en bas : {after}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

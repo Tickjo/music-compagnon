@@ -565,3 +565,25 @@ async fn tokens_and_addresses_never_come_back_to_clients() {
         assert!(!s.contains("token") && !s.contains("127.0.0.1"), "{s}");
     }
 }
+
+#[tokio::test]
+async fn only_the_host_writes_the_channel_status_and_it_is_cleared_on_leaving() {
+    let e = env_with(|c| c.status_gap = Duration::from_millis(400)).await;
+    let mut o = started(&e).await;
+    e.discord.set_voice(GUILD, 3, "Intrus", Some(CHAN));
+    let mut i = Client::login(&e, STRANGER).await;
+    i.send(json!({"t": "status", "text": "pirate"})).await;
+    assert_eq!(i.error().await, "no_session");
+
+    o.send(json!({"t": "status", "text": "♫ première\nligne"})).await;
+    o.send(json!({"t": "status", "text": "trop tôt"})).await;
+    o.send(json!({"t": "ping"})).await;
+    o.expect("pong").await;
+    assert_eq!(e.discord.statuses(), [(CHAN, "♫ premièreligne".to_string())], "caractères de contrôle retirés, envoi trop rapproché ignoré");
+    o.send(json!({"t": "status", "text": 5})).await;
+    assert_eq!(o.error().await, "bad_message");
+
+    o.send(json!({"t": "leave"})).await;
+    o.expect("closed").await;
+    assert_eq!(e.discord.statuses().last(), Some(&(CHAN, String::new())), "effacé avant de quitter");
+}

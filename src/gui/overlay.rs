@@ -87,7 +87,7 @@ pub fn now_playing(v: &View) -> Option<NowPlaying> {
     let can_volume = s.get("canVolume").and_then(|x| x.as_bool()).unwrap_or(false);
     let volume = s.get("volume").and_then(|x| x.as_f64()).filter(|x| x.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0);
     let can_seek = s.get("canSeek").and_then(|x| x.as_bool()).unwrap_or(false);
-    let lyric = v.lyrics.as_ref().filter(|(k, _)| crate::lyrics::track_key(s).is_some_and(|(tk, _)| &tk == k)).map(|(_, l)| crate::lyrics::lines_at(l, position + 0.15).0);
+    let lyric = v.lyrics.as_ref().filter(|(k, _)| crate::lyrics::track_key(s).is_some_and(|(tk, _)| &tk == k)).map(|(_, l)| crate::lyrics::shown_at(l, position + 0.15));
     Some(NowPlaying {
         title,
         artist: text("artist").unwrap_or_default(),
@@ -946,7 +946,7 @@ mod tests {
     fn lyric_line_comes_from_the_hub_only_for_the_same_track() {
         let st = json!({"title":"T","artist":"A","album":"Al","duration":200.0,"playing":true,"position":10.0});
         let (key, _) = crate::lyrics::track_key(&st).unwrap();
-        let lines = std::sync::Arc::new(crate::lyrics::parse_lrc("[00:05.00]A\n[00:20.00]B"));
+        let lines = std::sync::Arc::new(crate::lyrics::parse_lrc("[00:08.00]A\n[00:12.00]B"));
         let mut v = view(Some(st.clone()), 0);
         assert_eq!(now_playing(&v).unwrap().lyric, None, "pas de paroles reçues");
         v.lyrics = Some((key.clone(), lines.clone()));

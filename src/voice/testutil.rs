@@ -17,6 +17,9 @@ impl Route {
     pub fn post(target: &str, status: u16, body: &str) -> Route {
         Route { method: "POST", target: target.into(), responses: vec![(status, body.into())] }
     }
+    pub fn put(target: &str, status: u16, body: &str) -> Route {
+        Route { method: "PUT", target: target.into(), responses: vec![(status, body.into())] }
+    }
     /// Réponses successives (la dernière se répète).
     pub fn sequence(target: &str, responses: Vec<(u16, String)>) -> Route {
         Route { method: "GET", target: target.into(), responses }

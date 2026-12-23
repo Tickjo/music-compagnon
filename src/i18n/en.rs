@@ -903,4 +903,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Met tous les morceaux au même niveau : aucun n'est beaucoup plus fort qu'un autre", "Plays every track at the same level: none is much louder than another"),
     ("File d'attente", "Queue"),
     ("La file d'attente est vide", "The queue is empty"),
+    ("Paroles dans le statut du salon vocal", "Lyrics in the voice channel status"),
+    ("les paroles ne peuvent pas être mises en statut du salon : le bot n'a pas le droit « Définir le statut du salon vocal » (réinvite-le avec « Inviter le bot »)", "the lyrics can't be set as the channel status: the bot lacks the \"Set Voice Channel Status\" permission (invite it again with \"Invite the bot\")"),
+    ("Les paroles ne peuvent pas être mises en statut du salon : le bot n'a pas le droit « Définir le statut du salon vocal » sur ce serveur (réinvite-le avec « Inviter le bot »)", "The lyrics can't be set as the channel status: the bot lacks the \"Set Voice Channel Status\" permission on this server (invite it again with \"Invite the bot\")"),
 ];

@@ -55,6 +55,8 @@ pub trait Discord: Send + Sync + 'static {
     async fn leave(&self, guild: u64);
     /// Écrit dans le salon (sans aucune mention interprétée).
     async fn say(&self, channel: u64, text: String);
+    /// Écrit (texte vide : efface) le statut d'un salon vocal.
+    async fn status(&self, channel: u64, text: String) -> Result<(), ()>;
     fn events(&self) -> broadcast::Receiver<DiscordEvent>;
 }
 

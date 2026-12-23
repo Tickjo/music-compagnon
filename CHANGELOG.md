@@ -1,5 +1,12 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.18.1
+- **Bot Discord** : la ligne de paroles en cours s'affiche dans le statut du salon vocal (les deux bots, case « Paroles dans le statut du salon vocal »). Le bot a besoin de la permission « Définir le statut du salon vocal » : invite-le de nouveau. Les lignes très rapprochées peuvent être sautées.
+- **Paroles en grand** : les lignes ne se recoupent plus pendant l'animation de taille.
+- **Overlay et tableau de bord** : la note de musique s'affiche aussi pendant l'introduction et les passages sans paroles.
+- **Menu Playlists** : la barre de défilement à droite fonctionne (clic et glissement).
+- **Menu Playlists** : il s'ouvre sur la liste et le titre en cours de lecture.
+
 ## 1.18.0
 - **Paroles en grand** : défilement fluide d'une ligne à l'autre (taille, opacité et couleur changent en continu).
 - **Paroles en grand** : une note de musique s'affiche pendant l'introduction quand les paroles ne commencent pas tout de suite, et pendant les passages sans paroles.

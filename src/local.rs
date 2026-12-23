@@ -191,6 +191,8 @@ pub struct LocalView {
     pub title: String,
     pub artist: String,
     pub album: String,
+    /// Fichier en cours.
+    pub path: Option<std::path::PathBuf>,
     pub position: f64,
     pub duration: f64,
     pub queue_len: usize,
@@ -473,11 +475,13 @@ fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
             v.position = pos;
             v.error = error;
             if let Some(c) = cur {
+                v.path = Some(c.entry.path.clone());
                 v.title = c.entry.title.clone();
                 v.artist = c.entry.artist.clone();
                 v.album = c.album.clone();
                 v.duration = c.duration;
             } else {
+                v.path = None;
                 v.title.clear();
                 v.artist.clear();
                 v.album.clear();

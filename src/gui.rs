@@ -1552,7 +1552,7 @@ impl GuiApp {
                 .as_ref()
                 .and_then(|s| {
                     let (k, l) = v.lyrics.as_ref()?;
-                    (crate::lyrics::track_key(s)?.0 == *k).then(|| crate::lyrics::lines_at(l, s.get("position").and_then(|p| p.as_f64()).unwrap_or(0.0) + 0.15).0)
+                    (crate::lyrics::track_key(s)?.0 == *k).then(|| crate::lyrics::shown_at(l, s.get("position").and_then(|p| p.as_f64()).unwrap_or(0.0) + 0.15))
                 })
                 .unwrap_or_else(|| if v.state.is_none() { crate::i18n::ts("Les paroles défilent ici").into() } else { String::new() })
         } else {
