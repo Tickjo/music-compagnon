@@ -98,9 +98,10 @@ jobs:
         working-directory: android
         run: |
           # Sur un tag, la release est créée en parallèle par le workflow « release » (compilation Windows) : on l'attend.
-          for i in $(seq 1 60); do
+          # « release » lance d'abord tous les tests : jusqu'à 75 minutes d'attente.
+          for i in $(seq 1 150); do
             gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && break
-            echo "Release $TAG pas encore publiée, nouvelle vérification dans 30 s ($i/60)"
+            echo "Release $TAG pas encore publiée, nouvelle vérification dans 30 s ($i/150)"
             sleep 30
           done
           gh release upload "$TAG" music-compagnon-android.apk music-compagnon-android.json --repo "$GITHUB_REPOSITORY" --clobber

@@ -1,17 +1,34 @@
 # Compile l'exécutable Windows (tests inclus) et le JAR du mod.
+# Sur une étiquette « vX.Y.Z », ce n'est pas « push » qui le lance mais « release » (workflow_call), qui attend son succès.
 name: build
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: ['**']
+  workflow_call:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  checks:
+    # Vérifications rapides : elles échouent en quelques minutes, sans attendre Windows.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev cmake pkg-config
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Tests de l'extension
+        run: for f in extension/tests/*.test.js; do echo "== $f"; node "$f" || exit 1; done
+
   windows-exe:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --release --no-fail-fast
-      - run: cargo test --release -p mc-relay --no-fail-fast
-      - run: cargo test --release -p mc-bot --no-fail-fast
-      - run: cargo build --release
+      - run: cargo test --release --locked --no-fail-fast
+      - run: cargo test --release --locked -p mc-relay --no-fail-fast
+      - run: cargo test --release --locked -p mc-bot --no-fail-fast
+      - run: cargo build --release --locked
       - uses: actions/upload-artifact@v4
         with: { name: music-compagnon-windows, path: target/release/music-compagnon.exe }
       # Compile l'installateur à chaque push : une erreur du script se voit ici, pas le jour d'une release.

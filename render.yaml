@@ -8,7 +8,7 @@ services:
     dockerfilePath: ./relay/Dockerfile
     dockerContext: .
     healthCheckPath: /health
-    autoDeployTrigger: commit
+    autoDeployTrigger: checksPass
     envVars:
       - key: RELAY_TRUST_PROXY
         value: "1"
@@ -26,7 +26,7 @@ services:
     dockerfilePath: ./bot/Dockerfile
     dockerContext: .
     healthCheckPath: /health
-    autoDeployTrigger: commit
+    autoDeployTrigger: checksPass
     envVars:
       - key: DISCORD_BOT_TOKEN
         sync: false
