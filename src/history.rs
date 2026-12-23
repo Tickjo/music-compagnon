@@ -79,7 +79,7 @@ pub fn load(dir: &Path) -> Vec<Entry> {
     if v.len() > MAX_ENTRIES {
         v.drain(..v.len() - MAX_ENTRIES);
         let body: String = v.iter().filter_map(|e| serde_json::to_string(e).ok()).map(|l| l + "\n").collect();
-        let _ = std::fs::write(path(dir), body);
+        let _ = crate::config::write_private(&path(dir), &body);
     }
     v
 }

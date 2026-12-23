@@ -431,7 +431,7 @@ impl Store {
             c.clear(); // jamais de fichier sans limite
         }
         if let Ok(t) = serde_json::to_string(&*c) {
-            let _ = std::fs::write(&self.path, t);
+            let _ = crate::config::write_private(&self.path, &t);
         }
     }
 
@@ -505,7 +505,7 @@ impl Store {
                 o.insert(key.to_string(), v);
             }
             if let Ok(t) = serde_json::to_string(&*o) {
-                let _ = std::fs::write(&self.offsets_path, t);
+                let _ = crate::config::write_private(&self.offsets_path, &t);
             }
         }
         self.publish(key);
