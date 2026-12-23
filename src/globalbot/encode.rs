@@ -91,7 +91,7 @@ impl Sink {
         if self.resampler.is_none() {
             self.pcm.extend_from_slice(interleaved_stereo);
         } else {
-            for f in interleaved_stereo.chunks_exact(2) {
+            for f in interleaved_stereo.as_chunks::<2>().0 {
                 self.pending_in[0].push(f[0]);
                 self.pending_in[1].push(f[1]);
             }

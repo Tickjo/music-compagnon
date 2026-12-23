@@ -14,7 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Version FIXE : avec « stable », une nouvelle règle de clippy bloquerait une release sans que le code ait changé.
+      - uses: dtolnay/rust-toolchain@1.100.1
         with: { components: clippy }
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev cmake pkg-config
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
