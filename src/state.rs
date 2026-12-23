@@ -146,6 +146,18 @@ pub fn rate_of(state: &Value) -> f64 {
     state.get("rate").and_then(Value::as_f64).filter(|r| r.is_finite() && *r > 0.0).map_or(1.0, |r| r.clamp(0.25, 4.0))
 }
 
+/// Position à afficher MAINTENANT : la dernière position reçue, avancée (en lecture seulement) de l'âge de l'état multiplié par
+/// la vitesse, et bornée par la durée. Toutes les surfaces (fenêtre, grandes paroles, overlay, écoute à plusieurs) passent par
+/// ici : sinon l'une d'elles oublie la vitesse et dérive dès qu'on n'est plus à ×1.
+pub fn live_position(state: &Value, age_ms: u128) -> f64 {
+    let num = |k: &str| state.get(k).and_then(Value::as_f64).filter(|x| x.is_finite());
+    let mut pos = num("position").unwrap_or(0.0).max(0.0);
+    if state.get("playing").and_then(Value::as_bool).unwrap_or(false) {
+        pos += age_ms as f64 / 1000.0 * rate_of(state);
+    }
+    num("duration").filter(|d| *d > 0.0).map_or(pos, |d| pos.min(d))
+}
+
 fn wall_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0)
 }
@@ -1399,5 +1411,21 @@ mod tests {
             got.push(serde_json::from_str::<Value>(&t).unwrap());
         }
         assert!(got.iter().any(|m| m["platform"] == "spotify" && m["playlists"] == true), "{got:?}");
+    }
+}
+
+#[cfg(test)]
+mod live_position_tests {
+    use super::live_position;
+    use serde_json::json;
+
+    #[test]
+    fn follows_the_playback_rate_and_stays_in_bounds() {
+        let st = |playing: bool, rate: f64| json!({"position": 10.0, "duration": 100.0, "playing": playing, "rate": rate});
+        assert_eq!(live_position(&st(true, 2.0), 3000), 16.0, "à ×2, trois secondes en valent six");
+        assert_eq!(live_position(&st(true, 1.0), 3000), 13.0);
+        assert_eq!(live_position(&st(false, 2.0), 3000), 10.0, "en pause rien n'avance");
+        assert_eq!(live_position(&st(true, 2.0), 600_000), 100.0, "jamais au-delà de la durée");
+        assert_eq!(live_position(&json!({"position": -4.0}), 0), 0.0);
     }
 }

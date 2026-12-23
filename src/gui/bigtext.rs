@@ -154,13 +154,7 @@ impl BigLyrics {
             let (k, _) = crate::lyrics::track_key(s)?;
             view.lyrics.as_ref().filter(|(lk, _)| *lk == k).map(|(_, l)| l.clone())
         });
-        let pos = st
-            .map(|s| {
-                let p = s.get("position").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let playing = s.get("playing").and_then(|v| v.as_bool()).unwrap_or(false);
-                p + if playing { view.state_age_ms as f64 / 1000.0 } else { 0.0 } + 0.15
-            })
-            .unwrap_or(0.0);
+        let pos = st.map(|s| crate::state::live_position(s, view.state_age_ms) + 0.15).unwrap_or(0.0);
         let Some(lines) = lines else {
             painter.text(rect.center(), Align2::CENTER_CENTER, crate::i18n::ts("Pas de paroles synchronisées pour ce morceau."), FontId::proportional((h * 0.05).clamp(14.0, 36.0)), Color32::from_white_alpha(130));
             self.controls(ui, rect, full);

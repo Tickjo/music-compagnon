@@ -777,13 +777,7 @@ impl GuiApp {
         let album = st.get("album").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let playing = st.get("playing").and_then(|v| v.as_bool()).unwrap_or(false);
         let duration = st.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let mut pos = st.get("position").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        if playing {
-            pos += view.state_age_ms as f64 / 1000.0; // la barre avance entre deux mises à jour
-        }
-        if duration > 0.0 {
-            pos = pos.min(duration);
-        }
+        let pos = crate::state::live_position(st, view.state_age_ms); // la barre avance entre deux mises à jour
         let volume = st.get("volume").and_then(|v| v.as_f64());
 
         ui.horizontal(|ui| {

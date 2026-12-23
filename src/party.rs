@@ -266,10 +266,7 @@ pub fn local_from_state(state: &Value, age_ms: u128, platform: &str) -> Option<L
     }
     let s = |k: &str| state.get(k).and_then(Value::as_str).unwrap_or("");
     let playing = state.get("playing").and_then(Value::as_bool).unwrap_or(false);
-    let mut pos = state.get("position").and_then(Value::as_f64).unwrap_or(0.0);
-    if playing {
-        pos += age_ms as f64 / 1000.0;
-    }
+    let pos = crate::state::live_position(state, age_ms);
     let id = track_id(provider, s("url"));
     let track = Track::from_json(&json!({
         "title": s("title"), "artist": s("artist"), "id": id, "provider": provider,

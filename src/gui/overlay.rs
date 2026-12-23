@@ -77,13 +77,7 @@ pub fn now_playing(v: &View) -> Option<NowPlaying> {
     let title = text("title")?;
     let playing = s.get("playing").and_then(|x| x.as_bool()).unwrap_or(false);
     let duration = s.get("duration").and_then(|x| x.as_f64()).filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0);
-    let mut position = s.get("position").and_then(|x| x.as_f64()).filter(|p| p.is_finite()).unwrap_or(0.0).max(0.0);
-    if playing {
-        position += v.state_age_ms as f64 / 1000.0 * crate::state::rate_of(s);
-    }
-    if duration > 0.0 {
-        position = position.min(duration);
-    }
+    let position = crate::state::live_position(s, v.state_age_ms);
     let can_volume = s.get("canVolume").and_then(|x| x.as_bool()).unwrap_or(false);
     let volume = s.get("volume").and_then(|x| x.as_f64()).filter(|x| x.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0);
     let can_seek = s.get("canSeek").and_then(|x| x.as_bool()).unwrap_or(false);
