@@ -17,6 +17,7 @@ async fn main() {
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8788);
     let mut cfg = Config::default();
     cfg.trust_proxy = env_flag("BOT_TRUST_PROXY");
+    cfg.fly = std::env::var_os("FLY_APP_NAME").is_some(); // variable posée par Fly.io lui-même
     if let Some(h) = std::env::var("BOT_PROXY_HOPS").ok().and_then(|v| v.parse().ok()) {
         cfg.proxy_hops = h;
     }

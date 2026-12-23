@@ -6,6 +6,7 @@ use tokio::{net::TcpListener, sync::watch};
 async fn main() {
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8787);
     let mut cfg = mc_relay::Config { trust_proxy: std::env::var("RELAY_TRUST_PROXY").is_ok_and(|v| v == "1"), proxy_hops: std::env::var("RELAY_PROXY_HOPS").ok().and_then(|v| v.parse().ok()).unwrap_or(1), ..Default::default() };
+    cfg.fly = std::env::var_os("FLY_APP_NAME").is_some(); // variable posée par Fly.io lui-même
     if let Some(n) = std::env::var("RELAY_MAX_SESSIONS").ok().and_then(|v| v.parse().ok()) {
         cfg.max_sessions = n;
     }

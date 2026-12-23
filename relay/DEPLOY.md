@@ -68,7 +68,7 @@ Sans Docker : `cargo build --release -p mc-relay` puis `PORT=8787 RELAY_TRUST_PR
 | Variable | Défaut | Rôle |
 |---|---|---|
 | `PORT` | `8787` | port d'écoute |
-| `RELAY_TRUST_PROXY` | `0` | `1` derrière un proxy de confiance : l'IP réelle vient de `Fly-Client-IP` / `X-Forwarded-For` (sinon toutes les limites par IP s'appliqueraient au proxy). **Ne l'active que si le relais n'est joignable que par le proxy.** |
+| `RELAY_TRUST_PROXY` | `0` | `1` derrière un proxy de confiance : l'IP réelle vient de `X-Forwarded-For` (ou de `Fly-Client-IP`, uniquement sur Fly.io) (sinon toutes les limites par IP s'appliqueraient au proxy). **Ne l'active que si le relais n'est joignable que par le proxy.** |
 | `RELAY_PROXY_HOPS` | `1` | avec `RELAY_TRUST_PROXY=1` : nombre de proxys de confiance devant le relais ; l'IP du joueur est l'entrée `X-Forwarded-For` située à cette place en partant de la fin (Render : `2`) |
 | `RELAY_MAX_SESSIONS` | `5000` | sessions simultanées maximum |
 

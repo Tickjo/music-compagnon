@@ -60,6 +60,9 @@ pub struct Config {
     /// Nombre de proxys de confiance devant le relais (avec `trust_proxy`) : l'IP du joueur est l'entrée `X-Forwarded-For` située
     /// `proxy_hops` places avant la fin (1 = la dernière). Render ajoute deux entrées (Cloudflare puis lui-même) : 2.
     pub proxy_hops: usize,
+    /// Hébergement Fly.io : lui seul écrit `Fly-Client-IP`. Partout ailleurs cet en-tête vient du client, qui pourrait changer
+    /// d'adresse à volonté et contourner toutes les limites par IP.
+    pub fly: bool,
     /// Messages par seconde acceptés par connexion (rafale de 4×).
     pub msgs_per_sec: f64,
 }
@@ -81,6 +84,7 @@ impl Default for Config {
             max_conns_total: 2000,
             trust_proxy: false,
             proxy_hops: 1,
+            fly: false,
             msgs_per_sec: 5.0,
         }
     }
@@ -553,13 +557,13 @@ async fn connection(sh: Arc<Shared>, mut stream: TcpStream, peer: IpAddr) {
         Ok(false) => {}
     }
     let mut real_ip = peer;
-    let (trust, hops) = (sh.cfg.trust_proxy, sh.cfg.proxy_hops.max(1));
+    let (trust, hops, fly) = (sh.cfg.trust_proxy, sh.cfg.proxy_hops.max(1), sh.cfg.fly);
     let cb = |req: &Request, resp: Response| {
         if trust {
             let h = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-            // Fly-Client-IP ne peut pas être forgé par le client ; pour X-Forwarded-For on compte depuis la FIN (les entrées de gauche
+            // Fly-Client-IP n'est lu que sur Fly.io (ailleurs le client le forge) ; pour X-Forwarded-For on compte depuis la FIN (les entrées de gauche
             // peuvent être inventées par le client), en sautant les `hops - 1` proxys de confiance situés après le joueur.
-            let ip = h("fly-client-ip").or_else(|| h("x-forwarded-for").and_then(|v| client_from_xff(&v, hops)));
+            let ip = h("fly-client-ip").filter(|_| fly).or_else(|| h("x-forwarded-for").and_then(|v| client_from_xff(&v, hops)));
             if let Some(ip) = ip.and_then(|s| s.parse::<IpAddr>().ok()) {
                 real_ip = ip;
             }

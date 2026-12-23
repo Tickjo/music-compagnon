@@ -336,6 +336,23 @@ async fn blocking_is_per_ip_when_behind_a_trusted_proxy() {
 }
 
 #[tokio::test]
+async fn a_forged_fly_header_does_not_change_the_ip_outside_fly() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let s = start(Config { max_bad_codes: 2, trust_proxy: true, ..fast() }).await;
+    let mut codes = Vec::new();
+    for n in 0..3u32 {
+        let mut req = format!("ws://127.0.0.1:{}", s.port).into_client_request().unwrap();
+        req.headers_mut().insert("fly-client-ip", format!("10.0.0.{n}").parse().unwrap());
+        req.headers_mut().insert("x-forwarded-for", "9.9.9.9".parse().unwrap());
+        let (ws, _) = connect_async(req).await.unwrap();
+        let mut c = Client { ws, seen: vec![] };
+        c.send(json!({"t":"join","token":token(40 + n),"name":"Zed","platform":"deezer","code":"ZZZZZZZZ"})).await;
+        codes.push(c.recv().await["code"].clone());
+    }
+    assert_eq!(codes, ["invalid_code", "invalid_code", "rate_limited"], "changer l'en-tête ne débloque pas");
+}
+
+#[tokio::test]
 async fn session_creation_message_flood_and_connection_count_are_limited() {
     let s = start(Config { max_creates_per_min: 2, max_conns_per_ip: 5, ..fast() }).await;
     let _a = Client::create(&s, 1, "A1").await;

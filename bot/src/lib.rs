@@ -59,6 +59,9 @@ pub struct Config {
     pub max_conns_total: usize,
     pub trust_proxy: bool,
     pub proxy_hops: usize,
+    /// Hébergement Fly.io : lui seul écrit `Fly-Client-IP`. Partout ailleurs cet en-tête vient du client, qui pourrait changer
+    /// d'adresse à volonté et contourner toutes les limites par IP.
+    pub fly: bool,
     pub msgs_per_sec: f64,
     /// Intervalle minimal entre deux commandes d'un même ami.
     pub ctl_interval: Duration,
@@ -86,6 +89,7 @@ impl Default for Config {
             max_conns_total: 400,
             trust_proxy: false,
             proxy_hops: 1,
+            fly: false,
             msgs_per_sec: 10.0,
             ctl_interval: Duration::from_millis(250),
             status_gap: Duration::from_millis(2500),
@@ -643,11 +647,11 @@ async fn connection(sh: Arc<Shared>, mut stream: TcpStream, peer: IpAddr) {
         Ok(false) => {}
     }
     let mut real_ip = peer;
-    let (trust, hops) = (sh.cfg.trust_proxy, sh.cfg.proxy_hops.max(1));
+    let (trust, hops, fly) = (sh.cfg.trust_proxy, sh.cfg.proxy_hops.max(1), sh.cfg.fly);
     let cb = |req: &Request, resp: Response| {
         if trust {
             let h = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-            let ip = h("fly-client-ip").or_else(|| h("x-forwarded-for").and_then(|v| client_from_xff(&v, hops)));
+            let ip = h("fly-client-ip").filter(|_| fly).or_else(|| h("x-forwarded-for").and_then(|v| client_from_xff(&v, hops)));
             if let Some(ip) = ip.and_then(|s| s.parse::<IpAddr>().ok()) {
                 real_ip = ip;
             }
