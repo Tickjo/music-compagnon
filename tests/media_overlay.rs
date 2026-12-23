@@ -86,6 +86,19 @@ async fn wait(mut f: impl FnMut() -> bool) {
     panic!("condition jamais remplie");
 }
 
+/// Attend que les connexions Discord du démarrage soient faites (le compteur ne bouge plus) avant de prendre la référence :
+/// sinon une connexion encore en route est comptée comme une « reconnexion » et le test échoue au hasard.
+async fn settled(n: &AtomicUsize) -> usize {
+    wait(|| n.load(Ordering::SeqCst) > 0).await;
+    loop {
+        let before = n.load(Ordering::SeqCst);
+        sleep(Duration::from_millis(300)).await;
+        if n.load(Ordering::SeqCst) == before {
+            return before;
+        }
+    }
+}
+
 async fn connect(port: u16, role: &str) -> Ws {
     let mut req = format!("ws://127.0.0.1:{port}").into_client_request().unwrap();
     if role == "extension" {
@@ -227,7 +240,7 @@ async fn failing_system_backend_is_reported_not_fatal() {
 async fn overlay_settings_persist_without_disturbing_services() {
     let e = env(Settings::default()).await;
     let port = e.mgr.bound_port().unwrap();
-    let connects = e.connects.load(Ordering::SeqCst);
+    let connects = settled(&e.connects).await;
     e.mgr.set_feature(Feature::Overlay, true);
     e.mgr.update_overlay(|s| {
         s.overlay.scale = 1.4;
