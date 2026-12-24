@@ -1,5 +1,9 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.18.2
+- **Playback speed**: at speeds other than 1×, the big lyrics, the progress bar in the window and "Listen with friends" no longer drift.
+- **Saving**: lyrics settings and history can no longer be damaged if the PC stops while saving.
+
 ## 1.18.1
 - **Discord bot**: the current lyric line is shown as the voice channel status (both bots, "Lyrics in the voice channel status" checkbox). The bot needs the "Set Voice Channel Status" permission: invite it again. Lines that follow each other very quickly may be skipped.
 - **Big lyrics**: lines no longer re-wrap while their size animates.

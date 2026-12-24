@@ -1,5 +1,9 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.18.2
+- **Vitesse de lecture** : à une vitesse différente de ×1, les paroles en grand, la barre de lecture de la fenêtre et « Écouter avec des amis » ne prennent plus de décalage.
+- **Sauvegarde** : les réglages des paroles et l'historique ne risquent plus d'être abîmés si le PC s'arrête pendant l'enregistrement.
+
 ## 1.18.1
 - **Bot Discord** : la ligne de paroles en cours s'affiche dans le statut du salon vocal (les deux bots, case « Paroles dans le statut du salon vocal »). Le bot a besoin de la permission « Définir le statut du salon vocal » : invite-le de nouveau. Les lignes très rapprochées peuvent être sautées.
 - **Paroles en grand** : les lignes ne se recoupent plus pendant l'animation de taille.

@@ -1,1 +1,1 @@
-Paroles dans le statut du salon vocal avec le bot Discord. Corrections : animation des paroles en grand, note de musique sur l'overlay, barre de défilement et ouverture du menu Playlists sur le titre en cours.
+Corrections : à une vitesse de lecture différente de ×1, les paroles en grand, la barre de lecture et « Écouter avec des amis » ne prennent plus de décalage ; les réglages des paroles et l'historique sont enregistrés de façon plus sûre.

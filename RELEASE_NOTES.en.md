@@ -1,1 +1,1 @@
-Lyrics in the voice channel status with the Discord bot. Fixes: big lyrics animation, music note in the overlay, Playlists menu scrollbar and opening on the current track.
+Fixes: at playback speeds other than 1×, the big lyrics, progress bar and "Listen with friends" no longer drift; lyrics settings and history are saved more safely.
