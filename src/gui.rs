@@ -15,7 +15,6 @@ mod covers;
 mod icons;
 mod party_ui;
 mod global_ui;
-mod voice_ui;
 mod local_ui;
 mod fonts;
 pub(crate) mod overlay;
@@ -72,7 +71,7 @@ pub enum Tab {
     Versions,
     /// « Écouter avec des amis » (ouvert depuis le tableau de bord ou la barre latérale).
     Party,
-    /// Bot vocal Discord (fichiers audio locaux).
+    /// Bot Discord (fichiers audio locaux).
     Voice,
     Tuto,
     Log,
@@ -151,10 +150,6 @@ impl GuiApp {
         });
         // Stream Deck : une demande (playlists, déplacer, volume) redessine la fenêtre principale ET l'overlay tout de suite.
         mgr.party.set_on_change({
-            let ctx = cc.egui_ctx.clone();
-            Arc::new(move || ctx.request_repaint())
-        });
-        mgr.voice.set_on_change({
             let ctx = cc.egui_ctx.clone();
             Arc::new(move || ctx.request_repaint())
         });
@@ -562,7 +557,7 @@ impl eframe::App for GuiApp {
                 Tab::History => self.history_tab(ui),
                 Tab::Versions => self.versions_tab(ui),
                 Tab::Party => self.party_tab(ui),
-                Tab::Voice => self.voice_tab(ui),
+                Tab::Voice => self.bot_tab(ui),
                 Tab::Settings => self.settings(ui, &view),
                 Tab::Tuto => self.tuto(ui, &view),
                 Tab::Log => self.log(ui),
@@ -610,7 +605,7 @@ impl GuiApp {
             (Tab::Dashboard, crate::i18n::ts("Tableau de bord")),
             (Tab::Features, crate::i18n::ts("Fonctionnalités")),
             (Tab::Party, crate::i18n::ts("Écouter avec des amis")),
-            (Tab::Voice, crate::i18n::ts("Bot vocal Discord")),
+            (Tab::Voice, crate::i18n::ts("Bot Discord")),
         ];
         tabs.extend([
             (Tab::History, crate::i18n::ts("Historique")),
@@ -697,14 +692,8 @@ impl GuiApp {
         ui.add_space(6.0);
         card(ui, |ui| self.now_playing(ui, view));
         ui.add_space(6.0);
-        // Bot vocal activé : son lecteur est aussi sur le tableau de bord.
-        let voice = self.mgr.voice.view();
-        if voice.settings.enabled && !matches!(voice.bot, crate::voice::BotStatus::NoToken | crate::voice::BotStatus::Off) {
-            self.voice_player_card(ui, &voice, "Bot vocal Discord");
-            ui.add_space(6.0);
-        }
-        // Bot global : son lecteur (ou la télécommande d'un ami) est aussi sur le tableau de bord.
-        if self.mgr.global.enabled() && self.global_dash_card(ui) {
+        // Bot Discord : son lecteur (ou la télécommande d'un ami) est aussi sur le tableau de bord.
+        if self.global_dash_card(ui) {
             ui.add_space(6.0);
         }
         // « Fichier local » : dossiers de musique (demandés tant qu'il n'y en a pas, puis mémorisés) et réglages du lecteur

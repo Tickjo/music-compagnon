@@ -1,4 +1,4 @@
-//! Stockage des secrets du bot vocal (jeton du bot, jetons OAuth2) : jamais dans `compagnon.json`, jamais dans le journal.
+//! Stockage des secrets du bot Discord (jetons OAuth2) : jamais dans `compagnon.json`, jamais dans le journal.
 //!
 //! Sous Windows, chaque secret est chiffré avec DPAPI (clé liée au compte Windows de l'utilisateur : le fichier copié sur un autre
 //! compte ou un autre PC est illisible). Ailleurs (développement, tests), il est écrit tel quel dans un fichier lisible par le

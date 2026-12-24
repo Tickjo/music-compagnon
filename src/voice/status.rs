@@ -1,7 +1,6 @@
 //! Statut du salon vocal : la ligne de paroles du titre que le bot joue, écrite sous le nom du salon.
-//! Partagé par le bot personnel et le bot global.
+//! Le serveur du bot l'écrit ; l'application compose la ligne.
 
-use super::api::{self, ApiError, Auth, Endpoints};
 use crate::lyrics::{Fetcher, Lines, NOTE};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -118,11 +117,6 @@ impl Pacer {
     pub fn reset(&mut self) {
         *self = Pacer::default();
     }
-}
-
-/// `PUT /channels/{salon}/voice-status` : un texte vide efface le statut.
-pub async fn write(ep: &Endpoints, bot: &Auth, channel: u64, text: &str) -> Result<(), ApiError> {
-    api::put(ep, bot, &format!("/channels/{channel}/voice-status"), &serde_json::json!({ "status": clean(text) })).await
 }
 
 #[cfg(test)]

@@ -11,18 +11,8 @@ pub struct Route {
 }
 
 impl Route {
-    pub fn get(target: &str, status: u16, body: &str) -> Route {
-        Route { method: "GET", target: target.into(), responses: vec![(status, body.into())] }
-    }
     pub fn post(target: &str, status: u16, body: &str) -> Route {
         Route { method: "POST", target: target.into(), responses: vec![(status, body.into())] }
-    }
-    pub fn put(target: &str, status: u16, body: &str) -> Route {
-        Route { method: "PUT", target: target.into(), responses: vec![(status, body.into())] }
-    }
-    /// Réponses successives (la dernière se répète).
-    pub fn sequence(target: &str, responses: Vec<(u16, String)>) -> Route {
-        Route { method: "GET", target: target.into(), responses }
     }
 }
 
@@ -39,9 +29,6 @@ pub struct Mock {
 }
 
 impl Mock {
-    pub fn requests(&self) -> Vec<(String, String)> {
-        self.log.lock().unwrap().requests.clone()
-    }
     pub fn bodies(&self) -> Vec<String> {
         self.log.lock().unwrap().bodies.clone()
     }

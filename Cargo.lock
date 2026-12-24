@@ -3621,7 +3621,6 @@ dependencies = [
  "rubato",
  "serde",
  "serde_json",
- "serenity",
  "sha2",
  "songbird",
  "souvlaki",

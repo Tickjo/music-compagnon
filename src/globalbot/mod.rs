@@ -26,9 +26,9 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 
-/// Serveur du bot global hébergé par le projet (Render, offre gratuite : voir `bot/DEPLOY.md`). Modifiable dans la page.
+/// Serveur du bot Discord hébergé par le projet (Render, offre gratuite : voir `bot/DEPLOY.md`). Modifiable dans la page.
 pub const DEFAULT_URL: &str = "wss://music-compagnon-bot.onrender.com";
-/// Application Discord du bot global (identifiant public, pas un secret). Modifiable dans la page.
+/// Application Discord du bot Discord (identifiant public, pas un secret). Modifiable dans la page.
 pub const DEFAULT_CLIENT_ID: &str = "1583210249689501901";
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -40,8 +40,6 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GlobalSettings {
-    /// Mode « bot global » choisi (sinon : le bot personnel de la page).
-    pub enabled: bool,
     pub url: String,
     pub client_id: String,
     pub volume: f32,
@@ -53,7 +51,7 @@ pub struct GlobalSettings {
 
 impl Default for GlobalSettings {
     fn default() -> Self {
-        Self { enabled: false, url: DEFAULT_URL.into(), client_id: DEFAULT_CLIENT_ID.into(), volume: 0.5, shuffle: false, repeat: Repeat::Off, status_lyrics: true }
+        Self { url: DEFAULT_URL.into(), client_id: DEFAULT_CLIENT_ID.into(), volume: 0.5, shuffle: false, repeat: Repeat::Off, status_lyrics: true }
     }
 }
 
@@ -292,11 +290,6 @@ impl GlobalBot {
         v
     }
 
-    /// Mode « bot global » choisi ?
-    pub fn enabled(&self) -> bool {
-        lock(&self.inner.settings).enabled
-    }
-
     /// À appeler au démarrage de l'application.
     pub fn set_lyrics_fetcher(&self, f: crate::lyrics::Fetcher) {
         self.inner.feed.set_fetcher(f);
@@ -315,9 +308,7 @@ impl GlobalBot {
 
     pub fn start(&self) {
         self.inner.spawn_status_watch();
-        if self.enabled() {
-            self.inner.connect();
-        }
+        self.inner.connect(); // sans compte connecté, rien ne se passe
     }
 
     /// À appeler à la fermeture : coupe la connexion (le serveur fait quitter le salon au bot après un court délai).
@@ -334,23 +325,6 @@ impl GlobalBot {
     }
 
     // ----- réglages -----
-
-    /// Choisit entre le bot personnel (`false`) et le bot global (`true`).
-    pub fn set_enabled(&self, on: bool) {
-        let i = &self.inner;
-        {
-            let mut s = lock(&i.settings);
-            s.enabled = on;
-            save_settings(&i.dir, &s);
-        }
-        lock(&i.view).settings.enabled = on;
-        if on {
-            i.connect();
-        } else {
-            i.disconnect("");
-        }
-        i.notify();
-    }
 
     pub fn set_server(&self, url: &str, client_id: &str) -> Result<(), &'static str> {
         let (url, client_id) = (url.trim(), client_id.trim());
@@ -376,9 +350,7 @@ impl GlobalBot {
                 lock(&i.view).account = AccountStatus::Out;
             }
             lock(&i.view).settings = lock(&i.settings).clone();
-            if self.enabled() {
-                i.connect();
-            }
+            i.connect();
         }
         i.notify();
         Ok(())

@@ -19,10 +19,10 @@ Listen to music anywhere (Deezer, Spotify, YouTube, Twitch, local files) and hav
 |---|---|
 | Sources | Browser extension (Deezer, Spotify, YouTube, Twitch), optional Spotify Web API, built-in local file player |
 | Surfaces | Discord Rich Presence, overlay, taskbar, big lyrics window, Minecraft mod, Stream Deck, OBS page, Android app |
-| Social | "Listen with friends" (relay), personal Discord voice bot, global Discord voice bot with lyrics in the channel status |
+| Social | "Listen with friends" (relay), one hosted Discord voice bot (nothing to create), lyrics in the channel status |
 | Comfort | Playlists and queue, history and stats, hotkeys, auto-update, feedback and crash reports |
 
-The Discord bots play **only the user's own audio files**. Streaming Deezer, Spotify or YouTube audio into a voice channel breaks their terms: the owner chose not to do it. Keep it that way.
+The Discord bot plays **only the user's own audio files**. Streaming Deezer, Spotify or YouTube audio into a voice channel breaks their terms: the owner chose not to do it. Keep it that way.
 
 ## 4. Proposed definition of "high quality" (to confirm)
 1. Every user-visible feature has been tried once on real hardware and services, and the result is written down (see HANDOVER.md, "Never verified").

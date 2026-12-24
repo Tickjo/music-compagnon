@@ -1,7 +1,6 @@
-//! Page « Bot global » (un seul bot hébergé pour tout le monde), carte du tableau de bord et télécommande des amis autorisés.
+//! Page « Bot Discord » (un seul bot hébergé pour tout le monde), carte du tableau de bord et télécommande des amis autorisés.
 
 use super::icons::{self, Icon};
-use super::voice_ui::{chip, clock, note};
 use super::*;
 use crate::globalbot::{GlobalView, Link, Person};
 use crate::voice::queue::Repeat;
@@ -17,12 +16,40 @@ pub struct GlobalForm {
     remote_volume: Option<f32>,
 }
 
+pub(super) fn clock(secs: f64) -> String {
+    let s = secs.max(0.0) as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+pub(super) fn chip(ui: &mut egui::Ui, color: Color32, text: String) {
+    ui.horizontal_wrapped(|ui| {
+        dot(ui, color);
+        ui.label(RichText::new(text).strong());
+    });
+}
+
+pub(super) fn note(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(crate::i18n::tr(text)).size(12.5).color(TEXT_DIM));
+}
+
 fn problem(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(crate::i18n::tr(text)).size(12.5).color(Color32::from_rgb(0xE8, 0x9A, 0x6A)));
 }
 
 impl GuiApp {
-    pub(super) fn global_tab(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn bot_tab(&mut self, ui: &mut egui::Ui) {
+        if icons::button(ui, Icon::Left, &crate::i18n::tr("Retour"), false).clicked() {
+            self.tab = Tab::Dashboard;
+        }
+        ui.add_space(6.0);
+        title(ui, crate::i18n::ts("Bot Discord"));
+        ui.label(RichText::new(crate::i18n::tr("Fais jouer tes propres fichiers audio dans un salon vocal Discord : connecte ton compte, entre dans un salon vocal, lance le bot.")).color(TEXT_DIM));
+        ui.add_space(8.0);
+        card(ui, |ui| {
+            icons::label(ui, Icon::Warn, RichText::new(crate::i18n::tr("Fichiers audio à toi uniquement")).strong(), ORANGE);
+            note(ui, "Le bot ne lit que des fichiers qui sont sur cet ordinateur (mp3, flac, ogg, wav, m4a, aac) : tes achats, tes créations, de la musique libre de droits. Il ne diffuse jamais Deezer, Spotify ni YouTube : leurs conditions d'utilisation interdisent de rediffuser leur contenu par un bot.");
+        });
+        ui.add_space(6.0);
         let v = self.mgr.global.view();
         self.global_account_card(ui, &v);
         ui.add_space(6.0);
@@ -199,10 +226,10 @@ impl GuiApp {
         });
     }
 
-    /// Lecteur de l'hôte (même disposition que le bot personnel).
+    /// Lecteur de l'hôte.
     pub(super) fn global_player_card(&mut self, ui: &mut egui::Ui, v: &GlobalView) {
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Bot global")).color(TEXT_DIM));
+            ui.label(RichText::new(crate::i18n::tr("Bot Discord")).color(TEXT_DIM));
             let n = &v.now;
             if n.state == PlayState::Stopped {
                 note(ui, if v.preparing { "Préparation du titre…" } else { "Rien en lecture : lance une playlist." });

@@ -98,11 +98,10 @@ pub struct Manager {
     pub spotify: Arc<crate::spotify_api::Link>,
     /// « Écouter avec des amis » (client du serveur relais).
     pub party: Arc<crate::party::Party>,
-    /// Bot vocal Discord (fichiers audio locaux de l'utilisateur uniquement).
-    pub voice: crate::voice::Voice,
+    /// Bot Discord (fichiers audio locaux de l'utilisateur uniquement).
     /// Bot Discord global (un seul bot hébergé pour tout le monde).
     pub global: crate::globalbot::GlobalBot,
-    /// Bibliothèque de fichiers audio partagée (bot vocal et plateforme « Fichier local »).
+    /// Bibliothèque de fichiers audio partagée (bot Discord et plateforme « Fichier local »).
     pub library: Arc<crate::audiolib::Library>,
     /// Lecteur intégré de la plateforme « Fichier local ».
     pub local: Arc<crate::local::Local>,
@@ -136,9 +135,12 @@ impl Manager {
         let party = crate::party::Party::new(hub.clone(), rt.clone(), dir.clone());
         let library = crate::audiolib::Library::load(&dir);
         let local = crate::local::Local::new(hub.clone(), lyrics_store.clone(), library.clone(), dir.clone(), rt.clone());
-        let voice = crate::voice::Voice::new(rt.clone(), dir.clone(), library.clone());
+        crate::voice::retire_personal_bot(&dir, &library);
+        std::thread::spawn({
+            let library = library.clone();
+            move || library.rescan()
+        });
         let global = crate::globalbot::GlobalBot::new(rt.clone(), dir.clone(), library.clone());
-        voice.set_lyrics_fetcher(crate::lyrics::lrclib_fetcher());
         global.set_lyrics_fetcher(crate::lyrics::lrclib_fetcher());
         let me = Arc::new(Self {
             rt,
@@ -164,12 +166,10 @@ impl Manager {
             stream_style: Default::default(),
             spotify,
             party,
-            voice,
             global,
             library,
             local,
         });
-        me.voice.start();
         me.global.start();
         // Historique d'écoute : suit la lecture toutes les secondes (même fenêtre cachée) tant que l'option est active.
         let weak = Arc::downgrade(&me);
@@ -702,7 +702,6 @@ impl Manager {
     pub async fn shutdown(self: &Arc<Self>) {
         self.running.store(false, Ordering::SeqCst);
         self.local.shutdown();
-        self.voice.shutdown().await;
         self.global.shutdown().await;
         self.clone().apply().await;
         tokio::time::sleep(std::time::Duration::from_millis(400)).await; // laisse partir l'effacement Discord

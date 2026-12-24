@@ -115,7 +115,7 @@ impl User {
     }
 
     async fn online(&self) {
-        self.bot.set_enabled(true);
+        self.bot.start();
         let what = format!("connexion au serveur (état : {:?})", self.bot.view().link);
         wait(&what, || self.bot.view().link == Link::Online).await;
     }
@@ -250,12 +250,20 @@ async fn the_host_keeps_the_session_through_a_reconnection() {
     host.bot.start_session(&GUILD.to_string());
     wait("session", || host.bot.view().session.is_some()).await;
     // coupure puis retour dans le délai de grâce : la session est retrouvée, le bot n'a pas bougé
-    host.bot.set_enabled(false);
-    assert_eq!(host.bot.view().link, Link::Off);
+    host.bot.set_server(&format!("{}/retour", r.url), "1583210249689501901").unwrap(); // nouvelle adresse : reconnexion
+    assert_ne!(host.bot.view().link, Link::Online);
     assert_eq!(r.discord.joined(GUILD), Some(CHAN));
-    host.bot.set_enabled(true);
     wait("session retrouvée", || host.bot.view().session.is_some_and(|s| s.mine)).await;
     assert_eq!(r.discord.joined(GUILD), Some(CHAN));
+}
+
+#[tokio::test]
+async fn joining_a_voice_channel_shows_up_without_clicking_refresh() {
+    let r = rig(|_| {}).await;
+    let u = user(&r, "Tickjo", HOST, false);
+    u.online().await;
+    r.discord.set_voice(GUILD, HOST, "Tickjo", Some(CHAN));
+    wait("salon affiché", || u.bot.view().guilds.iter().any(|g| g.channel.is_some())).await;
 }
 
 #[tokio::test]
@@ -286,12 +294,12 @@ async fn a_refused_account_and_a_dead_server_are_reported_without_looping() {
     let lib = Library::load(&bad);
     let b = GlobalBot::new(tokio::runtime::Handle::current(), bad, lib);
     b.set_server(&r.url, "1583210249689501901").unwrap();
-    b.set_enabled(true);
+    b.start();
     wait("refus", || matches!(b.view().link, Link::Failed(_))).await;
     assert!(matches!(b.view().account, AccountStatus::Failed(m) if m.contains("reconnecte-toi")));
     // adresse où rien n'écoute
     u.bot.set_server("ws://127.0.0.1:1", "1583210249689501901").unwrap();
-    u.bot.set_enabled(true);
+    u.bot.start();
     wait("serveur injoignable", || matches!(u.bot.view().link, Link::Failed(_))).await;
     // adresses refusées d'emblée
     assert!(u.bot.set_server("http://exemple.fr", "1583210249689501901").is_err());

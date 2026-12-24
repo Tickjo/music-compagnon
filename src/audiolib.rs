@@ -1,4 +1,4 @@
-//! Bibliothèque audio (bot vocal et plateforme « Fichier local ») : dossiers et fichiers choisis par l'utilisateur. Un dossier = une playlist.
+//! Bibliothèque audio (bot Discord et plateforme « Fichier local ») : dossiers et fichiers choisis par l'utilisateur. Un dossier = une playlist.
 //!
 //! Seuls des fichiers locaux d'un format audio reconnu sont acceptés : jamais d'adresse web, jamais un service de streaming.
 
@@ -222,7 +222,7 @@ struct LibraryInner {
     scanned: Vec<Vec<PathBuf>>,
 }
 
-/// Les dossiers et fichiers audio de l'utilisateur, partagés par la plateforme « Fichier local » et le bot vocal : on les choisit
+/// Les dossiers et fichiers audio de l'utilisateur, partagés par la plateforme « Fichier local » et le bot Discord : on les choisit
 /// une seule fois, ils sont mémorisés pour les fois suivantes (`library.json`, aucun secret).
 pub struct Library {
     file: PathBuf,
@@ -262,7 +262,7 @@ impl Library {
         }
     }
 
-    /// Reprend les dossiers d'une ancienne version (réglages du bot vocal) sans doublon.
+    /// Reprend les dossiers d'une ancienne version (réglages du bot Discord) sans doublon.
     pub fn migrate_from(&self, folders: &[String], files: &[String]) {
         if folders.is_empty() && files.is_empty() {
             return;

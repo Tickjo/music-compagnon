@@ -15,7 +15,7 @@ Improve **everything** in the workflow and the system to get higher-quality outp
 ## Repository map (`Tickjo/music-compagnon`, public)
 | Path | What |
 |---|---|
-| `src/` | Windows app (Rust 2024, egui/eframe). `state.rs` hub, `gui.rs` + `gui/` UI, `local.rs` player, `lyrics.rs`, `party.rs` friends, `voice/` personal bot, `globalbot/` global bot client |
+| `src/` | Windows app (Rust 2024, egui/eframe). `state.rs` hub, `gui.rs` + `gui/` UI, `local.rs` player, `lyrics.rs`, `party.rs` friends, `voice/` Discord bot shared pieces (account, queue, secrets; the personal bot was removed), `globalbot/` Discord bot client |
 | `relay/` | `mc-relay`, "listen with friends" server (Render: `music-compagnon-relais`) |
 | `bot/` | `mc-bot`, global Discord bot server (Render: `music-compagnon-bot`) |
 | `extension/` | Browser extension (MV3), tests in `extension/tests` |
@@ -26,7 +26,7 @@ Improve **everything** in the workflow and the system to get higher-quality outp
 | `legacy/` | Old Node bridge (candidate for removal; ask first) |
 | `render.yaml`, `*/DEPLOY.md` | Hosting |
 
-About 38,000 lines of Rust. Largest files: `gui.rs` (~2070), `voice/mod.rs`, `state.rs`, `party.rs`, `gui/playlists.rs`, `globalbot/mod.rs`, `local.rs`.
+About 38,000 lines of Rust. Largest files: `gui.rs` (~2070), `state.rs`, `party.rs`, `gui/playlists.rs`, `globalbot/mod.rs`, `local.rs`.
 
 ## Build, test, release
 ```
@@ -41,7 +41,7 @@ for f in extension/tests/*.test.js; do node $f; done   # hook.test.js takes abou
 - Release signing uses the `MC_SECRET_KEY` secret; the public key is `assets/update_public_key.txt`. Never break this chain: installed apps update through it.
 
 ## Security rules that must stay
-- No secret in logs, config files, the repo or client code. The Discord bot token lives only in Render (`DISCORD_BOT_TOKEN`) or, for the personal bot, encrypted on the user's PC.
+- No secret in logs, config files, the repo or client code. The Discord bot token lives only in Render (`DISCORD_BOT_TOKEN`).
 - OAuth tokens go over `wss://` only (`ws://` for localhost). Servers validate everything; clients are not trusted.
 
 ## State at handover

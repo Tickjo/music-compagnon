@@ -1,4 +1,4 @@
-//! Connexion de l'application au serveur du bot global : identification, réception des messages, reconnexion.
+//! Connexion de l'application au serveur du bot Discord : identification, réception des messages, reconnexion.
 
 use super::*;
 use futures_util::{SinkExt, StreamExt};
@@ -235,6 +235,8 @@ async fn attempt(i: &Arc<Inner>, generation: u64) -> Outcome {
     let mut online = false;
     let mut ping = tokio::time::interval(Duration::from_secs(20));
     ping.tick().await;
+    // tant qu'aucune session n'est ouverte, la liste des serveurs se met à jour seule (salon vocal rejoint, bot qu'on vient d'inviter)
+    let mut refresh = tokio::time::interval(Duration::from_secs(5));
     let outcome = loop {
         if i.conn_gen.load(Ordering::SeqCst) != generation {
             break Outcome::Stopped;
@@ -268,6 +270,9 @@ async fn attempt(i: &Arc<Inner>, generation: u64) -> Outcome {
                     }
                 }
                 on_message(i, &v);
+            }
+            _ = refresh.tick() => {
+                if online && lock(&i.view).session.is_none() { let _ = tx.try_send(Message::text(json!({"t": "refresh"}).to_string())); }
             }
             _ = ping.tick() => {
                 if online { let _ = tx.try_send(Message::text(json!({"t": "ping"}).to_string())); }

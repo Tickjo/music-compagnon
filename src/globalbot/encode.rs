@@ -1,4 +1,4 @@
-//! Encodage d'un fichier audio en Ogg/Opus (48 kHz stéréo, 128 kbit/s) avant son envoi au serveur du bot global.
+//! Encodage d'un fichier audio en Ogg/Opus (48 kHz stéréo, 128 kbit/s) avant son envoi au serveur du bot Discord.
 //!
 //! Décodage : symphonia (mp3, flac, ogg, wav, m4a…) ; rééchantillonnage : rubato ; encodage : libopus ; conteneur : Ogg. Le résultat
 //! pèse environ 1 Mo par minute, ce qui permet d'envoyer la piste entière avant de la lire (aucune coupure possible pendant l'écoute).

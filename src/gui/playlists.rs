@@ -60,7 +60,7 @@ pub struct Playlists {
     mgr: Arc<Manager>,
     covers: CoverSet,
     open: AtomicBool,
-    /// Ouverte depuis le bot vocal : un clic lance la musique dans le salon vocal (au lieu du lecteur intégré), et seul « Fichier local » est proposé.
+    /// Ouverte depuis le bot Discord : un clic lance la musique dans le salon vocal (au lieu du lecteur intégré), et seul « Fichier local » est proposé.
     bot: AtomicBool,
     /// La fenêtre a été mise à sa taille depuis son ouverture.
     placed: AtomicBool,
@@ -200,7 +200,7 @@ impl Playlists {
         self.open(ctx);
     }
 
-    /// Même fenêtre, mais pour le bot vocal Discord : les playlists locales se lancent dans le salon vocal.
+    /// Même fenêtre, mais pour le bot Discord : les playlists locales se lancent dans le salon vocal.
     pub fn open_for_bot(&self, ctx: &egui::Context) {
         self.bot.store(true, Ordering::SeqCst);
         self.show(ctx);
@@ -334,7 +334,7 @@ impl Playlists {
         }
         g.close(PW - 17.0, 17.0, 8.0, a(if r.hovered() { TEXT } else { MUTED }, 1.0));
         closed |= r.clicked();
-        // source : Deezer ou fichiers locaux (menus séparés) ; ouverte depuis le bot vocal, seulement les fichiers locaux
+        // source : Deezer ou fichiers locaux (menus séparés) ; ouverte depuis le bot Discord, seulement les fichiers locaux
         let bot = self.bot.load(Ordering::SeqCst);
         let local_on = view.active.contains(&Platform::Local);
         let local_mode = bot || st.local_source.unwrap_or(!deezer && local_on);
@@ -350,7 +350,7 @@ impl Playlists {
             self.pick_current(&mut st, &view, local_mode, spotify_mode, bot);
         }
         if bot {
-            g.text(70.0, 13.0, crate::i18n::ts("Bot vocal Discord"), a(pal.accent_hi, 1.0));
+            g.text(70.0, 13.0, crate::i18n::ts("Bot Discord"), a(pal.accent_hi, 1.0));
         } else {
             // (identifiant, libellé, x, largeur) ; plus serrés quand il y a trois onglets, pour ne pas toucher « Aléatoire »
             let tabs: Vec<(&str, &str, f32, f32)> = if spotify_tab {
@@ -800,7 +800,7 @@ impl Playlists {
         if files > 0 {
             entries.push((self.mgr.library.files_index(), crate::i18n::ts("Fichiers isolés").to_string(), files, false));
         }
-        // la file d'attente du lecteur en tête (pas pour le bot vocal, qui a la sienne)
+        // la file d'attente du lecteur en tête (pas pour le bot Discord, qui a la sienne)
         if !bot && !entries.is_empty() {
             entries.insert(0, (LOCAL_QUEUE, String::new(), 0, false));
         }
@@ -987,25 +987,16 @@ impl Playlists {
     }
 
     /// Lance une playlist locale : dans le lecteur intégré (la plateforme « Fichier local » est activée au passage si besoin) ou, quand la
-    /// fenêtre vient du bot vocal, dans le salon vocal. `shuffle` : aléatoire, en démarrant sur un titre au hasard.
+    /// fenêtre vient du bot Discord, dans le salon vocal. `shuffle` : aléatoire, en démarrant sur un titre au hasard.
     fn start_local(&self, index: usize, track: usize, shuffle: bool, local_on: bool, bot: bool) {
         let files = index == self.mgr.library.files_index();
-        if bot && self.mgr.global.enabled() {
+        if bot {
             let n = self.mgr.library.tracks(index).len();
             if shuffle && !self.mgr.global.view().settings.shuffle {
                 self.mgr.global.toggle_shuffle();
             }
             let start = if shuffle { crate::local::random_start(n) } else { track };
             if files { self.mgr.global.play_files(start) } else { self.mgr.global.play_playlist(index, start) }
-            return;
-        }
-        if bot {
-            let n = self.mgr.library.tracks(index).len();
-            if shuffle && !self.mgr.voice.view().settings.shuffle {
-                self.mgr.voice.toggle_shuffle();
-            }
-            let start = if shuffle { crate::local::random_start(n) } else { track };
-            if files { self.mgr.voice.play_files(start) } else { self.mgr.voice.play_playlist(index, start) }
             return;
         }
         if !local_on {
