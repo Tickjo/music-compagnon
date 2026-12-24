@@ -1,1 +1,1 @@
-Corrections : à une vitesse de lecture différente de ×1, les paroles en grand, la barre de lecture et « Écouter avec des amis » ne prennent plus de décalage ; les réglages des paroles et l'historique sont enregistrés de façon plus sûre.
+Les paroles sont de nouveau trouvées sur YouTube. Le bot Discord est simplifié : un seul bot, rien à créer (le bot personnel avec ton propre jeton est retiré).

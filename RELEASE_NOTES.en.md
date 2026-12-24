@@ -1,1 +1,1 @@
-Fixes: at playback speeds other than 1×, the big lyrics, progress bar and "Listen with friends" no longer drift; lyrics settings and history are saved more safely.
+Lyrics are found again on YouTube. The Discord bot is simpler: a single bot, nothing to create (the personal bot with your own token is removed).

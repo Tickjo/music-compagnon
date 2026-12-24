@@ -1,5 +1,10 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.18.3
+- **Lyrics on YouTube**: they are found again when the channel is named "… - Topic" or "…VEVO", or when the video title contains "(Official Video)" or "Artist - Title".
+- **Discord bot**: there is now a single bot, with nothing to create. The personal bot (with your own token) is removed and its token is erased from the computer; your music folders are kept.
+- **Discord bot**: the server list updates by itself when you join a voice channel.
+
 ## 1.18.2
 - **Playback speed**: at speeds other than 1×, the big lyrics, the progress bar in the window and "Listen with friends" no longer drift.
 - **Saving**: lyrics settings and history can no longer be damaged if the PC stops while saving.

@@ -1,5 +1,10 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.18.3
+- **Paroles sur YouTube** : elles sont de nouveau trouvées quand la chaîne s'appelle « … - Topic » ou « …VEVO », ou quand le titre de la vidéo contient « (Official Video) » ou « Artiste - Titre ».
+- **Bot Discord** : il n'y a plus qu'un seul bot, sans rien à créer. Le bot personnel (avec ton propre jeton) est retiré et son jeton est effacé de l'ordinateur ; tes dossiers de musique sont gardés.
+- **Bot Discord** : la liste des serveurs se met à jour toute seule quand tu entres dans un salon vocal.
+
 ## 1.18.2
 - **Vitesse de lecture** : à une vitesse différente de ×1, les paroles en grand, la barre de lecture de la fenêtre et « Écouter avec des amis » ne prennent plus de décalage.
 - **Sauvegarde** : les réglages des paroles et l'historique ne risquent plus d'être abîmés si le PC s'arrête pendant l'enregistrement.
