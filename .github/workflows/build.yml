@@ -13,7 +13,7 @@ jobs:
     # Vérifications rapides : elles échouent en quelques minutes, sans attendre Windows.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Version FIXE : avec « stable », une nouvelle règle de clippy bloquerait une release sans que le code ait changé.
       - uses: dtolnay/rust-toolchain@1.100.1
         with: { components: clippy }
@@ -25,12 +25,12 @@ jobs:
   windows-exe:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: cargo test --release --locked --no-fail-fast
       - run: cargo test --release --locked -p mc-relay --no-fail-fast
       - run: cargo test --release --locked -p mc-bot --no-fail-fast
       - run: cargo build --release --locked
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: music-compagnon-windows, path: target/release/music-compagnon.exe }
       # Compile l'installateur à chaque push : une erreur du script se voit ici, pas le jour d'une release.
       - name: Installateur (Inno Setup)
@@ -97,16 +97,16 @@ jobs:
             Write-Error ("Installateur : " + $failures.Count + " vérification(s) échouée(s)")
             exit 1
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: music-compagnon-installateur, path: dist/Music-Compagnon-Setup.exe }
   mod-jar:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: '25' }
       # Le cache des dépendances évite de retélécharger depuis Maven Central (qui limite le débit des machines GitHub, HTTP 429).
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
       # Si Maven Central limite quand même le débit, on réessaie plus longtemps avant de déclarer un échec.
@@ -118,14 +118,14 @@ jobs:
             sleep $((i * 90))
           done
           exit 1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: music-overlay-jar, path: minecraft-mod/build/libs/*.jar }
 
   relay-docker:
     # Le serveur relais « Écouter avec des amis » : image Docker construite et sonde de santé vérifiée.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker build -f relay/Dockerfile -t mc-relay .
       - run: |
           docker run -d --name relay -p 8787:8787 mc-relay
@@ -136,7 +136,7 @@ jobs:
     # Le bot Discord global : l'image Docker doit se construire (serenity + songbird) et refuser de démarrer sans jeton, avec un message clair.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker build -f bot/Dockerfile -t mc-bot .
       - run: |
           out="$(docker run --rm mc-bot 2>&1 || true)"
