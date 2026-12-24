@@ -201,6 +201,46 @@ pub fn shown_at(lines: &[(f64, String)], pos: f64) -> String {
     }
 }
 
+/// Mots qui signalent un ajout de vidéo entre parenthèses ou crochets, sans rapport avec le nom du morceau.
+const VIDEO_WORDS: [&str; 8] = ["official", "officiel", "video", "vidéo", "audio", "lyric", "visualizer", "visualiser"];
+
+/// Retire « (Official Video) », « [Clip officiel] »… ; les autres parenthèses (« (Remix) », « (feat. X) ») restent.
+fn without_video_tags(title: &str) -> String {
+    let mut out = String::new();
+    let mut rest = title;
+    while let Some(i) = rest.find(['(', '[', '【']) {
+        let open = rest[i..].chars().next().unwrap_or('(');
+        let close = match open { '(' => ')', '[' => ']', _ => '】' };
+        let inner = &rest[i + open.len_utf8()..];
+        let Some(j) = inner.find(close) else { break };
+        let tag = inner[..j].to_lowercase();
+        let end = i + open.len_utf8() + j + close.len_utf8();
+        let noise = tag == "mv" || tag == "m/v" || VIDEO_WORDS.iter().any(|w| tag.contains(w));
+        out.push_str(&rest[..if noise { i } else { end }]);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if out.is_empty() { title.to_string() } else { out }
+}
+
+/// Les couples (titre, artiste) à essayer, dans l'ordre. YouTube donne le nom de la CHAÎNE comme artiste (« X - Topic »,
+/// « XVEVO ») et le titre de la VIDÉO (« Artiste - Titre (Official Video) »), que LRCLIB ne connaît pas.
+fn search_terms(title: &str, artist: &str) -> Vec<(String, String)> {
+    let artist = artist.strip_suffix(" - Topic").or_else(|| artist.strip_suffix("VEVO")).unwrap_or(artist).trim();
+    let title = without_video_tags(title);
+    let mut out = vec![(title.clone(), artist.to_string())];
+    if let Some((a, t)) = title.split_once(" - ").or_else(|| title.split_once(" – ")) {
+        let (a, t) = (a.trim(), t.trim());
+        if !a.is_empty() && !t.is_empty() {
+            let pair = (t.to_string(), a.to_string());
+            // « Artiste - Titre » avec le même artiste que la chaîne : c'est sûr, on commence par là.
+            if a.eq_ignore_ascii_case(artist) { out.insert(0, pair) } else { out.push(pair) }
+        }
+    }
+    out
+}
+
 /// Vrai accès réseau : LRCLIB `/api/get` (correspondance exacte), puis recherche en secours.
 pub fn lrclib_fetcher() -> Fetcher {
     Arc::new(|q: Query| {
@@ -224,29 +264,34 @@ pub fn lrclib_fetcher() -> Fetcher {
                     serde_json::from_slice::<Value>(&b).ok()
                 }
             };
-            let mut p = vec![("track_name", q.title.clone()), ("artist_name", q.artist.clone())];
-            if !q.album.is_empty() {
-                p.push(("album_name", q.album.clone()));
-            }
-            if q.duration > 0 {
-                p.push(("duration", q.duration.to_string()));
-            }
             let synced = |c: &Value| c.get("syncedLyrics").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string);
             let meta = format!("{} {} {}", q.title, q.artist, q.album);
             let mut cands: Vec<String> = Vec::new();
-            if let Some(v) = get("https://lrclib.net/api/get", p).await
-                && let Some(s) = synced(&v) {
-                    cands.push(s);
+            for (title, artist) in search_terms(&q.title, &q.artist) {
+                let mut p = vec![("track_name", title.clone()), ("artist_name", artist.clone())];
+                if !q.album.is_empty() {
+                    p.push(("album_name", q.album.clone()));
                 }
-            if wants_more(&cands, &meta)
-                && let Some(v) = get("https://lrclib.net/api/search", vec![("track_name", q.title.clone()), ("artist_name", q.artist.clone())]).await
-                && let Some(arr) = v.as_array() {
-                    // les plus proches de la durée du morceau d'abord : ce sont les plus susceptibles d'être bien synchronisées
-                    let gap = |c: &Value| if q.duration == 0 { 0.0 } else { (c.get("duration").and_then(Value::as_f64).unwrap_or(0.0) - q.duration as f64).abs() };
-                    let mut close: Vec<&Value> = arr.iter().filter(|c| gap(c) <= 3.0).collect();
-                    close.sort_by(|a, b| gap(a).total_cmp(&gap(b)));
-                    cands.extend(close.into_iter().filter_map(synced));
+                if q.duration > 0 {
+                    p.push(("duration", q.duration.to_string()));
                 }
+                if let Some(v) = get("https://lrclib.net/api/get", p).await
+                    && let Some(s) = synced(&v) {
+                        cands.push(s);
+                    }
+                if wants_more(&cands, &meta)
+                    && let Some(v) = get("https://lrclib.net/api/search", vec![("track_name", title), ("artist_name", artist)]).await
+                    && let Some(arr) = v.as_array() {
+                        // les plus proches de la durée du morceau d'abord : ce sont les plus susceptibles d'être bien synchronisées
+                        let gap = |c: &Value| if q.duration == 0 { 0.0 } else { (c.get("duration").and_then(Value::as_f64).unwrap_or(0.0) - q.duration as f64).abs() };
+                        let mut close: Vec<&Value> = arr.iter().filter(|c| gap(c) <= 3.0).collect();
+                        close.sort_by(|a, b| gap(a).total_cmp(&gap(b)));
+                        cands.extend(close.into_iter().filter_map(synced));
+                    }
+                if !cands.is_empty() {
+                    break;
+                }
+            }
             Some(ordered_lyrics(cands, &meta))
           }
           .await;
@@ -618,6 +663,15 @@ pub fn spawn(hub: &Arc<Hub>, fetcher: Fetcher, store: Arc<Store>) -> AbortHandle
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn youtube_names_are_cleaned_before_searching() {
+        let t = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(super::search_terms("Watch Your Own Monster", "Evil Neuro - Topic"), [t("Watch Your Own Monster", "Evil Neuro")]);
+        assert_eq!(super::search_terms("Daft Punk - One More Time (Official Video)", "DaftPunkVEVO"), [t("Daft Punk - One More Time", "DaftPunk"), t("One More Time", "Daft Punk")]);
+        assert_eq!(super::search_terms("Stromae - Santé [Clip officiel]", "Stromae")[0], t("Santé", "Stromae"));
+        assert_eq!(super::search_terms("Song (Remix) (feat. X)", "A"), [t("Song (Remix) (feat. X)", "A")]);
+    }
+
     #[test]
     fn the_single_line_views_show_a_note_during_the_intro_and_the_gaps() {
         let l = vec![(20.0, "un".to_string()), (23.0, "deux".to_string()), (60.0, "trois".to_string())];
