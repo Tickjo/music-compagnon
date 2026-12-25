@@ -20,7 +20,7 @@ jobs:
     needs: tests
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: Vérifier que l'étiquette correspond à la version de Cargo.toml
         shell: pwsh
@@ -82,7 +82,7 @@ jobs:
           gh release upload updater "music-compagnon-$ver.exe" --clobber
           if ($LASTEXITCODE -ne 0) { Write-Error "envoi de l'exécutable impossible"; exit 1 }
       - name: Publier la release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             update.json
