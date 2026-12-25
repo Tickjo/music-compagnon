@@ -1,5 +1,10 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.18.4
+- **Discord bot**: the player is shown again on the “Discord bot” page and on the dashboard, even before the bot is started.
+- **Discord bot**: the player's “Stop and leave the channel” button now really makes the bot leave.
+- **Setup tutorial**: the “Discord” and “Discord bot” steps are removed.
+
 ## 1.18.3
 - **Lyrics on YouTube**: they are found again when the channel is named "… - Topic" or "…VEVO", or when the video title contains "(Official Video)" or "Artist - Title".
 - **Discord bot**: there is now a single bot, with nothing to create. The personal bot (with your own token) is removed and its token is erased from the computer; your music folders are kept.

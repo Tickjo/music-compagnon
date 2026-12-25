@@ -14,7 +14,7 @@ Stream Deck end-to-end tests run inside `cargo test` (skipped without Node). Win
 ## Rules
 - Lose no functionality. A successful build is not proof; say what could not be tested.
 - One test per bug. Separate refactors from behaviour changes.
-- Pushing to `main` deploys the relay and bot on Render (once checks pass): work on a branch and ask the owner before merging.
+- The owner wants changes committed directly on `main` (no work branches). Pushing to `main` deploys the relay and bot on Render once checks pass: run all checks first.
 - Tags `v*` publish a release: only on the owner's request.
 - UI strings go through `crate::i18n` with an English pair in `src/i18n/en.rs`.
 - Playback position for display: `state::live_position` (handles playback speed).

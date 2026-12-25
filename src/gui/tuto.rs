@@ -1,5 +1,5 @@
 //! Onglet « Tuto d'installation » : pas à pas, de l'extension Brave au mod Minecraft (optionnel).
-//! Chaque étape affiche en direct si elle est réussie (extension connectée, Discord connecté, mod connecté).
+//! Chaque étape affiche en direct si elle est réussie (extension connectée, mod connecté).
 
 use super::{GREEN, GuiApp, TEXT_DIM, accent, card, title};
 use crate::state::View;
@@ -34,9 +34,6 @@ pub(super) enum TutoPage {
     Link,
     Mod,
     Deck,
-    Discord,
-    /// Bot Discord : connexion du compte.
-    Bot,
     Help,
 }
 
@@ -58,11 +55,6 @@ impl GuiApp {
             TutoPage::Link => self.screen_link(ui, view),
             TutoPage::Mod => self.screen_mod(ui, view),
             TutoPage::Deck => self.screen_deck(ui, view),
-            TutoPage::Discord => card(ui, |ui| {
-                step_head(ui, "i", "Discord", Some(view.status.discord));
-                line(ui, crate::i18n::ts("Lance l'application Discord sur ton PC (pas la version web), puis dans Paramètres → Confidentialité de l'activité, active « Partager mon activité détectée ». Lance une musique : ton statut se met à jour en quelques secondes."));
-            }),
-            TutoPage::Bot => self.tuto_bot(ui),
             TutoPage::Help => card(ui, |ui| {
                 step_head(ui, "?", crate::i18n::ts("Ça ne marche pas ?"), None);
                 line(ui, crate::i18n::ts("• « Port déjà utilisé » : une autre instance de Music Compagnon est ouverte. Ferme-la puis clique sur « Réessayer »."));
@@ -80,8 +72,6 @@ impl GuiApp {
         let entries = [
             (TutoPage::Extension, crate::i18n::ts("Installer l'extension"), crate::i18n::ts("Charger l'extension dans ton navigateur."), None),
             (TutoPage::Link, crate::i18n::ts("Connecter l'extension"), crate::i18n::ts("Relier l'extension à l'appli avec le jeton."), Some(view.status.extensions > 0)),
-            (TutoPage::Discord, "Discord", crate::i18n::ts("Afficher ta musique dans ton statut Discord."), Some(view.status.discord)),
-            (TutoPage::Bot, crate::i18n::ts("Bot Discord"), crate::i18n::ts("Connecter ton compte Discord (facultatif)."), Some(self.bot_setup_done())),
             (TutoPage::Mod, crate::i18n::ts("Mod Minecraft"), crate::i18n::ts("Voir et contrôler la musique en jeu (facultatif)."), Some(self.mod_done(view))),
             (TutoPage::Deck, "Stream Deck", crate::i18n::ts("Touches de contrôle sur ton Stream Deck (facultatif)."), Some(self.deck_done(view))),
             (TutoPage::Help, crate::i18n::ts("Ça ne marche pas ?"), crate::i18n::ts("Les problèmes les plus courants."), None),
@@ -120,24 +110,5 @@ impl GuiApp {
             self.wiz_sub = None;
             self.mgr.update_overlay(|s| s.setup_step = 0);
         }
-    }
-}
-
-impl GuiApp {
-    fn bot_setup_done(&self) -> bool {
-        matches!(self.mgr.global.view().account, crate::voice::AccountStatus::In(_))
-    }
-
-    /// Bot Discord : rien à créer, on se connecte puis on le lance depuis la page « Bot Discord ».
-    fn tuto_bot(&mut self, ui: &mut egui::Ui) {
-        card(ui, |ui| {
-            step_head(ui, "i", crate::i18n::ts("Bot Discord"), Some(self.bot_setup_done()));
-            line(ui, crate::i18n::ts("1. Ouvre la page « Bot Discord » et clique sur « Se connecter avec Discord »."));
-            line(ui, crate::i18n::ts("2. Si le bot n'est pas encore sur ton serveur, clique sur « Inviter le bot » (il faut gérer ce serveur)."));
-            line(ui, crate::i18n::ts("3. Entre dans un salon vocal, puis clique sur « Lancer le bot ici »."));
-            if ui.button(crate::i18n::tr("Ouvrir la page « Bot Discord »")).clicked() {
-                self.tab = super::Tab::Voice;
-            }
-        });
     }
 }

@@ -53,23 +53,31 @@ impl GuiApp {
         let v = self.mgr.global.view();
         self.global_account_card(ui, &v);
         ui.add_space(6.0);
-        if !matches!(v.account, AccountStatus::In(_)) {
-            return;
-        }
-        self.global_servers_card(ui, &v);
-        ui.add_space(6.0);
-        if let Some(s) = v.session.clone() {
-            self.global_session_card(ui, &v, &s);
+        let logged_in = matches!(v.account, AccountStatus::In(_));
+        if logged_in {
+            self.global_servers_card(ui, &v);
             ui.add_space(6.0);
-            if s.mine {
-                self.global_player_card(ui, &v);
+        }
+        // Le lecteur est toujours là (comme avant), sauf quand on suit la session d'un ami : c'est alors sa télécommande.
+        match v.session.clone() {
+            Some(s) => {
+                self.global_session_card(ui, &v, &s);
                 ui.add_space(6.0);
-            } else {
-                self.global_remote_card(ui, &v, &s);
+                if s.mine {
+                    self.global_player_card(ui, &v);
+                } else {
+                    self.global_remote_card(ui, &v, &s);
+                }
+                ui.add_space(6.0);
+            }
+            None => {
+                self.global_player_card(ui, &v);
                 ui.add_space(6.0);
             }
         }
-        self.global_settings_card(ui, &v);
+        if logged_in {
+            self.global_settings_card(ui, &v);
+        }
     }
 
     /// 1. Compte Discord + état de la connexion au serveur du bot.
@@ -231,7 +239,9 @@ impl GuiApp {
         card(ui, |ui| {
             ui.label(RichText::new(crate::i18n::tr("Bot Discord")).color(TEXT_DIM));
             let n = &v.now;
-            if n.state == PlayState::Stopped {
+            if v.session.is_none() {
+                note(ui, "Le bot n'est dans aucun salon : entre dans un salon vocal, puis clique sur « Lancer le bot ici » dans la page « Bot Discord ».");
+            } else if n.state == PlayState::Stopped {
                 note(ui, if v.preparing { "Préparation du titre…" } else { "Rien en lecture : lance une playlist." });
             } else {
                 ui.label(RichText::new(&n.title).size(17.0).strong());
@@ -263,9 +273,11 @@ impl GuiApp {
                         self.mgr.global.next();
                     }
                 });
-                if icons::tool(ui, Icon::Stop, &crate::i18n::tr("Arrêter et quitter le salon")).clicked() {
-                    self.mgr.global.stop_playback();
-                }
+                ui.add_enabled_ui(v.session.is_some(), |ui| {
+                    if icons::tool(ui, Icon::Stop, &crate::i18n::tr("Arrêter et quitter le salon")).clicked() {
+                        self.mgr.global.leave();
+                    }
+                });
                 if ui.button(crate::i18n::tr("Playlists")).on_hover_text(crate::i18n::tr("Choisir une playlist à jouer dans le salon vocal")).clicked() {
                     self.overlay.playlists().open_for_bot(ui.ctx());
                 }
@@ -381,11 +393,10 @@ impl GuiApp {
     /// Carte du tableau de bord : lecteur de l'hôte ou télécommande. Renvoie vrai si quelque chose est affiché.
     pub(super) fn global_dash_card(&mut self, ui: &mut egui::Ui) -> bool {
         let v = self.mgr.global.view();
-        let Some(s) = v.session.clone() else { return false };
-        if s.mine {
-            self.global_player_card(ui, &v);
-        } else {
-            self.global_remote_card(ui, &v, &s);
+        match v.session.clone() {
+            Some(s) if !s.mine => self.global_remote_card(ui, &v, &s),
+            None if !matches!(v.account, AccountStatus::In(_)) => return false,
+            _ => self.global_player_card(ui, &v),
         }
         true
     }

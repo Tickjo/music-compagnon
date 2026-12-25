@@ -1,5 +1,10 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.18.4
+- **Bot Discord** : le lecteur est de nouveau affiché dans la page « Bot Discord » et sur le tableau de bord, même avant de lancer le bot.
+- **Bot Discord** : le bouton « Arrêter et quitter le salon » du lecteur fait bien quitter le salon au bot.
+- **Tuto d'installation** : les étapes « Discord » et « Bot Discord » sont retirées.
+
 ## 1.18.3
 - **Paroles sur YouTube** : elles sont de nouveau trouvées quand la chaîne s'appelle « … - Topic » ou « …VEVO », ou quand le titre de la vidéo contient « (Official Video) » ou « Artiste - Titre ».
 - **Bot Discord** : il n'y a plus qu'un seul bot, sans rien à créer. Le bot personnel (avec ton propre jeton) est retiré et son jeton est effacé de l'ordinateur ; tes dossiers de musique sont gardés.
