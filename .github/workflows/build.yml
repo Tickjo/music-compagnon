@@ -19,6 +19,8 @@ jobs:
         with: { components: clippy }
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev cmake pkg-config
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # la vraie connexion Discord du bot n'est compilée qu'avec la feature « discord »
+      - run: cargo test -p mc-bot --features discord --locked
       - name: Tests de l'extension
         run: for f in extension/tests/*.test.js; do echo "== $f"; node "$f" || exit 1; done
 

@@ -7,6 +7,7 @@ Read `HANDOVER.md` (state, map, weak points) and `PRODUCT_DESTINATION.md` (what 
 ```
 cargo test --workspace --locked --no-fail-fast
 cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test -p mc-bot --features discord --locked   # real Discord connection code
 for f in extension/tests/*.test.js; do node "$f" || exit 1; done   # hook.test.js takes about 35 s
 ```
 Stream Deck end-to-end tests run inside `cargo test` (skipped without Node). Windows-only code is compiled only by CI.

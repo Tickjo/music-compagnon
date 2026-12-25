@@ -186,8 +186,15 @@ fn http_client() -> reqwest::Client {
     reqwest::Client::builder().timeout(Duration::from_secs(10)).redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default()
 }
 
+/// Les dépendances activent deux fournisseurs TLS dans rustls, qui refuse alors d'en choisir un : la WebSocket vocale de songbird
+/// s'arrêtait net (le bot entrait dans le salon puis repartait). On en désigne un pour tout le programme.
+fn install_tls_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default(); // Err : déjà fait
+}
+
 /// Démarre le bot et attend qu'il soit prêt (30 s au plus). Retourne la connexion à Discord et la vérification d'identité.
 pub async fn connect(token: String) -> Result<(Arc<RealDiscord>, Arc<RealIdentity>), String> {
+    install_tls_provider();
     let intents = GatewayIntents::GUILDS | GatewayIntents::GUILD_VOICE_STATES;
     let sb = Songbird::serenity_from_config(songbird::Config::default());
     let world = Arc::new(Mutex::new(World::default()));
@@ -269,12 +276,14 @@ impl Discord for RealDiscord {
         let call = match joined {
             Ok(Ok(c)) => c,
             Ok(Err(e)) => {
+                eprintln!("connexion vocale impossible sur le serveur {guild} : {e}");
                 if e.should_leave_server() {
                     let _ = self.sb.remove(GuildId::new(guild)).await;
                 }
                 return Err("le bot n'a pas pu rejoindre ce salon (a-t-il le droit de s'y connecter et de parler ?)".into());
             }
             Err(_) => {
+                eprintln!("connexion vocale sans réponse après 25 s sur le serveur {guild}");
                 let _ = self.sb.remove(GuildId::new(guild)).await;
                 return Err("Discord n'a pas répondu à temps : réessaie".into());
             }
@@ -395,5 +404,16 @@ impl Identity for RealIdentity {
             }
         }
         Ok(Who { id, name, guilds })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// La voix (songbird) ouvre sa WebSocket avec le fournisseur TLS « du processus » : sans lui, sa tâche s'arrête net et le bot
+    /// quitte le salon au bout du délai.
+    #[test]
+    fn voice_tls_has_a_crypto_provider() {
+        super::install_tls_provider();
+        let _ = rustls::ClientConfig::builder().with_root_certificates(rustls::RootCertStore::empty()).with_no_client_auth();
     }
 }
