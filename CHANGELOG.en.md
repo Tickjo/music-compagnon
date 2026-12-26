@@ -1,5 +1,10 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.18.5
+- **Discord bot**: a song starts as soon as its first seconds are uploaded, without waiting for the whole file; a loading icon shows while it is prepared.
+- **Discord bot**: the lyrics in the voice channel status lag less.
+- **Discord bot**: commands inside Discord (`/help`): join, leave, play a track or a playlist, pause, resume, stop, next, previous, restart, jump, queue, now playing, volume, shuffle, repeat, lyrics, allow or remove someone.
+
 ## 1.18.4
 - **Discord bot**: the player is shown again on the “Discord bot” page and on the dashboard, even before the bot is started.
 - **Discord bot**: the player's “Stop and leave the channel” button now really makes the bot leave.

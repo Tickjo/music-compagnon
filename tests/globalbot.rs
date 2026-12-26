@@ -335,3 +335,60 @@ async fn the_lyrics_of_the_current_track_become_the_voice_channel_status() {
     host.bot.set_status_lyrics(false);
     wait("statut effacé", || r.discord.statuses().last().is_some_and(|(_, t)| t.is_empty())).await;
 }
+
+/// Tape une commande Discord et rend la réponse affichée.
+async fn command(rig: &Rig, name: &str, arg: Option<&str>) -> String {
+    tokio::time::sleep(Duration::from_millis(70)).await;
+    rig.discord.command(GUILD, HOST, "Hote", name, arg).await.expect("réponse").text
+}
+
+#[tokio::test]
+async fn discord_commands_drive_the_hosts_playback() {
+    let rig = rig(|_| {}).await;
+    let host = user(&rig, "Hote", HOST, true);
+    host.add_album(&["alpha", "beta", "gamma"], 2);
+    host.online().await;
+    assert!(command(&rig, "join", None).await.contains("J'arrive"));
+    wait("session", || host.bot.view().session.is_some()).await;
+    assert!(command(&rig, "playlists", None).await.contains("(3)"));
+    assert!(command(&rig, "play", Some("BET")).await.contains("beta"));
+    wait("beta en lecture", || host.bot.view().now.title == "beta" && rig.discord.playing(GUILD).is_some()).await;
+    command(&rig, "pause", None).await;
+    wait("pause", || rig.discord.playing(GUILD).is_some_and(|p| p.2)).await;
+    command(&rig, "resume", None).await;
+    wait("reprise", || rig.discord.playing(GUILD).is_some_and(|p| !p.2)).await;
+    assert!(command(&rig, "queue", None).await.contains("1. gamma"));
+    assert!(command(&rig, "next", None).await.contains("gamma"));
+    wait("gamma", || host.bot.view().now.title == "gamma").await;
+    assert!(command(&rig, "previous", None).await.contains("beta"));
+    wait("beta", || host.bot.view().now.title == "beta").await;
+    assert!(command(&rig, "volume", Some("20")).await.contains("20"));
+    wait("volume", || rig.discord.volume(GUILD) == Some(0.2)).await;
+    command(&rig, "repeat", Some("all")).await;
+    assert_eq!(host.bot.view().repeat, Repeat::All);
+    command(&rig, "shuffle", None).await;
+    assert!(host.bot.view().shuffle);
+    assert!(command(&rig, "nowplaying", None).await.contains("beta"));
+    command(&rig, "stop", None).await;
+    wait("arrêt", || rig.discord.playing(GUILD).is_none()).await;
+    assert!(command(&rig, "play", Some("introuvable")).await.contains("Aucun fichier"));
+    command(&rig, "leave", None).await;
+    wait("départ", || host.bot.view().session.is_none() && rig.discord.joined(GUILD).is_none()).await;
+}
+
+/// Un long titre démarre avant la fin de son envoi, puis arrive en entier ; la durée affichée est la bonne.
+#[tokio::test]
+async fn a_long_track_is_played_while_it_is_still_being_sent() {
+    let rig = rig(|_| {}).await;
+    let host = user(&rig, "Hote", HOST, true);
+    host.add_album(&["long"], 90);
+    host.online().await;
+    host.bot.start_session(&GUILD.to_string());
+    wait("session", || host.bot.view().session.is_some()).await;
+    host.bot.play_playlist(0, 0);
+    wait("lecture", || rig.discord.playing(GUILD).is_some()).await;
+    // 90 s à 128 kbit/s ≈ 1,4 Mo
+    wait("piste entière", || rig.discord.playing(GUILD).is_some_and(|p| p.0.len() > 1_000_000)).await;
+    wait("durée", || host.bot.view().now.duration.is_some_and(|d| (d - 90.0).abs() < 1.0)).await;
+    assert_eq!(host.bot.view().message, None);
+}

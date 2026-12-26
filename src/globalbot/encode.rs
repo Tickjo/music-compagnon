@@ -167,6 +167,17 @@ impl Sink {
 
 /// Encode `path` en Ogg/Opus. `cancel` interrompt le travail (retourne une erreur).
 pub fn encode_file(path: &Path, cancel: &AtomicBool) -> Result<Encoded, String> {
+    let mut bytes = Vec::new();
+    let seconds = encode_stream(path, cancel, &mut |part, _| {
+        bytes.extend_from_slice(&part);
+        Ok(())
+    })?;
+    Ok(Encoded { bytes, seconds })
+}
+
+/// Comme `encode_file`, mais remet le flux à `out` morceau par morceau, au fil de l'encodage, avec la durée annoncée par le fichier
+/// (si elle l'est). Rend la durée réellement encodée.
+pub fn encode_stream(path: &Path, cancel: &AtomicBool, out: &mut dyn FnMut(Vec<u8>, Option<f64>) -> Result<(), String>) -> Result<f64, String> {
     let file = std::fs::File::open(path).map_err(|_| "fichier illisible".to_string())?;
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|x| x.to_str()) {
@@ -178,6 +189,15 @@ pub fn encode_file(path: &Path, cancel: &AtomicBool) -> Result<Encoded, String> 
         .map_err(|_| "format audio non reconnu".to_string())?;
     let track = probed.format.default_track().ok_or("aucune piste audio")?.clone();
     let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).map_err(|_| "codec audio non pris en charge".to_string())?;
+    let announced = track.codec_params.n_frames.zip(track.codec_params.sample_rate).filter(|(n, r)| *n > 0 && *r > 0).map(|(n, r)| n as f64 / f64::from(r));
+    let mut size = 0usize;
+    let mut emit = |part: Vec<u8>| {
+        size += part.len();
+        if size > mc_bot::proto::MAX_TRACK {
+            return Err("fichier trop long pour être envoyé".to_string());
+        }
+        if part.is_empty() { Ok(()) } else { out(part, announced) }
+    };
     let mut sink: Option<Sink> = None;
     let mut buf: Option<SampleBuffer<f32>> = None;
     let mut stereo: Vec<f32> = Vec::new();
@@ -217,26 +237,15 @@ pub fn encode_file(path: &Path, cancel: &AtomicBool) -> Result<Encoded, String> 
         }
         if let Some(s) = sink.as_mut() {
             s.push(&stereo)?;
-        }
-        if sink.as_ref().is_some_and(|s| s.writer_len_hint() > mc_bot::proto::MAX_TRACK) {
-            return Err("fichier trop long pour être envoyé".into());
+            emit(std::mem::take(s.writer.inner_mut()))?;
         }
     }
-    let out = sink.ok_or("fichier audio vide")?.finish()?;
-    if out.bytes.len() > mc_bot::proto::MAX_TRACK {
-        return Err("fichier trop long pour être envoyé".into());
-    }
-    if out.seconds <= 0.0 {
+    let last = sink.ok_or("fichier audio vide")?.finish()?;
+    emit(last.bytes)?;
+    if last.seconds <= 0.0 {
         return Err("fichier audio vide".into());
     }
-    Ok(out)
-}
-
-impl Sink {
-    /// Taille approximative déjà écrite (pour refuser un fichier démesuré sans attendre la fin).
-    fn writer_len_hint(&self) -> usize {
-        (self.fed as usize / RATE) * (BITRATE as usize / 8)
-    }
+    Ok(last.seconds)
 }
 
 #[cfg(test)]

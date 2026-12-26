@@ -1,1 +1,1 @@
-The Discord bot player is back, and the setup tutorial is simpler.
+The Discord bot starts songs faster, and can be controlled from inside Discord: type /help.

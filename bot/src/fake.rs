@@ -1,11 +1,12 @@
 //! Fausse implémentation de Discord pour les tests (serveur ici, bout en bout dans l'application) : tout est en mémoire.
 
 use crate::discord::*;
+use crate::track::Track;
 use async_trait::async_trait;
 use bytes::Bytes;
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard};
-use tokio::sync::broadcast;
+use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 #[derive(Default)]
 struct State {
@@ -14,7 +15,7 @@ struct State {
     voice: HashMap<(u64, u64), u64>,
     names: HashMap<u64, String>,
     joined: HashMap<u64, u64>,
-    playing: HashMap<u64, (Bytes, f32, bool, u64)>,
+    playing: HashMap<u64, (Arc<Track>, f32, bool, u64)>,
     said: Vec<(u64, String)>,
     statuses: Vec<(u64, String)>,
     fail_join: Option<String>,
@@ -24,17 +25,27 @@ struct State {
 pub struct FakeDiscord {
     st: Mutex<State>,
     ev: broadcast::Sender<DiscordEvent>,
+    cmd_tx: mpsc::Sender<Command>,
+    cmd_rx: Mutex<Option<mpsc::Receiver<Command>>>,
 }
 
 impl Default for FakeDiscord {
     fn default() -> Self {
-        FakeDiscord { st: Mutex::new(State::default()), ev: broadcast::channel(64).0 }
+        let (cmd_tx, cmd_rx) = mpsc::channel(16);
+        FakeDiscord { st: Mutex::new(State::default()), ev: broadcast::channel(64).0, cmd_tx, cmd_rx: Mutex::new(Some(cmd_rx)) }
     }
 }
 
 impl FakeDiscord {
     fn st(&self) -> MutexGuard<'_, State> {
         self.st.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Quelqu'un tape une commande ; la réponse arrive sur le canal rendu.
+    pub fn command(&self, guild: u64, user: u64, user_name: &str, name: &str, arg: Option<&str>) -> oneshot::Receiver<Reply> {
+        let (reply, rx) = oneshot::channel();
+        let _ = self.cmd_tx.try_send(Command { guild, user, user_name: user_name.into(), name: name.into(), arg: arg.map(Into::into), english: false, reply });
+        rx
     }
 
     pub fn add_guild(&self, id: u64, name: &str) {
@@ -83,7 +94,7 @@ impl FakeDiscord {
 
     /// Piste en cours : (octets, volume, en pause).
     pub fn playing(&self, guild: u64) -> Option<(Bytes, f32, bool)> {
-        self.st().playing.get(&guild).map(|p| (p.0.clone(), p.1, p.2))
+        self.st().playing.get(&guild).map(|p| (p.0.received(), p.1, p.2))
     }
 
     pub fn volume(&self, guild: u64) -> Option<f32> {
@@ -132,12 +143,12 @@ impl Discord for FakeDiscord {
         Ok(())
     }
 
-    async fn play(&self, guild: u64, data: Bytes, volume: f32, play_id: u64) -> Result<(), String> {
+    async fn play(&self, guild: u64, track: Arc<Track>, volume: f32, play_id: u64) -> Result<(), String> {
         let mut s = self.st();
         if !s.joined.contains_key(&guild) {
             return Err("pas dans un salon".into());
         }
-        s.playing.insert(guild, (data, volume, false, play_id));
+        s.playing.insert(guild, (track, volume, false, play_id));
         Ok(())
     }
 
@@ -176,6 +187,10 @@ impl Discord for FakeDiscord {
 
     fn events(&self) -> broadcast::Receiver<DiscordEvent> {
         self.ev.subscribe()
+    }
+
+    fn commands(&self) -> Option<mpsc::Receiver<Command>> {
+        self.cmd_rx.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 }
 

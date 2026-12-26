@@ -1,9 +1,31 @@
 //! Ce que le serveur attend de Discord (voix, salons, identité). Deux implémentations : la vraie (`real`, serenity + songbird,
 //! compilée avec la fonctionnalité `discord`) et une fausse (`fake`) qui sert aux tests de bout en bout sans réseau.
 
+use crate::track::Track;
 use async_trait::async_trait;
-use bytes::Bytes;
-use tokio::sync::broadcast;
+use std::sync::Arc;
+use tokio::sync::{broadcast, mpsc, oneshot};
+
+/// Commande Discord (« /pause »…) tapée par quelqu'un sur un serveur.
+pub struct Command {
+    pub guild: u64,
+    pub user: u64,
+    pub user_name: String,
+    /// Nom de la commande (voir `proto::COMMANDS`).
+    pub name: String,
+    /// Valeur de son option, s'il y en a une (texte, nombre ou identifiant).
+    pub arg: Option<String>,
+    /// Discord de la personne en anglais.
+    pub english: bool,
+    pub reply: oneshot::Sender<Reply>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub text: String,
+    /// Visible seulement par la personne qui a tapé la commande.
+    pub private: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GuildInfo {
@@ -44,8 +66,8 @@ pub trait Discord: Send + Sync + 'static {
     async fn voice_members(&self, guild: u64, channel: u64) -> Vec<Person>;
     /// Rejoint un salon vocal. `Err` = raison lisible par l'utilisateur.
     async fn join(&self, guild: u64, channel: u64) -> Result<(), String>;
-    /// Joue une piste Ogg/Opus entière (remplace la piste en cours). `play_id` identifie cette lecture dans `TrackEnded`.
-    async fn play(&self, guild: u64, data: Bytes, volume: f32, play_id: u64) -> Result<(), String>;
+    /// Joue une piste Ogg/Opus, peut-être encore en cours de réception (remplace la piste en cours). `play_id` identifie cette lecture dans `TrackEnded`.
+    async fn play(&self, guild: u64, track: Arc<Track>, volume: f32, play_id: u64) -> Result<(), String>;
     async fn pause(&self, guild: u64, paused: bool);
     /// Volume du curseur (0 à 1) ; la courbe de gain est l'affaire de l'implémentation.
     async fn set_volume(&self, guild: u64, volume: f32);
@@ -58,6 +80,8 @@ pub trait Discord: Send + Sync + 'static {
     /// Écrit (texte vide : efface) le statut d'un salon vocal.
     async fn status(&self, channel: u64, text: String) -> Result<(), ()>;
     fn events(&self) -> broadcast::Receiver<DiscordEvent>;
+    /// Commandes tapées sur Discord (à prendre une seule fois).
+    fn commands(&self) -> Option<mpsc::Receiver<Command>>;
 }
 
 /// Identité vérifiée d'un utilisateur.

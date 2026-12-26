@@ -35,7 +35,7 @@ pub fn invite_url(ep: &Endpoints, client_id: &str) -> String {
     format!(
         "{}?{}",
         ep.authorize,
-        crate::spotify_api::form(&[("client_id", client_id), ("scope", "bot"), ("permissions", &BOT_INVITE_PERMISSIONS.to_string())])
+        crate::spotify_api::form(&[("client_id", client_id), ("scope", "bot applications.commands"), ("permissions", &BOT_INVITE_PERMISSIONS.to_string())])
     )
 }
 
@@ -56,7 +56,7 @@ mod tests {
         let u = invite_url(&Endpoints::default(), "123456789012345678");
         assert!(u.starts_with("https://discord.com/oauth2/authorize?"));
         assert!(u.contains("client_id=123456789012345678"));
-        assert!(u.contains("scope=bot"));
+        assert!(u.contains("scope=bot%20applications.commands") || u.contains("scope=bot+applications.commands"), "{u}");
         assert!(u.contains("permissions=281474979859456"), "{u}");
     }
 }

@@ -198,7 +198,7 @@ async fn the_bot_only_joins_the_channel_the_host_is_really_in() {
     let said = e.discord.said();
     assert_eq!(said.len(), 1);
     assert_eq!(said[0].0, 101);
-    assert_eq!(said[0].1, "Music Compagnon a rejoint le vocal **Autre salon** et a été invité par **Tickjo**");
+    assert_eq!(said[0].1, "Music Compagnon a rejoint le vocal **Autre salon** et a été invité par **Tickjo**. Tape `/aide` pour les commandes.");
     // une seule session par serveur et par hôte
     o.send(json!({"t": "start", "guild": GUILD.to_string()})).await;
     assert_eq!(o.error().await, "busy");
@@ -586,4 +586,101 @@ async fn only_the_host_writes_the_channel_status_and_it_is_cleared_on_leaving() 
     o.send(json!({"t": "leave"})).await;
     o.expect("closed").await;
     assert_eq!(e.discord.statuses().last(), Some(&(CHAN, String::new())), "effacé avant de quitter");
+}
+
+async fn playing_len(e: &Env, at_least: usize) -> usize {
+    for _ in 0..100 {
+        if let Some((d, ..)) = e.discord.playing(GUILD)
+            && d.len() >= at_least
+        {
+            return d.len();
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("la piste n'est pas jouée");
+}
+
+/// La lecture commence pendant l'envoi : pas besoin d'attendre la piste entière.
+#[tokio::test]
+async fn a_streamed_track_plays_before_its_upload_is_finished() {
+    let e = env().await;
+    let mut o = started(&e).await;
+    let mut first = vec![0u8; 50_000];
+    first[..4].copy_from_slice(b"OggS");
+    o.send(json!({"t": "track", "id": 3, "stream": true})).await;
+    o.bin(first).await;
+    o.send(json!({"t": "play", "id": 3})).await;
+    assert_eq!(o.expect("started").await["id"], 3);
+    assert_eq!(playing_len(&e, 50_000).await, 50_000);
+    o.bin(vec![1u8; 20_000]).await;
+    o.send(json!({"t": "track_end", "id": 3})).await;
+    assert_eq!(o.expect("stored").await["id"], 3);
+    assert_eq!(playing_len(&e, 70_000).await, 70_000, "la suite rejoint la lecture en cours");
+    // une piste retirée pendant son envoi : les morceaux déjà partis ne provoquent pas d'erreur
+    let mut next = vec![0u8; 100];
+    next[..4].copy_from_slice(b"OggS");
+    o.send(json!({"t": "track", "id": 4, "stream": true})).await;
+    o.bin(next).await;
+    o.send(json!({"t": "drop", "id": 4})).await;
+    o.bin(vec![1u8; 100]).await;
+    o.send(json!({"t": "ping"})).await;
+    let m = loop {
+        let m = o.next().await.expect("réponse");
+        if m["t"] == "error" || m["t"] == "pong" {
+            break m;
+        }
+    };
+    assert_eq!(m["t"], "pong", "{m}");
+    o.send(json!({"t": "play", "id": 4})).await;
+    assert_eq!(o.error().await, "no_track");
+}
+
+#[tokio::test]
+async fn discord_commands_reach_the_host_app_only_for_people_allowed() {
+    let e = env_with(|c| c.ctl_interval = Duration::ZERO).await;
+    let run = |user: u64, name: &str, arg: Option<&str>| e.discord.command(GUILD, user, "Quelqu'un", name, arg);
+    // sans session
+    assert!(run(1, "pause", None).await.unwrap().text.contains("/rejoindre"));
+    // /rejoindre sans application connectée
+    e.discord.set_voice(GUILD, 1, "Tickjo", Some(CHAN));
+    assert!(run(1, "join", None).await.unwrap().text.contains("Ouvre Music Compagnon"));
+    let mut o = Client::login(&e, OWNER).await;
+    assert!(!run(1, "join", None).await.unwrap().private);
+    o.expect("session").await;
+    assert_eq!(e.discord.joined(GUILD), Some(CHAN));
+    // l'hôte : la commande arrive à son application, sa réponse est affichée
+    let reply = run(1, "volume", Some("30"));
+    let m = o.expect("cmd").await;
+    assert_eq!((m["a"].as_str(), m["arg"].as_str()), (Some("volume"), Some("30")));
+    o.send(json!({"t": "reply", "rid": m["rid"], "text": "ligne 1\nligne 2", "private": false})).await;
+    let r = reply.await.unwrap();
+    assert_eq!((r.text.as_str(), r.private), ("ligne 1\nligne 2", false));
+    // quelqu'un d'autre : hors du salon, puis dans le salon mais pas autorisé
+    assert!(run(2, "pause", None).await.unwrap().text.contains("salon vocal du bot"));
+    e.discord.set_voice(GUILD, 2, "Ami", Some(CHAN));
+    let r = run(2, "pause", None).await.unwrap();
+    assert!(r.private && r.text.contains("/autoriser"), "{r:?}");
+    assert!(run(2, "leave", None).await.unwrap().text.contains("Seul l'hôte"));
+    assert!(run(2, "allow", Some("2")).await.unwrap().text.contains("Seul l'hôte"));
+    // … mais peut demander ce qui joue
+    let reply = run(2, "nowplaying", None);
+    let m = o.expect("cmd").await;
+    o.send(json!({"t": "reply", "rid": m["rid"], "text": "titre"})).await;
+    assert_eq!(reply.await.unwrap().text, "titre");
+    // autorisé depuis Discord : ses commandes passent
+    assert!(run(1, "allow", Some("2")).await.unwrap().text.contains("Ami"));
+    let reply = run(2, "pause", None);
+    let m = o.expect("cmd").await;
+    assert_eq!(m["a"], "pause");
+    o.send(json!({"t": "reply", "rid": m["rid"], "text": "ok"})).await;
+    assert_eq!(reply.await.unwrap().text, "ok");
+    // toutes les commandes annoncées sont dans l'aide
+    let help = run(2, "help", None).await.unwrap();
+    for c in mc_bot::proto::COMMANDS {
+        assert!(help.text.contains(&format!("`/{}`", c.fr)), "{}", c.name);
+    }
+    // /quitter termine la session
+    run(1, "leave", None).await.unwrap();
+    assert_eq!(o.expect("closed").await["reason"], "left");
+    assert_eq!(e.discord.joined(GUILD), None);
 }

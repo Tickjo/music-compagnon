@@ -8,6 +8,7 @@
 //!   l'application de l'hôte, qui les exécute. Il voit en direct ce qui joue.
 
 pub mod encode;
+mod commands;
 mod conn;
 
 use crate::audiolib::Library;
@@ -30,6 +31,10 @@ use tokio_tungstenite::tungstenite::Message;
 pub const DEFAULT_URL: &str = "wss://music-compagnon-bot.onrender.com";
 /// Application Discord du bot Discord (identifiant public, pas un secret). Modifiable dans la page.
 pub const DEFAULT_CLIENT_ID: &str = "1583210249689501901";
+/// La lecture commence dès que ce volume est envoyé (environ 6 s de musique) : le reste suit pendant l'écoute.
+const EARLY_BYTES: usize = 96 * 1024;
+/// Discord affiche un nouveau statut de salon avec du retard : la ligne de paroles est choisie d'autant en avance.
+const LYRICS_LEAD: f64 = 2.0;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -234,6 +239,8 @@ pub(crate) struct Inner {
     login_gen: AtomicU64,
     feed: crate::voice::status::Feed,
     pacer: Mutex<crate::voice::status::Pacer>,
+    /// Une seule piste en cours d'envoi à la fois (leurs morceaux ne portent pas de numéro).
+    upload: tokio::sync::Mutex<()>,
     /// Le serveur sait écrire le statut du salon (les anciens ne le savent pas).
     server_status: AtomicBool,
 }
@@ -266,6 +273,7 @@ impl GlobalBot {
             login_gen: AtomicU64::new(0),
             feed: Default::default(),
             pacer: Mutex::default(),
+            upload: Default::default(),
             server_status: AtomicBool::new(false),
         });
         if oauth::load(&inner.store).is_some() {
@@ -296,14 +304,7 @@ impl GlobalBot {
     }
 
     pub fn set_status_lyrics(&self, on: bool) {
-        let s = {
-            let mut s = lock(&self.inner.settings);
-            s.status_lyrics = on;
-            s.clone()
-        };
-        save_settings(&self.inner.dir, &s);
-        lock(&self.inner.view).settings = s;
-        self.inner.notify();
+        self.inner.set_status_lyrics(on);
     }
 
     pub fn start(&self) {
@@ -650,7 +651,8 @@ impl Inner {
         let want = if !enabled || now.state == PlayState::Stopped {
             String::new()
         } else {
-            let position = lock(&self.clock).position();
+            let lead = if now.state == PlayState::Playing { LYRICS_LEAD } else { 0.0 };
+            let position = lock(&self.clock).position() + lead;
             let track = crate::voice::status::Track { title: &now.title, artist: &now.artist, duration: now.duration, position, paused: now.state == PlayState::Paused };
             self.feed.text(&self.rt, &track)
         };
@@ -662,7 +664,7 @@ impl Inner {
         let weak = Arc::downgrade(self);
         self.rt.spawn(async move {
             loop {
-                tokio::time::sleep(Duration::from_millis(400)).await;
+                tokio::time::sleep(Duration::from_millis(200)).await;
                 let Some(i) = weak.upgrade() else { return };
                 i.update_status();
             }
@@ -735,7 +737,10 @@ impl Inner {
             let s = lock(&self.settings);
             (s.shuffle, s.repeat)
         };
-        // les pistes précédemment envoyées sont retirées du serveur
+        // le travail en cours est annulé, puis les pistes précédemment envoyées sont retirées du serveur
+        if let Some(c) = lock(&self.eng).cancel.take() {
+            c.store(true, Ordering::SeqCst);
+        }
         self.drop_slots();
         let generation = {
             let mut e = lock(&self.eng);
@@ -765,8 +770,10 @@ impl Inner {
         }
     }
 
-    /// Encode et envoie une piste au serveur ; rend sa référence quand le serveur l'a confirmée.
-    async fn prepare(self: &Arc<Self>, entry: Entry, generation: u64) -> Result<Slot, String> {
+    /// Encode et envoie une piste au serveur, au fil de l'encodage. Avec `play_early`, la lecture est demandée dès que les premières
+    /// secondes sont parties. Rend la référence de la piste et dit si la lecture est déjà lancée.
+    async fn prepare(self: &Arc<Self>, entry: Entry, generation: u64, play_early: bool) -> Result<(Slot, bool), String> {
+        let _one_at_a_time = self.upload.lock().await;
         let cancel = {
             let mut e = lock(&self.eng);
             if e.generation != generation {
@@ -774,44 +781,109 @@ impl Inner {
             }
             e.cancel.get_or_insert_with(|| Arc::new(AtomicBool::new(false))).clone()
         };
-        let path = entry.path.clone();
-        let c2 = cancel.clone();
-        let encoded = tokio::task::spawn_blocking(move || encode::encode_file(&path, &c2)).await.map_err(|_| "encodage interrompu".to_string())??;
+        if cancel.load(Ordering::SeqCst) {
+            return Err("annulé".into());
+        }
+        let tx = lock(&self.tx).clone().ok_or("pas connecté au serveur du bot")?;
         let id = {
             let mut e = lock(&self.eng);
-            if e.generation != generation {
-                return Err("annulé".into());
-            }
             e.next_id += 1;
             e.next_id
         };
-        let (done_tx, done_rx) = oneshot::channel();
+        let (part_tx, mut parts) = mpsc::channel::<(Vec<u8>, Option<f64>)>(8);
+        let (path, stop) = (entry.path.clone(), cancel.clone());
+        let encoder = tokio::task::spawn_blocking(move || encode::encode_stream(&path, &stop, &mut |p, d| part_tx.blocking_send((p, d)).map_err(|_| "annulé".to_string())));
+        let (done_tx, mut done_rx) = oneshot::channel();
         lock(&self.pending).insert(id, done_tx);
-        let tx = lock(&self.tx).clone().ok_or("pas connecté au serveur du bot")?;
-        let sent = async {
-            tx.send(Message::text(json!({"t": "track", "id": id, "size": encoded.bytes.len()}).to_string())).await.map_err(|_| "connexion perdue")?;
-            for part in encoded.bytes.chunks(mc_bot::proto::MAX_CHUNK) {
-                tx.send(Message::binary(part.to_vec())).await.map_err(|_| "connexion perdue")?;
-            }
-            Ok::<(), &str>(())
-        };
-        if let Err(e) = sent.await {
+        let abort = |why: String| {
             lock(&self.pending).remove(&id);
-            return Err(e.into());
+            self.send_quiet(json!({"t": "drop", "id": id}));
+            Err(why)
+        };
+        // le premier morceau est attendu avant d'annoncer la piste : un fichier illisible n'atteint pas le serveur
+        let mut next = parts.recv().await;
+        if next.is_none() {
+            lock(&self.pending).remove(&id);
+            return Err(encoder.await.map_err(|_| "encodage interrompu".to_string())?.err().unwrap_or_else(|| "fichier audio vide".into()));
+        }
+        if tx.send(Message::text(json!({"t": "track", "id": id, "stream": true}).to_string())).await.is_err() {
+            return abort("connexion perdue".into());
+        }
+        let (mut sent, mut early) = (0usize, None::<Slot>);
+        while let Some((part, announced)) = next {
+            for piece in part.chunks(mc_bot::proto::MAX_CHUNK) {
+                if cancel.load(Ordering::SeqCst) || self.eng_generation() != generation {
+                    return abort("annulé".into());
+                }
+                if tx.send(Message::binary(piece.to_vec())).await.is_err() {
+                    return abort("connexion perdue".into());
+                }
+                sent += piece.len();
+            }
+            // refus du serveur en cours de route (mémoire pleine, session fermée…)
+            if let Ok(Err(e)) = done_rx.try_recv() {
+                return abort(e);
+            }
+            if play_early && early.is_none() && sent >= EARLY_BYTES && self.eng_generation() == generation {
+                let slot = Slot { id, entry: Entry { duration: announced.or(entry.duration), ..entry.clone() } };
+                self.play_slot(slot.clone(), generation);
+                early = Some(slot);
+            }
+            next = parts.recv().await;
+        }
+        let seconds = match encoder.await.map_err(|_| "encodage interrompu".to_string())? {
+            Ok(s) => s,
+            // une fin de fichier abîmée après le début de la lecture : ce qui est parti est joué
+            Err(e) if early.is_some() && e != "annulé" => sent as f64 / 16_000.0,
+            Err(e) => return abort(e),
+        };
+        if tx.send(Message::text(json!({"t": "track_end", "id": id}).to_string())).await.is_err() {
+            return abort("connexion perdue".into());
         }
         match tokio::time::timeout(Duration::from_secs(60), done_rx).await {
             Ok(Ok(Ok(()))) => {}
-            Ok(Ok(Err(e))) => return Err(e),
-            _ => {
-                lock(&self.pending).remove(&id);
-                return Err("le serveur n'a pas confirmé la piste à temps".into());
-            }
+            Ok(Ok(Err(e))) => return abort(e),
+            _ => return abort("le serveur n'a pas confirmé la piste à temps".into()),
+        }
+        if let Some(mut slot) = early {
+            self.set_duration(id, seconds);
+            slot.entry.duration = Some(seconds);
+            return Ok((slot, true));
         }
         if self.eng_generation() != generation {
-            self.send_quiet(json!({"t": "drop", "id": id}));
-            return Err("annulé".into());
+            return abort("annulé".into());
         }
-        Ok(Slot { id, entry: Entry { duration: Some(encoded.seconds), ..entry } })
+        Ok((Slot { id, entry: Entry { duration: Some(seconds), ..entry } }, false))
+    }
+
+    /// Durée exacte, connue à la fin de l'envoi d'une piste déjà en lecture (celle du fichier, si proche, est gardée : les paroles
+    /// ne sont pas recherchées une seconde fois).
+    fn set_duration(&self, id: u32, seconds: f64) {
+        let changed = {
+            let mut e = lock(&self.eng);
+            match e.cur.as_mut().filter(|c| c.id == id) {
+                Some(c) if c.entry.duration.is_none_or(|d| (d - seconds).abs() > 2.0) => {
+                    c.entry.duration = Some(seconds);
+                    true
+                }
+                _ => false,
+            }
+        };
+        if changed {
+            lock(&self.view).now.duration = Some(seconds);
+            self.notify();
+        }
+    }
+
+    /// Le serveur vient de lancer la piste : la position repart de cet instant.
+    fn on_started(&self, id: u32) {
+        let playing = {
+            let e = lock(&self.eng);
+            e.cur.as_ref().is_some_and(|c| c.id == id) && !e.paused
+        };
+        if playing {
+            lock(&self.clock).restart();
+        }
     }
 
     fn eng_generation(&self) -> u64 {
@@ -850,11 +922,18 @@ impl Inner {
                 Some(s) => s,
                 None => {
                     self.set_preparing(true);
-                    let r = self.prepare(entry.clone(), generation).await;
-                    self.set_preparing(false);
+                    let before = lock(&self.eng).cur.as_ref().map(|c| c.id);
+                    let r = self.prepare(entry.clone(), generation, true).await;
+                    // un changement de titre entre-temps a sa propre préparation : son indicateur reste affiché
+                    if self.eng_generation() == generation {
+                        self.set_preparing(false);
+                    }
                     match r {
-                        Ok(s) => s,
+                        Ok((_, true)) => return, // lecture déjà lancée pendant l'envoi
+                        Ok((s, false)) => s,
                         Err(e) if e == "annulé" => return,
+                        // l'envoi a échoué alors que le titre jouait déjà : la fin de ce qui est parti fera avancer la file
+                        Err(e) if lock(&self.eng).cur.as_ref().map(|c| c.id) != before => return self.set_message(Some(e)),
                         Err(e) => {
                             let more = {
                                 let mut g = lock(&self.eng);
@@ -911,6 +990,7 @@ impl Inner {
             let mut v = lock(&self.view);
             v.now = NowPlaying { state: PlayState::Playing, title: slot.entry.title.clone(), artist: slot.entry.artist.clone(), duration: slot.entry.duration, position: 0.0, number, total };
             v.message = None;
+            v.preparing = false;
         }
         self.notify();
         self.publish_state();
@@ -935,13 +1015,13 @@ impl Inner {
             }
         };
         self.spawn(move |i| async move {
-            let r = i.prepare(target, generation).await;
+            let r = i.prepare(target, generation, false).await;
             let mut e = lock(&i.eng);
             if e.generation != generation {
                 return;
             }
             e.prefetching = false;
-            if let Ok(s) = r {
+            if let Ok((s, _)) = r {
                 e.next = Some(s);
             }
         });
@@ -1006,16 +1086,17 @@ impl Inner {
         self.publish_state();
     }
 
-    /// Titre suivant (`forward`) ou précédent.
-    fn step(self: &Arc<Self>, forward: bool) {
-        let generation = {
+    /// Titre suivant (`forward`) ou précédent. `false` : il n'y en a pas.
+    fn step(self: &Arc<Self>, forward: bool) -> bool {
+        self.switch(|q| if forward { q.next(false).is_some() } else { q.previous().is_some() })
+    }
+
+    /// Change de titre dans la file avec `pick` et le lance.
+    fn switch(self: &Arc<Self>, pick: impl FnOnce(&mut Queue) -> bool) -> bool {
+        let (generation, old) = {
             let mut e = lock(&self.eng);
-            let moved = match e.queue.as_mut() {
-                Some(q) => if forward { q.next(false).is_some() } else { q.previous().is_some() },
-                None => false,
-            };
-            if !moved {
-                return;
+            if !e.queue.as_mut().is_some_and(pick) {
+                return false;
             }
             e.generation += 1;
             if let Some(c) = e.cancel.take() {
@@ -1023,9 +1104,25 @@ impl Inner {
             }
             e.prefetching = false;
             e.paused = false;
-            e.generation
+            // l'ancien titre n'est plus suivi : sa fin ne doit pas faire avancer la file une seconde fois
+            (e.generation, e.cur.take())
         };
+        if let Some(o) = old {
+            self.send_quiet(json!({"t": "drop", "id": o.id}));
+        }
         self.spawn(move |i| async move { i.start_current(generation).await });
+        true
+    }
+
+    fn set_status_lyrics(&self, on: bool) {
+        let s = {
+            let mut s = lock(&self.settings);
+            s.status_lyrics = on;
+            s.clone()
+        };
+        save_settings(&self.dir, &s);
+        lock(&self.view).settings = s;
+        self.notify();
     }
 
     fn set_volume(self: &Arc<Self>, v: f32) {
@@ -1069,12 +1166,16 @@ impl Inner {
     }
 
     fn cycle_repeat(self: &Arc<Self>) {
-        let r = {
+        let next = lock(&self.settings).repeat.cycle();
+        self.set_repeat(next);
+    }
+
+    fn set_repeat(self: &Arc<Self>, r: Repeat) {
+        {
             let mut s = lock(&self.settings);
-            s.repeat = s.repeat.cycle();
+            s.repeat = r;
             save_settings(&self.dir, &s);
-            s.repeat
-        };
+        }
         let (generation, stale) = {
             let mut e = lock(&self.eng);
             if let Some(q) = e.queue.as_mut() {

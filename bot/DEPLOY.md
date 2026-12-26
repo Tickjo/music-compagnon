@@ -23,6 +23,9 @@ en mémoire le temps de la lecture et l'état est perdu au redémarrage (les ses
 Invitation du bot (bouton « Inviter le bot » de l'appli) : permissions « Voir le salon, Envoyer des messages, Se connecter, Parler, Définir le statut du salon vocal »
 (valeur `281474979859456`), aucune autre.
 
+Les commandes « / » (`/aide`, `/jouer`, `/pause`…, liste dans `bot/src/proto.rs`) sont enregistrées par le serveur à son démarrage.
+Si elles n'apparaissent pas sur un serveur invité il y a longtemps, réinvite le bot avec « Inviter le bot ».
+
 ## 2. Déployer sur Render (gratuit)
 
 Le fichier `render.yaml` déclare déjà le service **`music-compagnon-bot`** (Docker, offre *Free*, région Francfort) à côté du relais.

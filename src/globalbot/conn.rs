@@ -127,6 +127,16 @@ fn on_message(i: &Arc<Inner>, v: &Value) {
                 i.on_ended(id);
             }
         }
+        Some("started") => {
+            if let Some(id) = v["id"].as_u64().and_then(|n| u32::try_from(n).ok()) {
+                i.on_started(id);
+            }
+        }
+        Some("cmd") => {
+            let Some(rid) = v["rid"].as_u64() else { return };
+            let (reply, private) = i.on_command(v["a"].as_str().unwrap_or(""), v["arg"].as_str());
+            i.send_quiet(json!({"t": "reply", "rid": rid, "text": reply, "private": private}));
+        }
         Some("ctl") => {
             let id = v["from"]["id"].as_str().unwrap_or("");
             i.on_remote_ctl(id, &text(&v["from"]["name"], 40), v["a"].as_str().unwrap_or(""), v["v"].as_f64());

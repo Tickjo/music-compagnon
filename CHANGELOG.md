@@ -1,5 +1,10 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.18.5
+- **Bot Discord** : une chanson démarre dès que ses premières secondes sont envoyées, sans attendre le fichier entier ; une icône de chargement s'affiche pendant la préparation.
+- **Bot Discord** : les paroles dans le statut du salon sont moins en retard.
+- **Bot Discord** : commandes dans Discord (`/aide`) : rejoindre, quitter, jouer un titre ou une playlist, pause, reprendre, arrêter, suivant, précédent, recommencer, aller à un titre, file, en cours, volume, aléatoire, répétition, paroles, autoriser ou retirer quelqu'un.
+
 ## 1.18.4
 - **Bot Discord** : le lecteur est de nouveau affiché dans la page « Bot Discord » et sur le tableau de bord, même avant de lancer le bot.
 - **Bot Discord** : le bouton « Arrêter et quitter le salon » du lecteur fait bien quitter le salon au bot.

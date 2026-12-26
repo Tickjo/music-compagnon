@@ -1,1 +1,1 @@
-Le lecteur du bot Discord est de retour, et le tuto d'installation est simplifié.
+Le bot Discord démarre les chansons plus vite, et se commande directement dans Discord : tape /aide.

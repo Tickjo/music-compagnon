@@ -200,6 +200,7 @@ impl GuiApp {
             chip(ui, GREEN, format!("{} · {}", s.guild_name, s.channel_name));
             if s.mine {
                 note(ui, "Tu es l'hôte : toi seul et les personnes autorisées ci-dessous commandent la lecture.");
+                note(ui, "Commandes Discord : tape /aide dans le salon pour les voir (pause, suivant, volume, playlists…).");
                 ui.horizontal(|ui| {
                     if ui.button(crate::i18n::tr("Actualiser la liste")).clicked() {
                         self.mgr.global.refresh_members();
@@ -239,10 +240,18 @@ impl GuiApp {
         card(ui, |ui| {
             ui.label(RichText::new(crate::i18n::tr("Bot Discord")).color(TEXT_DIM));
             let n = &v.now;
+            if v.preparing {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(RichText::new(crate::i18n::tr("Préparation du titre…")).size(12.5).color(TEXT_DIM));
+                });
+            }
             if v.session.is_none() {
                 note(ui, "Le bot n'est dans aucun salon : entre dans un salon vocal, puis clique sur « Lancer le bot ici » dans la page « Bot Discord ».");
             } else if n.state == PlayState::Stopped {
-                note(ui, if v.preparing { "Préparation du titre…" } else { "Rien en lecture : lance une playlist." });
+                if !v.preparing {
+                    note(ui, "Rien en lecture : lance une playlist.");
+                }
             } else {
                 ui.label(RichText::new(&n.title).size(17.0).strong());
                 if !n.artist.is_empty() {

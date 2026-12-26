@@ -2,17 +2,24 @@
 //! Le jeton du bot ne sort jamais de ce module : il n'est ni journalisé ni renvoyé.
 
 use crate::discord::*;
+use crate::proto::{COMMANDS, Opt};
+use crate::track::Track;
 use async_trait::async_trait;
-use bytes::Bytes;
+use serenity::all::{
+    CommandDataOptionValue, CommandInteraction, CommandOptionType, CreateAllowedMentions, CreateCommand, CreateCommandOption,
+    CreateInteractionResponse, CreateInteractionResponseMessage, EditInteractionResponse, Interaction,
+};
 use serenity::all::{Context, EventHandler, Guild, GatewayIntents, Http, Ready, UnavailableGuild, UserId, VoiceState};
 use serenity::gateway::ShardManager;
+use songbird::input::core::io::MediaSource;
+use songbird::input::{AudioStream, Input, LiveInput};
 use songbird::events::{Event, EventContext, EventHandler as VoiceEventHandler, TrackEvent};
 use songbird::tracks::{PlayMode, TrackHandle};
 use songbird::{CoreEvent, Songbird, SerenityInit};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::{broadcast, mpsc, oneshot};
 
 const API: &str = "https://discord.com/api/v10";
 
@@ -40,11 +47,75 @@ struct Handler {
     world: Arc<Mutex<World>>,
     ev: broadcast::Sender<DiscordEvent>,
     ready: Mutex<Option<oneshot::Sender<(u64, u64)>>>,
+    commands: mpsc::Sender<Command>,
+}
+
+/// Les commandes « / » telles que Discord les affiche (noms anglais, traduits pour un Discord en français).
+fn slash_commands() -> Vec<CreateCommand> {
+    COMMANDS
+        .iter()
+        .map(|c| {
+            let command = CreateCommand::new(c.name).description(c.help_en).name_localized("fr", c.fr).description_localized("fr", c.help_fr);
+            let option = |kind| CreateCommandOption::new(kind, c.opt_name.0, c.help_en).name_localized("fr", c.opt_name.1).description_localized("fr", c.help_fr);
+            match c.opt {
+                Opt::None => command,
+                Opt::Text => command.add_option(option(CommandOptionType::String).required(true).max_length(100)),
+                Opt::Int(min, max) => command.add_option(option(CommandOptionType::Integer).min_int_value(min.max(0) as u64).max_int_value(max as u64)),
+                Opt::Repeat => command.add_option(option(CommandOptionType::String).add_string_choice("off", "off").add_string_choice("all", "all").add_string_choice("one", "one")),
+                Opt::User => command.add_option(option(CommandOptionType::User).required(true)),
+            }
+        })
+        .collect()
+}
+
+/// Transmet la commande au serveur et affiche sa réponse (Discord exige un premier signe de vie en moins de 3 secondes).
+async fn run_command(ctx: Context, c: CommandInteraction, commands: mpsc::Sender<Command>) {
+    let Some(guild) = c.guild_id else { return };
+    let arg = c.data.options.first().and_then(|o| match &o.value {
+        CommandDataOptionValue::String(s) => Some(s.clone()),
+        CommandDataOptionValue::Integer(n) => Some(n.to_string()),
+        CommandDataOptionValue::User(u) => Some(u.get().to_string()),
+        _ => None,
+    });
+    let user_name = c.member.as_ref().map(|m| m.display_name().to_string()).unwrap_or_else(|| c.user.name.clone());
+    let (reply, mut rx) = oneshot::channel();
+    let command = Command { guild: guild.get(), user: c.user.id.get(), user_name, name: c.data.name.clone(), arg, english: !c.locale.starts_with("fr"), reply };
+    if commands.send(command).await.is_err() {
+        return;
+    }
+    let quiet = CreateAllowedMentions::new(); // aucune mention, même si un titre en contenait
+    let sent = match tokio::time::timeout(Duration::from_millis(2000), &mut rx).await {
+        Ok(Ok(r)) => {
+            let message = CreateInteractionResponseMessage::new().content(r.text).ephemeral(r.private).allowed_mentions(quiet);
+            c.create_response(&ctx.http, CreateInteractionResponse::Message(message)).await
+        }
+        Ok(Err(_)) => return,
+        Err(_) => {
+            if let Err(e) = c.defer(&ctx.http).await {
+                Err(e)
+            } else {
+                let Ok(Ok(r)) = tokio::time::timeout(Duration::from_secs(40), rx).await else { return };
+                c.edit_response(&ctx.http, EditInteractionResponse::new().content(r.text).allowed_mentions(quiet)).await.map(|_| ())
+            }
+        }
+    };
+    if let Err(e) = sent {
+        eprintln!("réponse à /{} impossible : {e}", c.data.name);
+    }
 }
 
 #[serenity::async_trait]
 impl EventHandler for Handler {
-    async fn ready(&self, _ctx: Context, ready: Ready) {
+    async fn interaction_create(&self, ctx: Context, interaction: Interaction) {
+        if let Interaction::Command(c) = interaction {
+            run_command(ctx, c, self.commands.clone()).await;
+        }
+    }
+
+    async fn ready(&self, ctx: Context, ready: Ready) {
+        if let Err(e) = serenity::all::Command::set_global_commands(&ctx.http, slash_commands()).await {
+            eprintln!("commandes Discord non enregistrées : {e}");
+        }
         lock(&self.world).bot_id = ready.user.id.get();
         if let Some(tx) = lock(&self.ready).take() {
             let _ = tx.send((ready.user.id.get(), ready.application.id.get()));
@@ -180,6 +251,7 @@ pub struct RealDiscord {
     up: Arc<Mutex<HashMap<u64, bool>>>,
     tracks: Mutex<HashMap<u64, TrackHandle>>,
     linked: Mutex<std::collections::HashSet<u64>>,
+    command_rx: Mutex<Option<mpsc::Receiver<Command>>>,
 }
 
 fn http_client() -> reqwest::Client {
@@ -201,7 +273,8 @@ pub async fn connect(token: String) -> Result<(Arc<RealDiscord>, Arc<RealIdentit
     let (ev, _) = broadcast::channel(256);
     let up = Arc::new(Mutex::new(HashMap::new()));
     let (tx, rx) = oneshot::channel();
-    let handler = Handler { world: world.clone(), ev: ev.clone(), ready: Mutex::new(Some(tx)) };
+    let (commands, command_rx) = mpsc::channel(64);
+    let handler = Handler { world: world.clone(), ev: ev.clone(), ready: Mutex::new(Some(tx)), commands };
     let mut client = serenity::Client::builder(&token, intents)
         .event_handler(handler)
         .register_songbird_with(sb.clone())
@@ -219,7 +292,7 @@ pub async fn connect(token: String) -> Result<(Arc<RealDiscord>, Arc<RealIdentit
         Ok(Ok(ids)) => ids,
         _ => return Err("Discord n'a pas répondu à temps (jeton refusé ?)".into()),
     };
-    let d = Arc::new(RealDiscord { world, sb, shards, http, web: http_client(), token, ev, up, tracks: Mutex::new(HashMap::new()), linked: Mutex::new(Default::default()) });
+    let d = Arc::new(RealDiscord { world, sb, shards, http, web: http_client(), token, ev, up, tracks: Mutex::new(HashMap::new()), linked: Mutex::new(Default::default()), command_rx: Mutex::new(Some(command_rx)) });
     Ok((d, Arc::new(RealIdentity { web: http_client(), app_id })))
 }
 
@@ -239,6 +312,37 @@ impl RealDiscord {
         };
         lock(&self.world).names.insert(user, name.clone());
         name
+    }
+}
+
+struct Live(crate::track::Reader);
+
+impl std::io::Read for Live {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(out)
+    }
+}
+
+impl std::io::Seek for Live {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.0.seek(to)
+    }
+}
+
+impl MediaSource for Live {
+    fn is_seekable(&self) -> bool {
+        false
+    }
+    fn byte_len(&self) -> Option<u64> {
+        None
+    }
+}
+
+/// Source audio d'une piste : en mémoire si elle est entière, sinon lue au fil de sa réception.
+fn input(track: Arc<Track>) -> Input {
+    match track.whole() {
+        Some(data) => Input::from(data),
+        None => Input::Live(LiveInput::Raw(AudioStream { input: Box::new(Live(track.reader())) }), None),
     }
 }
 
@@ -299,10 +403,10 @@ impl Discord for RealDiscord {
         Ok(())
     }
 
-    async fn play(&self, guild: u64, data: Bytes, volume: f32, play_id: u64) -> Result<(), String> {
+    async fn play(&self, guild: u64, track: Arc<Track>, volume: f32, play_id: u64) -> Result<(), String> {
         use serenity::all::GuildId;
         let Some(call) = self.sb.get(GuildId::new(guild)) else { return Err("le bot n'est pas dans un salon".into()) };
-        let handle = call.lock().await.play_only_input(songbird::input::Input::from(data));
+        let handle = call.lock().await.play_only_input(input(track));
         let _ = handle.set_volume(gain(volume));
         let done = || TrackDone { guild, play_id, ev: self.ev.clone() };
         let _ = handle.add_event(Event::Track(TrackEvent::End), done());
@@ -355,6 +459,10 @@ impl Discord for RealDiscord {
 
     fn events(&self) -> broadcast::Receiver<DiscordEvent> {
         self.ev.subscribe()
+    }
+
+    fn commands(&self) -> Option<mpsc::Receiver<Command>> {
+        lock(&self.command_rx).take()
     }
 }
 
@@ -409,6 +517,17 @@ impl Identity for RealIdentity {
 
 #[cfg(test)]
 mod tests {
+    /// La lecture doit pouvoir commencer avant la fin de l'envoi : le début d'un Ogg/Opus, seul, est reconnu par les décodeurs.
+    #[tokio::test]
+    async fn a_track_still_being_received_is_playable() {
+        use songbird::input::codecs::{get_codec_registry, get_probe};
+        let track = std::sync::Arc::new(crate::track::Track::default());
+        track.push(include_bytes!("../tests/partial.ogg"));
+        let ready = tokio::time::timeout(std::time::Duration::from_secs(3), super::input(track.clone()).make_playable_async(get_codec_registry(), get_probe())).await;
+        track.close();
+        assert!(ready.expect("reconnu sans attendre la fin").expect("piste lisible").is_playable());
+    }
+
     /// La voix (songbird) ouvre sa WebSocket avec le fournisseur TLS « du processus » : sans lui, sa tâche s'arrête net et le bot
     /// quitte le salon au bout du délai.
     #[test]

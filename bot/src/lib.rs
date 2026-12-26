@@ -8,7 +8,7 @@
 //! * identité = compte Discord vérifié par Discord ; aucun pseudo ni identifiant n'est cru sur parole ;
 //! * le bot ne rejoint que le salon vocal où l'hôte est présent à cet instant (vérifié par la passerelle Discord), une session par serveur ;
 //! * seul l'hôte lance, arrête, envoie des pistes et autorise des amis ; un ami autorisé doit être présent dans le salon vocal pour
-//!   envoyer des commandes, qui ne font que passer par le serveur jusqu'à l'application de l'hôte (c'est elle qui décide) ;
+//!   envoyer des commandes (depuis l'application ou Discord), qui ne font que passer par le serveur jusqu'à l'application de l'hôte ;
 //! * toutes les entrées sont revérifiées (taille, types, identifiants, format Ogg), avec limites de débit, de mémoire et de connexions ;
 //! * déconnexion de l'hôte : délai de grâce puis arrêt et départ du salon ; session expirée après inactivité, salon vide ou durée max ;
 //! * rien de sensible n'est renvoyé aux clients (ni jeton, ni adresse IP) et aucun message du bot n'interprète de mention.
@@ -18,11 +18,11 @@
 pub mod discord;
 pub mod fake;
 pub mod proto;
+pub mod track;
 #[cfg(feature = "discord")]
 pub mod real;
 
-use bytes::Bytes;
-use discord::{Discord, DiscordEvent, IdError, Identity};
+use discord::{Command, Discord, DiscordEvent, IdError, Identity, Reply};
 use futures_util::{SinkExt, StreamExt};
 use proto::*;
 use serde_json::{Value, json};
@@ -30,9 +30,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
+use track::Track;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::{Message, handshake::server::{Request, Response}, protocol::WebSocketConfig};
 
@@ -69,6 +70,8 @@ pub struct Config {
     pub status_gap: Duration,
     pub max_allowed: usize,
     pub reap_every: Duration,
+    /// Délai laissé à l'application de l'hôte pour répondre à une commande Discord.
+    pub cmd_timeout: Duration,
 }
 
 impl Default for Config {
@@ -95,6 +98,7 @@ impl Default for Config {
             status_gap: Duration::from_millis(2500),
             max_allowed: 8,
             reap_every: Duration::from_secs(5),
+            cmd_timeout: Duration::from_secs(10),
         }
     }
 }
@@ -116,7 +120,7 @@ struct Session {
     allowed: BTreeMap<u64, String>,
     /// Amis autorisés actuellement connectés à cette session.
     joined: BTreeSet<u64>,
-    tracks: HashMap<u32, Bytes>,
+    tracks: HashMap<u32, Arc<Track>>,
     current: Option<u32>,
     generation: u64,
     paused: bool,
@@ -133,7 +137,7 @@ struct Session {
 
 impl Session {
     fn bytes(&self) -> usize {
-        self.tracks.values().map(Bytes::len).sum()
+        self.tracks.values().map(|t| t.len()).sum()
     }
 }
 
@@ -150,6 +154,11 @@ struct Registry {
     conns: HashMap<u64, Me>,
     ips: HashMap<IpAddr, IpInfo>,
     next_conn: u64,
+    /// Commandes Discord transmises à un hôte et en attente de sa réponse : numéro → (hôte, réponse).
+    replies: HashMap<u64, (u64, oneshot::Sender<Reply>)>,
+    next_rid: u64,
+    /// Dernière commande Discord de chaque personne.
+    last_cmd: HashMap<u64, Instant>,
 }
 
 pub struct Shared {
@@ -209,8 +218,18 @@ struct Ctx {
 struct Incoming {
     guild: u64,
     id: u32,
-    size: usize,
-    buf: Vec<u8>,
+    /// Taille annoncée ; `None` : envoi au fil de l'encodage, terminé par `track_end`.
+    size: Option<usize>,
+    track: Arc<Track>,
+    /// Piste retirée pendant son envoi : les morceaux déjà en route sont ignorés sans erreur.
+    discard: bool,
+}
+
+/// Un envoi abandonné (connexion coupée, piste retirée) ne fait pas attendre le lecteur.
+impl Drop for Incoming {
+    fn drop(&mut self) {
+        self.track.close();
+    }
 }
 
 async fn guilds_json(sh: &Shared, cx: &Ctx) -> Value {
@@ -246,38 +265,46 @@ async fn end_session(sh: &Shared, guild: u64, reason: &str) {
     }
 }
 
-async fn start(sh: &Shared, cx: &Ctx, msg: &Value) {
-    let tx = &cx.tx;
-    let Some(guild) = parse_id(&msg["guild"]) else { return err(tx, "bad_message") };
-    let english = msg["lang"].as_str() == Some("en");
-    let Some(g) = sh.discord.guilds().await.into_iter().find(|g| g.id == guild) else { return err(tx, "no_bot") };
+/// Le bot rejoint le salon vocal où `user` se trouve et ouvre sa session. `Err` : code d'erreur et détail.
+async fn open_session(sh: &Shared, guild: u64, user: u64, name: &str, english: bool) -> Result<(), (&'static str, String)> {
+    let fail = |code: &'static str| (code, String::new());
+    let Some(g) = sh.discord.guilds().await.into_iter().find(|g| g.id == guild) else { return Err(fail("no_bot")) };
     // l'hôte doit être dans un salon vocal de ce serveur MAINTENANT (la passerelle Discord en fait foi, pas le client)
-    let Some(chan) = sh.discord.voice_of(guild, cx.id).await else { return err(tx, "not_in_voice") };
+    let Some(chan) = sh.discord.voice_of(guild, user).await else { return Err(fail("not_in_voice")) };
     {
         let mut reg = sh.lock();
-        if reg.sessions.contains_key(&guild) || owned(&reg, cx.id).is_some() {
-            return err(tx, "busy");
+        if reg.sessions.contains_key(&guild) || owned(&reg, user).is_some() {
+            return Err(fail("busy"));
         }
         if reg.sessions.len() >= sh.cfg.max_sessions {
-            return err(tx, "server_full");
+            return Err(fail("server_full"));
         }
         let now = Instant::now();
         // la place est réservée avant d'attendre Discord : deux demandes simultanées ne peuvent pas déplacer le bot l'une sur l'autre
         reg.sessions.insert(guild, Session {
             guild, guild_name: clean_text(&g.name, 100), channel: chan.id, channel_name: clean_text(&chan.name, 100),
-            owner: cx.id, owner_name: cx.name.clone(), allowed: BTreeMap::new(), joined: BTreeSet::new(), tracks: HashMap::new(),
+            owner: user, owner_name: name.to_string(), allowed: BTreeMap::new(), joined: BTreeSet::new(), tracks: HashMap::new(),
             current: None, generation: 0, paused: false, volume: 0.5, last_state: None, status: String::new(), status_at: None, created: now, last_active: now, owner_gone: None, empty_since: None,
         });
     }
     if let Err(why) = sh.discord.join(guild, chan.id).await {
         let mut reg = sh.lock();
-        if reg.sessions.get(&guild).is_some_and(|s| s.owner == cx.id) {
+        if reg.sessions.get(&guild).is_some_and(|s| s.owner == user) {
             reg.sessions.remove(&guild);
         }
-        drop(reg);
-        return err_msg(tx, "join_failed", &why);
+        return Err(("join_failed", why));
     }
-    sh.discord.say(chan.id, join_notice(english, &chan.name, &cx.name)).await;
+    sh.discord.say(chan.id, join_notice(english, &chan.name, name)).await;
+    Ok(())
+}
+
+async fn start(sh: &Shared, cx: &Ctx, msg: &Value) {
+    let tx = &cx.tx;
+    let Some(guild) = parse_id(&msg["guild"]) else { return err(tx, "bad_message") };
+    let english = msg["lang"].as_str() == Some("en");
+    if let Err((code, why)) = open_session(sh, guild, cx.id, &cx.name, english).await {
+        return if why.is_empty() { err(tx, code) } else { err_msg(tx, code, &why) };
+    }
     let reply = sh.lock().sessions.get(&guild).map(|s| session_json(s, cx.id));
     match reply {
         Some(r) => send(tx, &r),
@@ -351,45 +378,97 @@ async fn ctl(sh: &Shared, cx: &mut Ctx, msg: &Value) {
     }
 }
 
+fn total_bytes(reg: &Registry) -> usize {
+    reg.sessions.values().map(Session::bytes).sum()
+}
+
 fn announce(sh: &Shared, cx: &Ctx, msg: &Value, up: &mut Option<Incoming>) {
     let tx = &cx.tx;
-    let (Some(id), Some(size)) = (msg["id"].as_u64().and_then(|i| u32::try_from(i).ok()), msg["size"].as_u64().and_then(|s| usize::try_from(s).ok())) else {
-        return err(tx, "bad_message");
-    };
-    if size == 0 || size > MAX_TRACK {
+    let stream = msg["stream"].as_bool().unwrap_or(false);
+    let size = msg["size"].as_u64().and_then(|s| usize::try_from(s).ok());
+    let Some(id) = msg["id"].as_u64().and_then(|i| u32::try_from(i).ok()).filter(|_| stream || size.is_some()) else { return err(tx, "bad_message") };
+    let size = if stream { None } else { size };
+    if size.is_some_and(|s| s == 0 || s > MAX_TRACK) {
         return err(tx, "too_big");
     }
-    let reg = sh.lock();
+    *up = None;
+    let mut reg = sh.lock();
     let Some(guild) = owned(&reg, cx.id) else { return err(tx, "no_session") };
-    let total: usize = reg.sessions.values().map(Session::bytes).sum();
-    let s = &reg.sessions[&guild];
-    let replaced = s.tracks.get(&id).map_or(0, Bytes::len);
-    if s.tracks.len() - usize::from(s.tracks.contains_key(&id)) >= MAX_TRACKS || total - replaced + size > sh.cfg.max_total_bytes {
+    let total = total_bytes(&reg);
+    let Some(s) = reg.sessions.get_mut(&guild) else { return err(tx, "no_session") };
+    let replaced = s.tracks.get(&id).map_or(0, |t| t.len());
+    if s.tracks.len() - usize::from(s.tracks.contains_key(&id)) >= MAX_TRACKS || total - replaced + size.unwrap_or(0) > sh.cfg.max_total_bytes {
         return err(tx, if s.tracks.len() >= MAX_TRACKS { "too_many" } else { "server_full" });
     }
-    *up = Some(Incoming { guild, id, size, buf: Vec::with_capacity(size.min(1 << 20)) });
+    let track = Arc::new(Track::default());
+    if stream {
+        s.tracks.insert(id, track.clone()); // jouable avant la fin de l'envoi
+    }
+    *up = Some(Incoming { guild, id, size, track, discard: false });
 }
 
 fn chunk(sh: &Shared, cx: &Ctx, data: &[u8], up: &mut Option<Incoming>) {
     let tx = &cx.tx;
     let Some(inc) = up.as_mut() else { return err(tx, "bad_message") };
-    if data.is_empty() || data.len() > MAX_CHUNK || inc.buf.len() + data.len() > inc.size || (inc.buf.is_empty() && !data.starts_with(b"OggS")) {
-        *up = None;
-        return err(tx, "bad_upload");
+    if inc.discard {
+        return;
     }
-    inc.buf.extend_from_slice(data);
-    if inc.buf.len() < inc.size {
+    let got = inc.track.len();
+    if data.is_empty() || data.len() > MAX_CHUNK || got + data.len() > inc.size.unwrap_or(MAX_TRACK) || (got == 0 && !data.starts_with(b"OggS")) {
+        return refuse(sh, cx, up, "bad_upload");
+    }
+    let mut reg = sh.lock();
+    let total = total_bytes(&reg);
+    if !reg.sessions.get(&inc.guild).is_some_and(|s| s.owner == cx.id) {
+        drop(reg);
+        *up = None;
+        return err(tx, "no_session");
+    }
+    // une piste envoyée au fil de l'eau occupe déjà la mémoire ; sinon elle est comptée à l'arrivée du dernier morceau
+    if inc.size.is_none() && total + data.len() > sh.cfg.max_total_bytes {
+        drop(reg);
+        return refuse(sh, cx, up, "server_full");
+    }
+    inc.track.push(data);
+    if inc.size != Some(inc.track.len()) {
         return;
     }
     let Some(inc) = up.take() else { return };
-    let mut reg = sh.lock();
-    let total: usize = reg.sessions.values().map(Session::bytes).sum();
-    let Some(s) = reg.sessions.get_mut(&inc.guild).filter(|s| s.owner == cx.id) else { return err(tx, "no_session") };
-    let replaced = s.tracks.get(&inc.id).map_or(0, Bytes::len);
-    if total - replaced + inc.size > sh.cfg.max_total_bytes {
+    inc.track.close();
+    let Some(s) = reg.sessions.get_mut(&inc.guild) else { return err(tx, "no_session") };
+    let replaced = s.tracks.get(&inc.id).map_or(0, |t| t.len());
+    if total - replaced + inc.track.len() > sh.cfg.max_total_bytes {
         return err(tx, "server_full");
     }
-    s.tracks.insert(inc.id, Bytes::from(inc.buf));
+    s.tracks.insert(inc.id, inc.track.clone());
+    s.last_active = Instant::now();
+    send(tx, &json!({"t": "stored", "id": inc.id}));
+}
+
+/// Abandonne l'envoi en cours et retire ce qui en a été reçu.
+fn refuse(sh: &Shared, cx: &Ctx, up: &mut Option<Incoming>, code: &str) {
+    if let Some(inc) = up.take().filter(|i| i.size.is_none())
+        && let Some(s) = sh.lock().sessions.get_mut(&inc.guild)
+    {
+        s.tracks.remove(&inc.id);
+    }
+    err(&cx.tx, code);
+}
+
+/// Fin d'un envoi au fil de l'eau.
+fn track_end(sh: &Shared, cx: &Ctx, msg: &Value, up: &mut Option<Incoming>) {
+    let tx = &cx.tx;
+    let id = msg["id"].as_u64().and_then(|i| u32::try_from(i).ok());
+    if !up.as_ref().is_some_and(|i| i.size.is_none() && Some(i.id) == id) {
+        return err(tx, "bad_upload");
+    }
+    if up.as_ref().is_some_and(|i| i.track.is_empty()) {
+        return refuse(sh, cx, up, "bad_upload");
+    }
+    let Some(inc) = up.take() else { return };
+    inc.track.close();
+    let mut reg = sh.lock();
+    let Some(s) = reg.sessions.get_mut(&inc.guild).filter(|s| s.owner == cx.id) else { return err(tx, "no_session") };
     s.last_active = Instant::now();
     send(tx, &json!({"t": "stored", "id": inc.id}));
 }
@@ -434,6 +513,9 @@ async fn owner_cmd(sh: &Shared, cx: &Ctx, t: &str, msg: &Value) {
                     s.current = None;
                 }
                 err_msg(tx, "play_failed", &why);
+            } else {
+                // l'application cale sa position (paroles) sur le départ réel de la lecture
+                send(tx, &json!({"t": "started", "id": id}));
             }
         }
         "pause" | "resume" => {
@@ -508,48 +590,191 @@ async fn owner_cmd(sh: &Shared, cx: &Ctx, t: &str, msg: &Value) {
         }
         "allow" | "deny" => {
             let Some(target) = parse_id(&msg["user"]) else { return err(tx, "bad_message") };
-            if target == cx.id {
-                return err(tx, "bad_message");
-            }
-            let channel = sh.lock().sessions.get(&guild).map(|s| s.channel);
-            let Some(channel) = channel else { return };
-            let name = if t == "allow" {
-                // on n'autorise que quelqu'un qui est dans le salon en ce moment ; son nom vient de Discord, pas du client
-                match sh.discord.voice_members(guild, channel).await.into_iter().find(|p| p.id == target) {
-                    Some(p) => Some(clean_text(&p.name, 40)),
-                    None => return err(tx, "not_in_voice"),
-                }
-            } else {
-                None
-            };
-            let (reply, target_tx, was_joined) = {
-                let mut reg = sh.lock();
-                let Some(s) = reg.sessions.get_mut(&guild) else { return };
-                let mut was_joined = false;
-                match name {
-                    Some(n) => {
-                        if !s.allowed.contains_key(&target) && s.allowed.len() >= sh.cfg.max_allowed {
-                            return err(tx, "too_many");
-                        }
-                        s.allowed.insert(target, n);
-                    }
-                    None => {
-                        s.allowed.remove(&target);
-                        was_joined = s.joined.remove(&target);
-                    }
-                }
-                let reply = session_json(s, cx.id);
-                (reply, reg.conns.get(&target).map(|m| m.tx.clone()), was_joined)
-            };
-            send(tx, &reply);
-            if let Some(tt) = target_tx {
-                send(&tt, &json!({"t": "allowance", "guild": guild.to_string(), "allowed": t == "allow"}));
-                if was_joined {
-                    send(&tt, &json!({"t": "closed", "guild": guild.to_string(), "reason": "denied"}));
-                }
+            if let Err(code) = set_allowed(sh, guild, cx.id, target, t == "allow").await {
+                err(tx, code);
             }
         }
         _ => err(tx, "bad_message"),
+    }
+}
+
+/// Donne ou retire à `target` le droit de commander la session ; l'hôte et la personne sont prévenus. Rend son nom.
+async fn set_allowed(sh: &Shared, guild: u64, owner: u64, target: u64, allow: bool) -> Result<String, &'static str> {
+    if target == owner {
+        return Err("bad_message");
+    }
+    let Some(channel) = sh.lock().sessions.get(&guild).map(|s| s.channel) else { return Err("no_session") };
+    let name = if allow {
+        // on n'autorise que quelqu'un qui est dans le salon en ce moment ; son nom vient de Discord, pas du client
+        match sh.discord.voice_members(guild, channel).await.into_iter().find(|p| p.id == target) {
+            Some(p) => Some(clean_text(&p.name, 40)),
+            None => return Err("not_in_voice"),
+        }
+    } else {
+        None
+    };
+    let (shown, owner_reply, target_tx, was_joined) = {
+        let mut reg = sh.lock();
+        let Some(s) = reg.sessions.get_mut(&guild) else { return Err("no_session") };
+        let mut was_joined = false;
+        let shown = match name {
+            Some(n) => {
+                if !s.allowed.contains_key(&target) && s.allowed.len() >= sh.cfg.max_allowed {
+                    return Err("too_many");
+                }
+                s.allowed.insert(target, n.clone());
+                n
+            }
+            None => {
+                was_joined = s.joined.remove(&target);
+                s.allowed.remove(&target).unwrap_or_default()
+            }
+        };
+        let reply = session_json(s, owner);
+        (shown, reg.conns.get(&owner).map(|m| (m.tx.clone(), reply)), reg.conns.get(&target).map(|m| m.tx.clone()), was_joined)
+    };
+    if let Some((tx, reply)) = owner_reply {
+        send(&tx, &reply);
+    }
+    if let Some(tt) = target_tx {
+        send(&tt, &json!({"t": "allowance", "guild": guild.to_string(), "allowed": allow}));
+        if was_joined {
+            send(&tt, &json!({"t": "closed", "guild": guild.to_string(), "reason": "denied"}));
+        }
+    }
+    Ok(shown)
+}
+
+/// Texte d'une réponse Discord dans la langue de la personne.
+fn say_in(english: bool, fr: &str, en: &str) -> String {
+    if english { en.into() } else { fr.into() }
+}
+
+fn help_text(english: bool) -> String {
+    let mut out = say_in(english, "**Commandes de Music Compagnon**", "**Music Compagnon commands**");
+    for c in &COMMANDS {
+        out.push_str(&if english { format!("\n`/{}` — {}", c.name, c.help_en) } else { format!("\n`/{}` — {}", c.fr, c.help_fr) });
+    }
+    out.push_str(&say_in(
+        english,
+        "\n\nLa musique vient de l'application Music Compagnon de l'hôte : elle doit rester ouverte.",
+        "\n\nThe music comes from the host's Music Compagnon app: it has to stay open.",
+    ));
+    out
+}
+
+/// Réponse à une commande Discord. Les commandes de lecture passent à l'application de l'hôte, qui les exécute et répond.
+async fn answer(sh: &Shared, c: &Command) -> Reply {
+    let en = c.english;
+    let private = |fr: &str, e: &str| Reply { text: say_in(en, fr, e), private: true };
+    let public = |fr: &str, e: &str| Reply { text: say_in(en, fr, e), private: false };
+    let Some(spec) = COMMANDS.iter().find(|s| s.name == c.name) else { return private("Commande inconnue.", "Unknown command.") };
+    if spec.name == "help" {
+        return Reply { text: help_text(en), private: true };
+    }
+    {
+        let mut reg = sh.lock();
+        let now = Instant::now();
+        if reg.last_cmd.get(&c.user).is_some_and(|t| now.saturating_duration_since(*t) < sh.cfg.ctl_interval) {
+            return private("Doucement : attends un instant.", "Slow down: wait a moment.");
+        }
+        if reg.last_cmd.len() >= 10_000 {
+            reg.last_cmd.clear();
+        }
+        reg.last_cmd.insert(c.user, now);
+    }
+    if spec.name == "join" {
+        let Some(tx) = sh.lock().conns.get(&c.user).map(|m| m.tx.clone()) else {
+            return private(
+                "Ouvre Music Compagnon sur ton PC et connecte-toi avec Discord (page « Bot Discord ») : la musique vient de tes fichiers.",
+                "Open Music Compagnon on your PC and sign in with Discord (\"Discord bot\" page): the music comes from your files.",
+            );
+        };
+        let name = clean_text(&c.user_name, 40);
+        return match open_session(sh, c.guild, c.user, &name, en).await {
+            Ok(()) => {
+                let session = sh.lock().sessions.get(&c.guild).map(|s| session_json(s, c.user));
+                if let Some(s) = session {
+                    send(&tx, &s);
+                }
+                public("🎶 J'arrive ! Choisis un titre avec `/jouer` ou une playlist avec `/playlist`.", "🎶 Here I am! Pick a track with `/play` or a playlist with `/playlist`.")
+            }
+            Err(("not_in_voice", _)) => private("Entre d'abord dans un salon vocal.", "Join a voice channel first."),
+            Err(("busy", _)) => private("Le bot est déjà utilisé sur ce serveur (ou tu l'utilises ailleurs).", "The bot is already in use on this server (or you are using it elsewhere)."),
+            Err(("server_full", _)) => private("Le serveur du bot est plein : réessaie plus tard.", "The bot server is full: try again later."),
+            Err(_) => private("Je n'ai pas pu rejoindre ton salon (ai-je le droit de m'y connecter et de parler ?).", "I could not join your channel (may I connect and speak there?)."),
+        };
+    }
+    let Some((owner, channel, allowed)) = sh.lock().sessions.get(&c.guild).map(|s| (s.owner, s.channel, s.allowed.contains_key(&c.user))) else {
+        return private("Le bot n'est pas dans un salon. Utilise `/rejoindre`.", "The bot is not in a voice channel. Use `/join`.");
+    };
+    let is_owner = c.user == owner;
+    // « ce qui joue » et « la suite » sont ouverts à tous ceux qui écoutent
+    let listening = matches!(spec.name, "nowplaying" | "queue");
+    let host_only = matches!(spec.name, "leave" | "allow" | "deny");
+    if !is_owner {
+        if host_only {
+            return private("Seul l'hôte peut faire ça.", "Only the host can do that.");
+        }
+        if sh.discord.voice_of(c.guild, c.user).await.map(|v| v.id) != Some(channel) {
+            return private("Rejoins le salon vocal du bot.", "Join the bot's voice channel.");
+        }
+        if !allowed && !listening {
+            return private("L'hôte doit d'abord t'autoriser avec `/autoriser`.", "The host has to allow you first with `/allow`.");
+        }
+    }
+    match spec.name {
+        "leave" => {
+            end_session(sh, c.guild, "left").await;
+            public("👋 À bientôt !", "👋 See you!")
+        }
+        "allow" | "deny" => {
+            let Some(target) = c.arg.as_ref().and_then(|a| parse_id(&json!(a))) else { return private("Choisis une personne.", "Pick someone.") };
+            let allow = spec.name == "allow";
+            match set_allowed(sh, c.guild, owner, target, allow).await {
+                Ok(name) if allow => {
+                    let n = plain(&name);
+                    public(&format!("✅ **{n}** peut commander la musique."), &format!("✅ **{n}** can control the music."))
+                }
+                Ok(_) => public("Droit retiré.", "Right removed."),
+                Err("not_in_voice") => private("Cette personne doit être dans le salon vocal.", "That person has to be in the voice channel."),
+                Err("too_many") => private("Trop de personnes autorisées.", "Too many people allowed."),
+                Err(_) => private("Impossible (l'hôte a déjà tous les droits).", "Not possible (the host already has every right)."),
+            }
+        }
+        _ => {
+            let (reply, rx) = oneshot::channel();
+            let (rid, host) = {
+                let mut reg = sh.lock();
+                let Some(host) = reg.conns.get(&owner).map(|m| m.tx.clone()) else {
+                    return private("L'application de l'hôte n'est pas connectée.", "The host's app is not connected.");
+                };
+                reg.next_rid += 1;
+                let rid = reg.next_rid;
+                reg.replies.insert(rid, (owner, reply));
+                (rid, host)
+            };
+            send(&host, &json!({"t": "cmd", "rid": rid, "a": spec.name, "arg": c.arg.as_ref().map(|a| clean_text(a, 200))}));
+            let got = tokio::time::timeout(sh.cfg.cmd_timeout, rx).await;
+            sh.lock().replies.remove(&rid);
+            match got {
+                Ok(Ok(r)) => r,
+                _ => private("L'application de l'hôte ne répond pas (est-elle à jour ?).", "The host's app is not answering (is it up to date?)."),
+            }
+        }
+    }
+}
+
+/// Réponse de l'application de l'hôte à une commande.
+fn app_reply(sh: &Shared, cx: &Ctx, msg: &Value) {
+    let Some(rid) = msg["rid"].as_u64() else { return err(&cx.tx, "bad_message") };
+    let mut reg = sh.lock();
+    if reg.replies.get(&rid).is_some_and(|(owner, _)| *owner == cx.id)
+        && let Some((_, tx)) = reg.replies.remove(&rid)
+    {
+        // les retours à la ligne sont gardés (listes) ; les mentions ne sont jamais interprétées par le bot
+        let text: String = msg["text"].as_str().unwrap_or("").chars().filter(|c| *c == '\n' || !c.is_control()).take(MAX_REPLY).collect();
+        let _ = tx.send(Reply { text, private: msg["private"].as_bool().unwrap_or(false) });
     }
 }
 
@@ -581,7 +806,16 @@ async fn handle(sh: &Arc<Shared>, cx: &mut Ctx, msg: &Value, up: &mut Option<Inc
             }
         }
         Some("ctl") => ctl(sh, cx, msg).await,
+        Some("drop") if up.as_ref().is_some_and(|i| msg["id"].as_u64() == Some(u64::from(i.id))) => {
+            if let Some(i) = up.as_mut() {
+                i.track.close();
+                i.discard = true;
+            }
+            owner_cmd(sh, cx, "drop", msg).await;
+        }
         Some("track") => announce(sh, cx, msg, up),
+        Some("track_end") => track_end(sh, cx, msg, up),
+        Some("reply") => app_reply(sh, cx, msg),
         Some(t @ ("play" | "pause" | "resume" | "volume" | "stop" | "drop" | "leave" | "state" | "status" | "members" | "allow" | "deny")) => owner_cmd(sh, cx, t, msg).await,
         _ => err(&cx.tx, "bad_message"),
     }
@@ -763,7 +997,7 @@ async fn connection(sh: Arc<Shared>, mut stream: TcpStream, peer: IpAddr) {
                     conn
                 };
                 let c = Ctx { id: who.id, name: name.clone(), conn, tx: tx.clone(), guilds: who.guilds, last_ctl: None };
-                send(&tx, &json!({"t": "ready", "features": ["status"], "user": {"id": c.id.to_string(), "name": name}, "limits": {"track_bytes": MAX_TRACK, "chunk_bytes": MAX_CHUNK, "tracks": MAX_TRACKS}}));
+                send(&tx, &json!({"t": "ready", "features": ["status", "stream", "commands"], "user": {"id": c.id.to_string(), "name": name}, "limits": {"track_bytes": MAX_TRACK, "chunk_bytes": MAX_CHUNK, "tracks": MAX_TRACKS}}));
                 let g = guilds_json(&sh, &c).await;
                 send(&tx, &g);
                 let mine = sh.lock().sessions.values().find(|s| s.owner == c.id).map(|s| session_json(s, c.id));
@@ -856,6 +1090,19 @@ pub async fn serve(listener: TcpListener, cfg: Config, discord: Arc<dyn Discord>
     let sh = Arc::new(Shared { cfg, reg: Mutex::new(Registry::default()), discord, identity });
     let slots = Arc::new(tokio::sync::Semaphore::new(sh.cfg.max_conns_total));
     let mut events = sh.discord.events();
+    // chaque commande a sa tâche : attendre une application ne retarde ni les autres ni les événements
+    let commands = sh.discord.commands().map(|mut rx| {
+        let sh = sh.clone();
+        tokio::spawn(async move {
+            while let Some(c) = rx.recv().await {
+                let sh = sh.clone();
+                tokio::spawn(async move {
+                    let r = answer(&sh, &c).await;
+                    let _ = c.reply.send(r);
+                });
+            }
+        })
+    });
     let background = {
         let sh = sh.clone();
         tokio::spawn(async move {
@@ -887,6 +1134,9 @@ pub async fn serve(listener: TcpListener, cfg: Config, discord: Arc<dyn Discord>
         }
     }
     background.abort();
+    if let Some(c) = commands {
+        c.abort();
+    }
     let guilds: Vec<u64> = sh.lock().sessions.keys().copied().collect();
     for g in guilds {
         end_session(&sh, g, "server_stopping").await;
