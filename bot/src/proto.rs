@@ -14,7 +14,11 @@ pub const MAX_TRACK: usize = 24 * 1024 * 1024;
 /// Pistes gardées en mémoire par session (la courante et la suivante, préparée à l'avance).
 pub const MAX_TRACKS: usize = 3;
 /// Actions de contrôle qu'un ami autorisé peut demander (exécutées par l'application de l'hôte).
-pub const CTL_ACTIONS: [&str; 9] = ["pause", "resume", "toggle", "next", "prev", "shuffle", "repeat", "stop", "volume"];
+pub const CTL_ACTIONS: [&str; 12] = ["pause", "resume", "toggle", "next", "prev", "shuffle", "repeat", "stop", "volume", "playlist", "shuffled", "jump"];
+/// Lignes par page des playlists de l'hôte montrées à un ami.
+pub const BROWSE_PAGE: usize = 30;
+/// Taille maximale d'une telle page (seul message texte qui peut dépasser `MAX_TEXT`).
+pub const MAX_LIBRARY_TEXT: usize = 16 * 1024;
 
 /// Propositions de saisie (limite de Discord : 25, de 100 caractères).
 pub const MAX_CHOICES: usize = 25;

@@ -754,6 +754,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Fichier local : lecteur", "Local files: player"),
     ("Fichier local : mes dossiers de musique", "Local files: my music folders"),
     ("Choisir une playlist à jouer dans le salon vocal", "Pick a playlist to play in the voice channel"),
+    ("Choisir une playlist de l'hôte, voir la file d'attente", "Pick one of the host's playlists, see the queue"),
     ("Ils sont mémorisés pour les prochaines fois. Pochette, artiste, album et paroles sont lus dans tes fichiers, ou cherchés en ligne.", "They are remembered for next time. Cover, artist, album and lyrics are read from your files, or looked up online."),
     ("Si le fichier n'a pas de pochette, ou pour le statut Discord (qui n'accepte pas les images de ton ordinateur), l'artiste et le titre sont envoyés à iTunes puis Deezer pour trouver une pochette. Les paroles manquantes sont cherchées sur lrclib.net. Désactivé, seules les informations du fichier sont utilisées.", "If the file has no cover, or for the Discord status (which does not accept images from your computer), the artist and title are sent to iTunes then Deezer to find a cover. Missing lyrics are looked up on lrclib.net. When disabled, only the information in the file is used."),
     ("3. Lecteur", "3. Player"),

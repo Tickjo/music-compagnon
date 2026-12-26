@@ -328,6 +328,10 @@ impl GuiApp {
         let allowed = v.guilds.iter().find(|g| g.id == s.guild).and_then(|g| g.session.as_ref()).is_some_and(|x| x.2);
         card(ui, |ui| {
             ui.label(RichText::new(crate::i18n::tr("Télécommande")).color(TEXT_DIM));
+            // même quand l'hôte ne joue rien : c'est justement là qu'on choisit quoi lancer
+            if allowed && ui.button(crate::i18n::tr("Playlists")).on_hover_text(crate::i18n::tr("Choisir une playlist de l'hôte, voir la file d'attente")).clicked() {
+                self.overlay.playlists().open_for_bot(ui.ctx());
+            }
             let Some(r) = &v.remote else {
                 note(ui, "L'hôte ne joue rien pour l'instant.");
                 return;

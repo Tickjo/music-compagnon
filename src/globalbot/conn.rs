@@ -144,8 +144,13 @@ fn on_message(i: &Arc<Inner>, v: &Value) {
         }
         Some("ctl") => {
             let id = v["from"]["id"].as_str().unwrap_or("");
-            i.on_remote_ctl(id, &text(&v["from"]["name"], 40), v["a"].as_str().unwrap_or(""), v["v"].as_f64());
+            i.on_remote_ctl(id, &text(&v["from"]["name"], 40), v);
         }
+        Some("browse") => {
+            let n = |k: &str| v[k].as_u64().and_then(|x| usize::try_from(x).ok()).unwrap_or(0);
+            i.on_browse(v["from"]["id"].as_str().unwrap_or(""), v["kind"].as_str().unwrap_or(""), n("list"), n("offset"));
+        }
+        Some("library") => i.on_library(v),
         Some("state") => {
             lock(&i.view).remote = Some(remote_from(v));
             i.notify();
@@ -156,6 +161,7 @@ fn on_message(i: &Arc<Inner>, v: &Value) {
             i.set_message(Some(if on { "L'hôte t'a autorisé à contrôler le bot : rejoins sa session".into() } else { "L'hôte ne t'autorise plus à contrôler le bot".into() }));
         }
         Some("closed") => {
+            i.forget_library();
             let mine = lock(&i.view).session.as_ref().is_some_and(|s| s.mine);
             if mine {
                 i.reset_engine();

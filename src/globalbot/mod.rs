@@ -8,7 +8,9 @@
 //!   l'application de l'hôte, qui les exécute. Il voit en direct ce qui joue.
 
 pub mod encode;
+mod browse;
 mod commands;
+pub use browse::{Browse, Item, Page};
 mod conn;
 
 use crate::audiolib::Library;
@@ -260,6 +262,8 @@ pub(crate) struct Inner {
     upload: tokio::sync::Mutex<()>,
     /// Le serveur sait écrire le statut du salon (les anciens ne le savent pas).
     server_status: AtomicBool,
+    /// Ami : pages reçues des playlists et de la file de l'hôte.
+    library_cache: Mutex<HashMap<(browse::Browse, usize), browse::Cached>>,
 }
 
 #[derive(Clone)]
@@ -292,6 +296,7 @@ impl GlobalBot {
             pacer: Mutex::default(),
             upload: Default::default(),
             server_status: AtomicBool::new(false),
+            library_cache: Mutex::default(),
         });
         if oauth::load(&inner.store).is_some() {
             lock(&inner.view).account = AccountStatus::In(String::new()); // nom connu à la première connexion
@@ -443,12 +448,14 @@ impl GlobalBot {
 
     /// Ami autorisé : rejoint la session d'un autre pour la suivre et la commander.
     pub fn join_session(&self, guild: &str) {
+        self.inner.forget_library();
         self.inner.send(json!({"t": "join", "guild": guild}));
     }
 
     pub fn part_session(&self) {
         let i = &self.inner;
         i.send(json!({"t": "part"}));
+        i.forget_library();
         let mut v = lock(&i.view);
         v.remote = None;
         if v.session.as_ref().is_some_and(|s| !s.mine) {
@@ -1217,12 +1224,34 @@ impl Inner {
     }
 
     /// Commande d'un ami autorisé (déjà vérifiée par le serveur ; revérifiée ici).
-    pub(crate) fn on_remote_ctl(self: &Arc<Self>, from_id: &str, from_name: &str, action: &str, value: Option<f64>) {
+    pub(crate) fn on_remote_ctl(self: &Arc<Self>, from_id: &str, from_name: &str, msg: &Value) {
         let allowed = lock(&self.view).session.as_ref().is_some_and(|s| s.mine && s.allowed.iter().any(|p| p.id == from_id));
         if !allowed {
             return;
         }
-        let said = match action {
+        let index = |k: &str| msg[k].as_u64().and_then(|x| usize::try_from(x).ok()).unwrap_or(0);
+        let value = msg["v"].as_f64();
+        let said = match msg["a"].as_str().unwrap_or("") {
+            "jump" => {
+                let n = index("i");
+                if !self.switch(|q| q.jump(n).is_some()) {
+                    return;
+                }
+                "a choisi un titre de la file"
+            }
+            a @ ("playlist" | "shuffled") => {
+                let tracks: Vec<crate::voice::queue::Entry> = self.library.tracks(index("list")).iter().map(|p| crate::audiolib::entry_from_path(p)).collect();
+                if tracks.is_empty() {
+                    return;
+                }
+                let shuffle = a == "shuffled";
+                if shuffle && !lock(&self.settings).shuffle {
+                    self.toggle_shuffle();
+                }
+                let start = if shuffle { crate::local::random_start(tracks.len()) } else { index("i") };
+                self.play_queue(tracks, start);
+                "a lancé une playlist"
+            }
             "pause" => {
                 self.pause_resume(true);
                 "a mis en pause"

@@ -359,24 +359,59 @@ async fn ctl(sh: &Shared, cx: &mut Ctx, msg: &Value) {
         return err(&tx, "rate_limited");
     }
     cx.last_ctl = Some(now);
+    let n = |k: &str| msg[k].as_u64().map(|x| x.min(100_000));
+    match host_of_friend(sh, cx).await {
+        Ok(o) => send(&o, &json!({"t": "ctl", "from": {"id": cx.id.to_string(), "name": cx.name}, "a": a, "v": v, "list": n("list"), "i": n("i")})),
+        Err(code) => err(&tx, code),
+    }
+}
+
+/// L'application de l'hôte de la session que suit cet ami, s'il est autorisé et dans le salon vocal.
+async fn host_of_friend(sh: &Shared, cx: &Ctx) -> Result<Tx, &'static str> {
     let (guild, channel) = {
         let reg = sh.lock();
         match reg.sessions.values().find(|s| s.joined.contains(&cx.id)) {
             Some(s) if s.allowed.contains_key(&cx.id) => (s.guild, s.channel),
-            _ => return err(&tx, "not_allowed"),
+            _ => return Err("not_allowed"),
         }
     };
     // l'autorisation ne vaut que tant que l'ami est dans le salon vocal
     if sh.discord.voice_of(guild, cx.id).await.map(|c| c.id) != Some(channel) {
-        return err(&tx, "not_in_voice");
+        return Err("not_in_voice");
     }
-    let owner_tx = {
+    let reg = sh.lock();
+    reg.sessions.get(&guild).and_then(|s| reg.conns.get(&s.owner)).map(|m| m.tx.clone()).ok_or("owner_away")
+}
+
+/// Un ami demande à voir les playlists ou la file de l'hôte.
+async fn browse(sh: &Shared, cx: &Ctx, msg: &Value) {
+    let Some(kind) = msg["kind"].as_str().filter(|k| matches!(*k, "lists" | "tracks" | "queue")) else { return err(&cx.tx, "bad_message") };
+    let n = |k: &str| msg[k].as_u64().unwrap_or(0).min(100_000);
+    match host_of_friend(sh, cx).await {
+        Ok(o) => send(&o, &json!({"t": "browse", "from": {"id": cx.id.to_string()}, "kind": kind, "list": n("list"), "offset": n("offset")})),
+        Err(code) => err(&cx.tx, code),
+    }
+}
+
+/// Réponse de l'hôte : nettoyée, puis remise au seul ami autorisé qui l'attend.
+fn library_page(sh: &Shared, cx: &Ctx, msg: &Value) {
+    let Some(to) = parse_id(&msg["to"]) else { return err(&cx.tx, "bad_message") };
+    let n = |v: &Value| v.as_u64().unwrap_or(0).min(100_000);
+    let kind = msg["kind"].as_str().filter(|k| matches!(*k, "lists" | "tracks" | "queue")).unwrap_or("");
+    let items: Vec<Value> = msg["items"]
+        .as_array()
+        .map(|a| a.iter().take(BROWSE_PAGE).map(|x| json!({"n": clean_text(x["n"].as_str().unwrap_or(""), 70), "s": clean_text(x["s"].as_str().unwrap_or(""), 40), "i": n(&x["i"])})).collect())
+        .unwrap_or_default();
+    let target = {
         let reg = sh.lock();
-        reg.sessions.get(&guild).and_then(|s| reg.conns.get(&s.owner)).map(|m| m.tx.clone())
+        let Some(s) = reg.sessions.values().find(|s| s.owner == cx.id) else { return };
+        if !s.joined.contains(&to) || !s.allowed.contains_key(&to) {
+            return;
+        }
+        reg.conns.get(&to).map(|m| m.tx.clone())
     };
-    match owner_tx {
-        Some(o) => send(&o, &json!({"t": "ctl", "from": {"id": cx.id.to_string(), "name": cx.name}, "a": a, "v": v})),
-        None => err(&tx, "owner_away"),
+    if let Some(t) = target {
+        send(&t, &json!({"t": "library", "kind": kind, "list": n(&msg["list"]), "offset": n(&msg["offset"]), "total": n(&msg["total"]), "items": items}));
     }
 }
 
@@ -818,6 +853,8 @@ async fn handle(sh: &Arc<Shared>, cx: &mut Ctx, msg: &Value, up: &mut Option<Inc
             }
         }
         Some("ctl") => ctl(sh, cx, msg).await,
+        Some("browse") => browse(sh, cx, msg).await,
+        Some("library") => library_page(sh, cx, msg),
         Some("drop") if up.as_ref().is_some_and(|i| msg["id"].as_u64() == Some(u64::from(i.id))) => {
             if let Some(i) = up.as_mut() {
                 i.track.close();
@@ -963,7 +1000,9 @@ async fn connection(sh: Arc<Shared>, mut stream: TcpStream, peer: IpAddr) {
             }
             continue;
         }
-        let parsed = if text.len() > MAX_TEXT { None } else { serde_json::from_str::<Value>(text.as_str()).ok() };
+        let parsed = if text.len() > MAX_LIBRARY_TEXT { None } else { serde_json::from_str::<Value>(text.as_str()).ok() };
+        // seule une page de playlists (envoyée par un hôte identifié) peut dépasser la taille ordinaire
+        let parsed = parsed.filter(|m| text.len() <= MAX_TEXT || (cx.is_some() && m["t"] == "library"));
         // les réponses attendues par une commande Discord (une par lettre tapée) ne comptent pas dans la limite
         let expected = parsed.as_ref().is_some_and(|m| m["t"] == "reply" && cx.as_ref().is_some_and(|c| m["rid"].as_u64().is_some_and(|r| sh.lock().replies.get(&r).is_some_and(|(o, _)| *o == c.id))));
         if !expected {

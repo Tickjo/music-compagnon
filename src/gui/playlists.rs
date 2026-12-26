@@ -44,6 +44,8 @@ struct St {
     local_source: Option<bool>,
     /// Playlist locale choisie (indice dans la bibliothèque).
     local_sel: Option<usize>,
+    /// Ami : playlist de l'hôte choisie (ou sa file).
+    remote_sel: Option<usize>,
     /// L'onglet Spotify est affiché (quand il est proposé).
     spotify_source: bool,
     /// Playlist Spotify choisie.
@@ -287,7 +289,11 @@ impl Playlists {
             if st.selected.is_none() && playing {
                 st.selected = Some(QUEUE_ID.to_string());
             }
-        } else if !bot {
+        } else if bot {
+            if st.local_sel.is_none() && !self.mgr.global.queue().is_empty() {
+                st.local_sel = Some(LOCAL_QUEUE);
+            }
+        } else {
             let lv = self.mgr.local.view();
             let Some(path) = lv.path.filter(|_| lv.active) else { return };
             let lib = &self.mgr.library;
@@ -379,6 +385,10 @@ impl Playlists {
         }
         if spotify_mode {
             return closed | self.ui_spotify(ui, &g, &mut st);
+        }
+        // ami autorisé sur la session d'un autre : ce sont les playlists de l'hôte
+        if bot && self.mgr.global.view().session.is_some_and(|s| !s.mine) {
+            return closed | self.ui_remote(ui, &g, &mut st);
         }
         if local_mode {
             return closed | self.ui_local(ui, &g, &mut st, local_on, bot);
@@ -800,8 +810,8 @@ impl Playlists {
         if files > 0 {
             entries.push((self.mgr.library.files_index(), crate::i18n::ts("Fichiers isolés").to_string(), files, false));
         }
-        // la file d'attente du lecteur en tête (pas pour le bot Discord, qui a la sienne)
-        if !bot && !entries.is_empty() {
+        // la file d'attente en tête : celle du lecteur, ou celle du salon vocal quand la fenêtre vient du bot
+        if !entries.is_empty() {
             entries.insert(0, (LOCAL_QUEUE, String::new(), 0, false));
         }
         if entries.is_empty() {
@@ -892,14 +902,20 @@ impl Playlists {
         g.rrect(rx, list_top, rw, list_h, 6.0, panel);
         match st.local_sel {
             None => g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, crate::i18n::ts("Choisis une playlist"), a(MUTED, 1.0)),
-            Some(LOCAL_QUEUE) if !bot => {
+            Some(LOCAL_QUEUE) => {
                 // le titre en cours, puis les suivants ; un clic sur un titre à venir y saute
                 let mut items: Vec<(String, String)> = Vec::new();
-                if !lv.title.is_empty() {
-                    items.push((lv.title.clone(), lv.artist.clone()));
+                let head;
+                if bot {
+                    items = self.mgr.global.queue();
+                    head = items.len().min(1);
+                } else {
+                    if !lv.title.is_empty() {
+                        items.push((lv.title.clone(), lv.artist.clone()));
+                    }
+                    head = items.len();
+                    items.extend(lv.upcoming.iter().cloned());
                 }
-                let head = items.len();
-                items.extend(lv.upcoming.iter().cloned());
                 if items.is_empty() {
                     g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, crate::i18n::ts("La file d'attente est vide"), a(MUTED, 1.0));
                 } else {
@@ -924,7 +940,7 @@ impl Playlists {
                         g.text(rx + 30.0, ry + 2.0, &g.fit(title, rw - 44.0), if current { a(pal.accent_hi, 1.0) } else { a(TEXT, 1.0) });
                         g.text(rx + 30.0, ry + 12.0, &g.fit(artist, rw - 44.0), a(MUTED, 1.0));
                         if r.clicked() && !current {
-                            self.mgr.local.jump(first + i + 1 - head);
+                            if bot { self.mgr.global.jump(first + i + 1 - head) } else { self.mgr.local.jump(first + i + 1 - head) }
                         }
                     }
                     scrollbar(g, ui, "right", rx + rw - 5.0, list_top + 2.0, list_h - 4.0, &mut st.tr_scroll, items.len(), rows);
@@ -939,8 +955,9 @@ impl Playlists {
                     if wheel != 0.0 && pointer.is_some_and(|p| g.r(rx, list_top, rw, list_h).contains(p)) {
                         st.tr_scroll -= wheel / (ROW_TR * k);
                     }
+                    let playing_path = if bot { self.mgr.global.current_path() } else { lv.path.clone().filter(|_| lv.active) };
                     if st.show_track {
-                        if let Some(at) = tracks.iter().position(|p| Some(p) == lv.path.as_ref()) {
+                        if let Some(at) = tracks.iter().position(|p| Some(p) == playing_path.as_ref()) {
                             st.tr_scroll = scroll_to(at, tracks.len(), rows);
                         }
                         st.show_track = false;
@@ -953,7 +970,7 @@ impl Playlists {
                         let ry = list_top + 2.0 + i as f32 * ROW_TR;
                         let r = hit(ui, &format!("tr{i}"), rx + 2.0, ry, rw - 10.0, ROW_TR - 2.0);
                         let name = crate::audiolib::entry_from_path(path).title;
-                        let current = lv.active && lv.path.as_ref() == Some(path);
+                        let current = playing_path.as_ref() == Some(path);
                         if current {
                             g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, a(accent, 0.30));
                         } else if r.hovered() {
@@ -998,6 +1015,126 @@ impl Playlists {
         if shuffle && let Some(sel) = st.local_sel.filter(|s| *s != LOCAL_QUEUE) {
             self.start_local(sel, 0, true, local_on, bot);
         }
+        false
+    }
+
+    /// Playlists et file d'attente de l'hôte, pour un ami autorisé : reçues page par page à la demande.
+    fn ui_remote(&self, ui: &mut egui::Ui, g: &G, st: &mut St) -> bool {
+        use crate::globalbot::Browse;
+        const PAGE: usize = mc_bot::proto::BROWSE_PAGE;
+        let pal = theme::get();
+        let k = g.k;
+        #[allow(deprecated)]
+        let hit = |ui: &mut egui::Ui, id: &str, x: f32, y: f32, w: f32, h: f32| ui.interact(g.r(x, y, w, h), egui::Id::new(("pl-remote", id)), Sense::click());
+        let bot = &self.mgr.global;
+        let (list_top, list_bot) = (36.0, PH - 10.0);
+        let list_h = list_bot - list_top;
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+        let panel = a(pal.panel, 1.0);
+        let accent = pal.accent;
+        // la page qui contient la ligne demandée (`None` : pas encore arrivée)
+        let row = |what: Browse, n: usize| bot.browse(what, n / PAGE * PAGE).and_then(|p| p.items.get(n % PAGE).cloned());
+
+        let can_shuffle = st.remote_sel.is_some_and(|s| s != LOCAL_QUEUE);
+        let r = hit(ui, "shuffle", PW - 186.0, 8.0, 80.0, 18.0);
+        g.rrect(PW - 186.0, 8.0, 80.0, 18.0, 9.0, if can_shuffle { if r.hovered() { a(pal.accent_hi, 1.0) } else { a(pal.accent, 1.0) } } else { a(pal.panel_hi, 0.5) });
+        let ink = if can_shuffle { a(pal.on_accent, 1.0) } else { a(MUTED, 0.5) };
+        g.icon(ui.ctx(), super::icons::Icon::Shuffle, PW - 180.0, 10.0, 14.0, ink);
+        g.text_c(PW - 133.0, 13.0, crate::i18n::ts("Aléatoire"), ink);
+        if can_shuffle && r.clicked() && let Some(s) = st.remote_sel {
+            bot.remote_play(s, 0, true);
+        }
+
+        // ── colonne de gauche : la file, puis les playlists de l'hôte ─────────────────────────────────────────────────
+        let lx = 12.0;
+        g.rrect(lx, list_top, LEFT_W, list_h, 6.0, panel);
+        let rows = (list_h / ROW_PL).floor().max(1.0) as usize;
+        let lists = bot.browse(Browse::Lists, 0);
+        let total = lists.as_ref().map_or(0, |p| p.total) + 1;
+        if wheel != 0.0 && pointer.is_some_and(|p| g.r(lx, list_top, LEFT_W, list_h).contains(p)) {
+            st.pl_scroll -= wheel / (ROW_PL * k);
+        }
+        st.pl_scroll = st.pl_scroll.clamp(0.0, total.saturating_sub(rows) as f32);
+        let first = st.pl_scroll.floor() as usize;
+        for i in 0..rows.min(total - first) {
+            let ry = list_top + 2.0 + i as f32 * ROW_PL;
+            let r = hit(ui, &format!("pl{i}"), lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0);
+            if first + i == 0 {
+                queue_row(g, lx, ry, st.remote_sel == Some(LOCAL_QUEUE), r.hovered());
+                if r.clicked() {
+                    (st.remote_sel, st.tr_scroll) = (Some(LOCAL_QUEUE), 0.0);
+                }
+                continue;
+            }
+            let Some(p) = row(Browse::Lists, first + i - 1) else { continue };
+            if st.remote_sel == Some(p.index) {
+                g.rrect(lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0, 4.0, a(accent, 0.35));
+            } else if r.hovered() {
+                g.rrect(lx + 2.0, ry, LEFT_W - 4.0, ROW_PL - 2.0, 4.0, Color32::from_white_alpha(0x30));
+            }
+            g.rrect(lx + 5.0, ry + 1.0, 22.0, 22.0, 3.0, a(pal.panel_hi, 1.0));
+            g.note(lx + 16.0, ry + 12.0, 9.0, a(MUTED, 1.0));
+            g.text(lx + 32.0, ry + 3.0, &g.fit(&p.name, LEFT_W - 40.0), a(TEXT, 1.0));
+            g.text(lx + 32.0, ry + 13.0, &crate::i18n::tr(&format!("{} titres", p.sub)), a(MUTED, 1.0));
+            if r.clicked() {
+                (st.remote_sel, st.tr_scroll) = (Some(p.index), 0.0);
+            }
+        }
+        scrollbar(g, ui, "left", lx + LEFT_W - 3.0, list_top + 2.0, list_h - 4.0, &mut st.pl_scroll, total, rows);
+
+        // ── colonne de droite : titres ──────────────────────────────────────────────────────────────────────────────────
+        let rx = 12.0 + LEFT_W + 10.0;
+        let rw = PW - 12.0 - LEFT_W - 10.0 - 12.0;
+        g.rrect(rx, list_top, rw, list_h, 6.0, panel);
+        let middle = (list_top + list_bot) / 2.0 - 4.0;
+        let Some(sel) = st.remote_sel else {
+            g.text_c(rx + rw / 2.0, middle, crate::i18n::ts("Choisis une playlist"), a(MUTED, 1.0));
+            return false;
+        };
+        let queue = sel == LOCAL_QUEUE;
+        let what = if queue { Browse::Queue } else { Browse::Tracks(sel) };
+        let Some(page) = bot.browse(what, 0) else {
+            draw_loading(g, ui, rx, list_top, rw, list_top, list_bot, None, pal.accent);
+            return false;
+        };
+        if page.total == 0 {
+            g.text_c(rx + rw / 2.0, middle, if queue { crate::i18n::ts("La file d'attente est vide") } else { crate::i18n::ts("Cette playlist est vide") }, a(MUTED, 1.0));
+            return false;
+        }
+        let rows = (list_h / ROW_TR).floor().max(1.0) as usize;
+        if wheel != 0.0 && pointer.is_some_and(|p| g.r(rx, list_top, rw, list_h).contains(p)) {
+            st.tr_scroll -= wheel / (ROW_TR * k);
+        }
+        st.tr_scroll = st.tr_scroll.clamp(0.0, page.total.saturating_sub(rows) as f32);
+        let first = st.tr_scroll.floor() as usize;
+        for i in 0..rows.min(page.total - first) {
+            let ry = list_top + 2.0 + i as f32 * ROW_TR;
+            let r = hit(ui, &format!("tr{i}"), rx + 2.0, ry, rw - 10.0, ROW_TR - 2.0);
+            let n = first + i;
+            let item = row(what, n);
+            let current = queue && n == 0;
+            if current {
+                g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, a(accent, 0.30));
+            } else if r.hovered() {
+                g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, Color32::from_white_alpha(0x30));
+            }
+            g.rrect(rx + 5.0, ry + 1.0, 20.0, 20.0, 3.0, a(pal.panel_hi, 1.0));
+            g.note(rx + 15.0, ry + 11.0, 8.0, a(if current { pal.accent_hi } else { MUTED }, 1.0));
+            let name = item.as_ref().map_or("…", |t| t.name.as_str());
+            g.text(rx + 30.0, ry + if queue { 2.0 } else { 7.0 }, &g.fit(name, rw - 44.0), if current { a(pal.accent_hi, 1.0) } else { a(TEXT, 1.0) });
+            if queue && let Some(t) = &item {
+                g.text(rx + 30.0, ry + 12.0, &g.fit(&t.sub, rw - 44.0), a(MUTED, 1.0));
+            }
+            if r.clicked() && item.is_some() {
+                if !queue {
+                    bot.remote_play(sel, n, false);
+                } else if n > 0 {
+                    bot.remote_jump(n);
+                }
+            }
+        }
+        scrollbar(g, ui, "right", rx + rw - 5.0, list_top + 2.0, list_h - 4.0, &mut st.tr_scroll, page.total, rows);
         false
     }
 

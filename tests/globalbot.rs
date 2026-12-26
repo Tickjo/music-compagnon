@@ -243,6 +243,34 @@ async fn an_authorized_friend_sees_and_controls_the_playback() {
 }
 
 #[tokio::test]
+async fn an_authorized_friend_browses_the_hosts_playlists_and_queue() {
+    use music_compagnon::globalbot::Browse;
+    let r = rig(|_| {}).await;
+    let host = user(&r, "Tickjo", HOST, true);
+    let friend = user(&r, "Ami", FRIEND, true);
+    host.add_album(&["a", "b", "c"], 3);
+    host.online().await;
+    friend.online().await;
+    host.bot.start_session(&GUILD.to_string());
+    wait("session ouverte", || host.bot.view().session.is_some_and(|s| s.mine)).await;
+    host.bot.allow(&FRIEND.to_string());
+    wait("autorisation", || friend.bot.view().guilds.first().is_some_and(|g| g.session.as_ref().is_some_and(|s| s.2))).await;
+    friend.bot.join_session(&GUILD.to_string());
+    wait("session suivie", || friend.bot.view().session.is_some()).await;
+
+    wait("playlists de l'hôte", || friend.bot.browse(Browse::Lists, 0).is_some_and(|p| p.total == 1 && p.items[0].sub == "3")).await;
+    wait("titres", || friend.bot.browse(Browse::Tracks(0), 0).is_some_and(|p| p.items.iter().map(|x| x.name.as_str()).eq(["a", "b", "c"]))).await;
+    // lancer une playlist alors que rien ne joue, à partir du deuxième titre
+    friend.bot.remote_play(0, 1, false);
+    wait("lecture lancée par l'ami", || host.bot.view().now.title == "b").await;
+    wait("file vue par l'ami", || friend.bot.browse(Browse::Queue, 0).is_some_and(|p| p.items.iter().map(|x| x.name.as_str()).eq(["b", "c"]))).await;
+    assert_eq!(host.bot.queue().len(), 2);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    friend.bot.remote_jump(1);
+    wait("saut dans la file", || host.bot.view().now.title == "c").await;
+}
+
+#[tokio::test]
 async fn the_host_keeps_the_session_through_a_reconnection() {
     let r = rig(|c| c.owner_grace = Duration::from_secs(5)).await;
     let host = user(&r, "Tickjo", HOST, true);
