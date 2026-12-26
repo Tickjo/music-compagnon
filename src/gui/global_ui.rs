@@ -2,7 +2,7 @@
 
 use super::icons::{self, Icon};
 use super::*;
-use crate::globalbot::{GlobalView, Link, Person};
+use crate::globalbot::{GlobalView, Link, Person, StatusMode};
 use crate::voice::queue::Repeat;
 use crate::voice::{AccountStatus, PlayState};
 
@@ -311,10 +311,15 @@ impl GuiApp {
                     self.mgr.global.cycle_repeat();
                 }
             });
-            let mut lyrics = v.settings.status_lyrics;
-            if ui.checkbox(&mut lyrics, crate::i18n::tr("Paroles dans le statut du salon vocal")).changed() {
-                self.mgr.global.set_status_lyrics(lyrics);
-            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(crate::i18n::tr("Statut du salon vocal :"));
+                let current = v.settings.status();
+                for (mode, label) in [(StatusMode::Lyrics, "Paroles"), (StatusMode::Title, "Titre et artiste"), (StatusMode::Off, "Rien")] {
+                    if ui.radio(current == mode, crate::i18n::tr(label)).clicked() {
+                        self.mgr.global.set_status(mode);
+                    }
+                }
+            });
         });
     }
 

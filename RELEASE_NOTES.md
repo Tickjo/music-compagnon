@@ -1,1 +1,1 @@
-Le bot Discord démarre les chansons plus vite, et se commande directement dans Discord : tape /aide.
+Bot Discord : suggestions de titres et de playlists, /playlist-voir et choix du statut du salon. Les pochettes de ta musique sont préparées dès son ajout.

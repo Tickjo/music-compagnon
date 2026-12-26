@@ -846,4 +846,11 @@ pub const EN: &[(&str, &str)] = &[
     ("**Playlists**", "**Playlists**"),
     ("L'hôte n'a pas encore ajouté de musique.", "The host has not added any music yet."),
     ("La file est vide.", "The queue is empty."),
+    ("Chargement des pochettes : {} / {}", "Loading covers: {} / {}"),
+    ("Statut du salon vocal :", "Voice channel status:"),
+    ("Titre et artiste", "Title and artist"),
+    ("Rien", "Nothing"),
+    ("🎤 Statut du salon : les paroles.", "🎤 Channel status: the lyrics."),
+    ("🎵 Statut du salon : le titre et l'artiste.", "🎵 Channel status: title and artist."),
+    ("Statut du salon : rien.", "Channel status: nothing."),
 ];

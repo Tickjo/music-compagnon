@@ -6,6 +6,19 @@ use eframe::egui::{self, Align, Color32, CornerRadius, Frame, Layout, Margin, Ri
 
 impl GuiApp {
     /// Bandeau en haut de la page : seulement quand une version est disponible, en cours d'installation ou installée.
+    /// Chargement des pochettes de la musique locale qu'on vient d'ajouter : où il en est.
+    pub(super) fn cover_banner(&mut self, ui: &mut egui::Ui) {
+        let Some((done, total)) = self.mgr.covers.progress() else {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(crate::i18n::tr(&format!("Chargement des pochettes : {done} / {total}")));
+        });
+        ui.add_space(8.0);
+    }
+
     pub(super) fn update_banner(&mut self, ui: &mut egui::Ui) {
         let status = self.mgr.updater.status();
         let (text, fill) = match &status {

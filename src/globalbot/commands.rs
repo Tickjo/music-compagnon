@@ -39,19 +39,46 @@ fn matches(name: &str, words: &str) -> bool {
     words.to_lowercase().split_whitespace().all(|w| name.contains(w))
 }
 
-/// Réponse : texte et « visible par la seule personne qui a tapé la commande ».
-type Answer = (String, bool);
+/// Titres par page de /playlist-voir.
+const PAGE: usize = 20;
+
+/// Réponse à une commande, à des propositions de saisie ou à un bouton de page.
+#[derive(Default)]
+pub(super) struct Answer {
+    text: String,
+    /// Visible par la seule personne qui a tapé la commande.
+    private: bool,
+    choices: Vec<(String, String)>,
+    prev: Option<String>,
+    next: Option<String>,
+}
+
+impl Answer {
+    pub(super) fn message(self, rid: u64) -> Value {
+        json!({"t": "reply", "rid": rid, "text": self.text, "private": self.private, "choices": self.choices, "prev": self.prev, "next": self.next})
+    }
+}
 
 fn done(text: impl Into<String>) -> Answer {
-    (text.into(), false)
+    Answer { text: text.into(), ..Answer::default() }
+}
+
+fn private(text: impl Into<String>) -> Answer {
+    Answer { private: true, ..done(text) }
 }
 
 fn refused(text: &str) -> Answer {
-    (tr(text).to_string(), true)
+    private(tr(text).to_string())
+}
+
+/// Un nom tel que Discord l'accepte en proposition (100 caractères).
+fn choice(name: &str) -> (String, String) {
+    let n: String = name.chars().filter(|c| !c.is_control()).take(100).collect();
+    (n.clone(), n)
 }
 
 impl Inner {
-    pub(super) fn on_command(self: &Arc<Self>, name: &str, arg: Option<&str>) -> Answer {
+    pub(super) fn on_command(self: &Arc<Self>, name: &str, target: &str, arg: Option<&str>) -> Answer {
         if !self.session_is_mine() {
             return refused("Le bot n'est dans aucun salon.");
         }
@@ -59,6 +86,8 @@ impl Inner {
         let stopped = now.state == PlayState::Stopped;
         let arg = arg.map(str::trim).filter(|a| !a.is_empty());
         match name {
+            "complete" => Answer { choices: self.suggestions(target, arg.unwrap_or("")), ..Answer::default() },
+            "playlist-view" => self.view_playlist(arg.unwrap_or("")),
             "pause" | "resume" => {
                 if stopped {
                     return refused("Rien en lecture.");
@@ -145,32 +174,31 @@ impl Inner {
             "playlists" => self.playlists_text(),
             "playlist" => {
                 let Some(wanted) = arg else { return refused("Quelle playlist ?") };
-                let all = self.all_playlists();
-                let lower = wanted.to_lowercase();
-                let found = all.iter().find(|(n, _)| n.to_lowercase() == lower).or_else(|| all.iter().find(|(n, _)| matches(n, wanted)));
-                match found {
-                    Some((n, index)) => self.start_from_discord(*index, 0, &tr(&format!("▶ Playlist : {}", md(n)))),
+                match self.find_playlist(wanted) {
+                    Some((n, index)) => self.start_from_discord(index, 0, &tr(&format!("▶ Playlist : {}", md(&n)))),
                     None => refused("Aucune playlist de ce nom : regarde la liste avec /playlists."),
                 }
             }
             "play" => {
                 let Some(wanted) = arg else { return refused("Quel titre ?") };
-                for (_, index) in self.all_playlists() {
-                    let files = self.library.tracks(index);
-                    let found = files.iter().enumerate().find_map(|(i, p)| {
-                        let title = crate::audiolib::entry_from_path(p).title;
-                        matches(&title, wanted).then_some((i, title))
-                    });
-                    if let Some((i, title)) = found {
-                        return self.start_from_discord(index, i, &format!("▶ **{}**", md(&title)));
-                    }
-                }
-                refused("Aucun fichier de ce nom chez l'hôte.")
+                self.play_named(wanted)
             }
-            "lyrics" => {
-                let on = !lock(&self.settings).status_lyrics;
-                self.set_status_lyrics(on);
-                done(tr(if on { "🎤 Paroles affichées sous le nom du salon." } else { "Paroles masquées." }).to_string())
+            "status" => {
+                let mode = match arg {
+                    Some("lyrics") => StatusMode::Lyrics,
+                    Some("title") => StatusMode::Title,
+                    Some("off") => StatusMode::Off,
+                    _ => lock(&self.settings).status(),
+                };
+                if arg.is_some() {
+                    self.set_status(mode);
+                }
+                done(tr(match mode {
+                    StatusMode::Lyrics => "🎤 Statut du salon : les paroles.",
+                    StatusMode::Title => "🎵 Statut du salon : le titre et l'artiste.",
+                    StatusMode::Off => "Statut du salon : rien.",
+                })
+                .to_string())
             }
             _ => refused("Commande inconnue : mets l'application à jour."),
         }
@@ -199,6 +227,78 @@ impl Inner {
         all
     }
 
+    fn find_playlist(&self, wanted: &str) -> Option<(String, usize)> {
+        let all = self.all_playlists();
+        let lower = wanted.to_lowercase();
+        all.iter().find(|(n, _)| n.to_lowercase() == lower).or_else(|| all.iter().find(|(n, _)| matches(n, wanted))).cloned()
+    }
+
+    /// Titres (noms de fichiers) de la playlist en cours ; vide : rien n'est en file.
+    fn queued_titles(&self) -> Vec<String> {
+        lock(&self.eng).queue.as_ref().map_or_else(Vec::new, |q| q.entries().iter().map(|e| e.title.clone()).collect())
+    }
+
+    fn suggestions(&self, target: &str, typed: &str) -> Vec<(String, String)> {
+        let names: Vec<String> = if target == "play" {
+            let mut titles = self.queued_titles();
+            if titles.is_empty() {
+                titles = self.all_playlists().iter().flat_map(|(_, i)| self.library.tracks(*i)).map(|p| crate::audiolib::entry_from_path(&p).title).collect();
+            }
+            titles
+        } else {
+            self.all_playlists().into_iter().map(|(n, _)| n).collect()
+        };
+        let mut seen = std::collections::HashSet::new();
+        names.iter().filter(|n| matches(n, typed)).map(|n| choice(n)).filter(|c| !c.0.is_empty() && seen.insert(c.0.clone())).take(mc_bot::proto::MAX_CHOICES).collect()
+    }
+
+    /// /jouer : le titre exact d'abord (celui d'une proposition), dans la playlist en cours puis ailleurs ; sinon les mots tapés.
+    fn play_named(self: &Arc<Self>, wanted: &str) -> Answer {
+        let exact = |title: &str| choice(title).0 == wanted;
+        let queued = lock(&self.eng).queue.as_ref().map(|q| q.entries().to_vec()).unwrap_or_default();
+        if let Some(i) = queued.iter().position(|e| exact(&e.title)) {
+            let title = queued[i].title.clone();
+            self.play_queue(queued, i);
+            return done(format!("▶ **{}**", md(&title)));
+        }
+        let titles: Vec<(usize, usize, String)> = self
+            .all_playlists()
+            .iter()
+            .flat_map(|(_, index)| self.library.tracks(*index).iter().enumerate().map(|(i, p)| (*index, i, crate::audiolib::entry_from_path(p).title)).collect::<Vec<_>>())
+            .collect();
+        match titles.iter().find(|t| exact(&t.2)).or_else(|| titles.iter().find(|t| matches(&t.2, wanted))) {
+            Some((index, i, title)) => self.start_from_discord(*index, *i, &format!("▶ **{}**", md(title))),
+            None => refused("Aucun fichier de ce nom chez l'hôte."),
+        }
+    }
+
+    /// `arg` : un nom de playlist, ou « @numéro/page » (bouton).
+    fn view_playlist(&self, arg: &str) -> Answer {
+        let all = self.all_playlists();
+        let from_button = arg.strip_prefix('@').and_then(|r| r.split_once('/')).and_then(|(i, p)| Some((i.parse::<usize>().ok()?, p.parse::<usize>().ok()?)));
+        let found = match from_button {
+            Some((index, page)) => all.iter().find(|(_, i)| *i == index).map(|(n, i)| (n.clone(), *i, page)),
+            None => self.find_playlist(arg).map(|(n, i)| (n, i, 0)),
+        };
+        let Some((name, index, page)) = found.filter(|_| !arg.is_empty()) else { return refused("Aucune playlist de ce nom : regarde la liste avec /playlists.") };
+        let tracks = self.library.tracks(index);
+        if tracks.is_empty() {
+            return refused("Cette playlist est vide");
+        }
+        let pages = tracks.len().div_ceil(PAGE);
+        let page = page.min(pages - 1);
+        let mut out = format!("**{}** · {}/{}", md(&name), page + 1, pages);
+        for (i, p) in tracks.iter().enumerate().skip(page * PAGE).take(PAGE) {
+            let title: String = crate::audiolib::entry_from_path(p).title.chars().take(70).collect();
+            out.push_str(&format!("\n{}. {}", i + 1, md(&title)));
+        }
+        Answer {
+            prev: (page > 0).then(|| format!("@{index}/{}", page - 1)),
+            next: (page + 1 < pages).then(|| format!("@{index}/{}", page + 1)),
+            ..private(out)
+        }
+    }
+
     fn playlists_text(&self) -> Answer {
         let all = self.all_playlists();
         if all.is_empty() {
@@ -208,7 +308,7 @@ impl Inner {
         for (name, index) in all.iter().take(25) {
             out.push_str(&format!("\n• {} ({})", md(name), self.library.tracks(*index).len()));
         }
-        (out, true)
+        private(out)
     }
 
     fn queue_text(&self) -> Answer {

@@ -134,8 +134,9 @@ fn on_message(i: &Arc<Inner>, v: &Value) {
         }
         Some("cmd") => {
             let Some(rid) = v["rid"].as_u64() else { return };
-            let (reply, private) = i.on_command(v["a"].as_str().unwrap_or(""), v["arg"].as_str());
-            i.send_quiet(json!({"t": "reply", "rid": rid, "text": reply, "private": private}));
+            let (action, arg) = (v["a"].as_str().unwrap_or(""), v["arg"].as_str());
+            let reply = i.on_command(action, v["for"].as_str().unwrap_or(""), arg);
+            i.send_quiet(reply.message(rid));
         }
         Some("ctl") => {
             let id = v["from"]["id"].as_str().unwrap_or("");

@@ -1,5 +1,12 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.18.6
+- **Bot Discord** : `/jouer` propose les titres de la playlist en cours et `/playlist` la liste des playlists, pendant que tu écris.
+- **Bot Discord** : nouvelle commande `/playlist-voir`, avec des pages pour les grandes playlists.
+- **Bot Discord** : le statut du salon affiche au choix les paroles, le titre et l'artiste, ou rien (dans l'application ou avec `/statut`, qui remplace `/paroles`).
+- **Bot Discord** : le titre et l'artiste sont lus dans les informations du fichier.
+- **Musique locale** : les pochettes sont chargées dès l'ajout d'un dossier et gardées sur le PC ; l'avancement est affiché.
+
 ## 1.18.5
 - **Bot Discord** : une chanson démarre dès que ses premières secondes sont envoyées, sans attendre le fichier entier ; une icône de chargement s'affiche pendant la préparation.
 - **Bot Discord** : les paroles dans le statut du salon sont moins en retard.

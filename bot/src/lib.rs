@@ -22,7 +22,7 @@ pub mod track;
 #[cfg(feature = "discord")]
 pub mod real;
 
-use discord::{Command, Discord, DiscordEvent, IdError, Identity, Reply};
+use discord::{Command, Discord, DiscordEvent, IdError, Identity, Kind, Reply};
 use futures_util::{SinkExt, StreamExt};
 use proto::*;
 use serde_json::{Value, json};
@@ -666,13 +666,15 @@ fn help_text(english: bool) -> String {
 /// Réponse à une commande Discord. Les commandes de lecture passent à l'application de l'hôte, qui les exécute et répond.
 async fn answer(sh: &Shared, c: &Command) -> Reply {
     let en = c.english;
-    let private = |fr: &str, e: &str| Reply { text: say_in(en, fr, e), private: true };
-    let public = |fr: &str, e: &str| Reply { text: say_in(en, fr, e), private: false };
+    let private = |fr: &str, e: &str| Reply { text: say_in(en, fr, e), private: true, ..Reply::default() };
+    let public = |fr: &str, e: &str| Reply { text: say_in(en, fr, e), private: false, ..Reply::default() };
+    let complete = c.kind == Kind::Complete;
     let Some(spec) = COMMANDS.iter().find(|s| s.name == c.name) else { return private("Commande inconnue.", "Unknown command.") };
     if spec.name == "help" {
-        return Reply { text: help_text(en), private: true };
+        return Reply { text: help_text(en), private: true, ..Reply::default() };
     }
-    {
+    // les propositions suivent la frappe : elles ne comptent pas comme des commandes
+    if !complete {
         let mut reg = sh.lock();
         let now = Instant::now();
         if reg.last_cmd.get(&c.user).is_some_and(|t| now.saturating_duration_since(*t) < sh.cfg.ctl_interval) {
@@ -754,8 +756,9 @@ async fn answer(sh: &Shared, c: &Command) -> Reply {
                 reg.replies.insert(rid, (owner, reply));
                 (rid, host)
             };
-            send(&host, &json!({"t": "cmd", "rid": rid, "a": spec.name, "arg": c.arg.as_ref().map(|a| clean_text(a, 200))}));
-            let got = tokio::time::timeout(sh.cfg.cmd_timeout, rx).await;
+            let (action, wait) = if complete { ("complete", Duration::from_secs(2).min(sh.cfg.cmd_timeout)) } else { (spec.name, sh.cfg.cmd_timeout) };
+            send(&host, &json!({"t": "cmd", "rid": rid, "a": action, "for": spec.name, "arg": c.arg.as_ref().map(|a| clean_text(a, 200))}));
+            let got = tokio::time::timeout(wait, rx).await;
             sh.lock().replies.remove(&rid);
             match got {
                 Ok(Ok(r)) => r,
@@ -774,7 +777,14 @@ fn app_reply(sh: &Shared, cx: &Ctx, msg: &Value) {
     {
         // les retours à la ligne sont gardés (listes) ; les mentions ne sont jamais interprétées par le bot
         let text: String = msg["text"].as_str().unwrap_or("").chars().filter(|c| *c == '\n' || !c.is_control()).take(MAX_REPLY).collect();
-        let _ = tx.send(Reply { text, private: msg["private"].as_bool().unwrap_or(false) });
+        let choices = msg["choices"]
+            .as_array()
+            .map(|a| a.iter().take(MAX_CHOICES).map(|p| (clean_text(p[0].as_str().unwrap_or(""), 100), clean_text(p[1].as_str().unwrap_or(""), 100))).filter(|(n, v)| !n.is_empty() && !v.is_empty()).collect())
+            .unwrap_or_default();
+        let page = |k: &str| msg[k].as_str().map(|v| clean_text(v, 90)).filter(|v| !v.is_empty());
+        let (prev, next) = (page("prev"), page("next"));
+        let pages = (prev.is_some() || next.is_some()).then_some((prev, next));
+        let _ = tx.send(Reply { text, private: msg["private"].as_bool().unwrap_or(false), choices, pages });
     }
 }
 
@@ -951,7 +961,6 @@ async fn connection(sh: Arc<Shared>, mut stream: TcpStream, peer: IpAddr) {
             }
             continue;
         }
-        tokens -= 1.0;
         let parsed = if text.len() > MAX_TEXT { None } else { serde_json::from_str::<Value>(text.as_str()).ok() };
         let Some(msg) = parsed else {
             err(&tx, "bad_message");
@@ -960,6 +969,10 @@ async fn connection(sh: Arc<Shared>, mut stream: TcpStream, peer: IpAddr) {
             }
             continue;
         };
+        // les réponses attendues par une commande Discord (une par lettre tapée) ne comptent pas dans la limite
+        if !(msg["t"] == "reply" && cx.as_ref().is_some_and(|c| msg["rid"].as_u64().is_some_and(|r| sh.lock().replies.get(&r).is_some_and(|(o, _)| *o == c.id)))) {
+            tokens -= 1.0;
+        }
         match cx.as_mut() {
             Some(c) => handle(&sh, c, &msg, &mut up).await,
             None => {

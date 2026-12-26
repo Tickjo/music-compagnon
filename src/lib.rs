@@ -7,6 +7,7 @@ pub mod autostart;
 pub mod bridge;
 pub mod config;
 pub mod cover;
+pub mod coverstore;
 pub mod crash;
 pub mod history;
 pub mod i18n;

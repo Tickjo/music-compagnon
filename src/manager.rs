@@ -103,6 +103,8 @@ pub struct Manager {
     pub global: crate::globalbot::GlobalBot,
     /// Bibliothèque de fichiers audio partagée (bot Discord et plateforme « Fichier local »).
     pub library: Arc<crate::audiolib::Library>,
+    /// Pochettes de la musique locale, préparées et gardées sur le disque.
+    pub covers: Arc<crate::coverstore::CoverStore>,
     /// Lecteur intégré de la plateforme « Fichier local ».
     pub local: Arc<crate::local::Local>,
 }
@@ -122,6 +124,11 @@ impl Manager {
         Self::build(rt, dir, bridge_cfg, settings, Some(connector))
     }
 
+    /// Prépare les pochettes de la musique locale, maintenant et à chaque ajout.
+    pub fn start_cover_cache(&self) {
+        self.covers.watch(&self.rt, self.library.clone(), crate::local::online_cover_lookup());
+    }
+
     fn build(
         rt: Handle,
         dir: PathBuf,
@@ -134,6 +141,7 @@ impl Manager {
         let lyrics_store = crate::lyrics::Store::new(&hub, &dir);
         let party = crate::party::Party::new(hub.clone(), rt.clone(), dir.clone());
         let library = crate::audiolib::Library::load(&dir);
+        let covers = crate::coverstore::CoverStore::new(&dir);
         let local = crate::local::Local::new(hub.clone(), lyrics_store.clone(), library.clone(), dir.clone(), rt.clone());
         crate::voice::retire_personal_bot(&dir, &library);
         std::thread::spawn({
@@ -168,6 +176,7 @@ impl Manager {
             party,
             global,
             library,
+            covers,
             local,
         });
         me.global.start();

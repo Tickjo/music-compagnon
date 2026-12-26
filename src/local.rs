@@ -230,7 +230,7 @@ enum Cmd {
 /// Recherche d'une pochette en ligne : (artiste, titre) → adresse https d'un hébergeur autorisé.
 pub type CoverLookup = Arc<dyn Fn(String, String) -> futures_util::future::BoxFuture<'static, Option<String>> + Send + Sync>;
 
-fn online_cover_lookup() -> CoverLookup {
+pub(crate) fn online_cover_lookup() -> CoverLookup {
     Arc::new(|artist, title| Box::pin(async move { itunes_cover(&artist, &title).await }))
 }
 
@@ -736,7 +736,8 @@ fn describe(sh: &Arc<Shared>, entry: Entry) -> Current {
     let title = if tags.title.is_empty() { entry.title.clone() } else { tags.title.clone() };
     let artist = if tags.artist.is_empty() { entry.artist.clone() } else { tags.artist.clone() };
     let duration = tags.duration.or(entry.duration).unwrap_or(0.0);
-    let cover = tags.cover.clone().map(crate::cover::register_local);
+    // image du fichier, sinon celle préparée à l'ajout du dossier
+    let cover = tags.cover.clone().or_else(|| crate::coverstore::cached(&entry.path)).map(crate::cover::register_local);
     let mut e = entry;
     e.title = title;
     e.artist = artist;

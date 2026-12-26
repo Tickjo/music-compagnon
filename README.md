@@ -113,5 +113,6 @@ Windows peut afficher deux entrées dans son panneau multimédia (« Brave » et
 
 L'application ne transmet rien à un tiers sans que la fonctionnalité correspondante soit activée. Discord reçoit
 le statut musical (Rich Presence) ; LRCLIB reçoit titre, artiste, album et durée pour les paroles ; GitHub est interrogé pour les
-mises à jour. Un message de « Aide et retours » n'est envoyé que lorsque tu cliques sur « Envoyer » (message, pseudo facultatif,
+mises à jour. Quand tu ajoutes de la musique locale, l'artiste et le titre des fichiers sans image intégrée sont cherchés sur
+iTunes puis Deezer pour trouver leur pochette. Un message de « Aide et retours » n'est envoyé que lorsque tu cliques sur « Envoyer » (message, pseudo facultatif,
 version et système). Chaque fonctionnalité se désactive dans l'application, qui se désinstalle depuis les Applications de Windows.

@@ -64,13 +64,10 @@ impl Feed {
 
     /// Texte du statut : la ligne chantée, ♫ pendant les passages sans paroles, sinon le titre.
     pub fn text(&self, rt: &Handle, t: &Track) -> String {
-        if t.title.trim().is_empty() {
-            return String::new();
+        if t.title.trim().is_empty() || t.paused {
+            return title_text(t);
         }
-        let name = if t.artist.trim().is_empty() { t.title.trim().to_string() } else { format!("{} · {}", t.title.trim(), t.artist.trim()) };
-        if t.paused {
-            return clean(&format!("⏸ {name}"));
-        }
+        let name = name(t);
         let line = self.lines(rt, t).map(|l| crate::lyrics::shown_at(&l, t.position)).unwrap_or_default();
         match line.as_str() {
             "" => clean(&format!("{NOTE} {name}")),
@@ -78,6 +75,18 @@ impl Feed {
             _ => clean(&format!("{NOTE} {line}")),
         }
     }
+}
+
+fn name(t: &Track) -> String {
+    if t.artist.trim().is_empty() { t.title.trim().to_string() } else { format!("{} · {}", t.title.trim(), t.artist.trim()) }
+}
+
+/// Statut « titre · artiste » (vide sans titre).
+pub fn title_text(t: &Track) -> String {
+    if t.title.trim().is_empty() {
+        return String::new();
+    }
+    clean(&format!("{} {}", if t.paused { "⏸" } else { NOTE }, name(t)))
 }
 
 /// Une seule ligne, sans caractères de contrôle, à la longueur permise.

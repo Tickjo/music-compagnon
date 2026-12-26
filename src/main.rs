@@ -83,6 +83,7 @@ fn main() {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("runtime tokio");
     let mgr = Manager::new(rt.handle().clone(), dir.clone(), bridge, settings);
     mgr.start();
+    mgr.start_cover_cache();
     {
         let m = mgr.clone();
         let d = dir.clone();

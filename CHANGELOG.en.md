@@ -1,5 +1,12 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.18.6
+- **Discord bot**: `/play` suggests the tracks of the current playlist and `/playlist` the list of playlists while you type.
+- **Discord bot**: new `/playlist-view` command, with pages for long playlists.
+- **Discord bot**: the voice channel status shows your choice of lyrics, title and artist, or nothing (in the app or with `/status`, which replaces `/lyrics`).
+- **Discord bot**: title and artist are read from the file's tags.
+- **Local music**: covers are loaded as soon as a folder is added and kept on the PC; progress is shown.
+
 ## 1.18.5
 - **Discord bot**: a song starts as soon as its first seconds are uploaded, without waiting for the whole file; a loading icon shows while it is prepared.
 - **Discord bot**: the lyrics in the voice channel status lag less.

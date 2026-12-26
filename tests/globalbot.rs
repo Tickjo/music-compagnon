@@ -332,7 +332,7 @@ async fn the_lyrics_of_the_current_track_become_the_voice_channel_status() {
     wait("session", || host.bot.view().session.is_some()).await;
     host.bot.play_playlist(0, 0);
     wait("statut avec les paroles", || r.discord.statuses().iter().any(|(c, t)| *c == CHAN && t == "♫ Première ligne")).await;
-    host.bot.set_status_lyrics(false);
+    host.bot.set_status(music_compagnon::globalbot::StatusMode::Off);
     wait("statut effacé", || r.discord.statuses().last().is_some_and(|(_, t)| t.is_empty())).await;
 }
 
@@ -391,4 +391,59 @@ async fn a_long_track_is_played_while_it_is_still_being_sent() {
     wait("piste entière", || rig.discord.playing(GUILD).is_some_and(|p| p.0.len() > 1_000_000)).await;
     wait("durée", || host.bot.view().now.duration.is_some_and(|d| (d - 90.0).abs() < 1.0)).await;
     assert_eq!(host.bot.view().message, None);
+}
+
+#[tokio::test]
+async fn suggestions_pages_and_status_choice_from_discord() {
+    use mc_bot::discord::Kind;
+    let rig = rig(|_| {}).await;
+    let host = user(&rig, "Hote", HOST, true);
+    let titles: Vec<String> = (0..25).map(|i| format!("piste {i:02}")).collect();
+    host.add_album(&titles.iter().map(String::as_str).collect::<Vec<_>>(), 1);
+    host.add_album(&["Artiste - Chanson"], 30);
+    host.online().await;
+    command(&rig, "join", None).await;
+    wait("session", || host.bot.view().session.is_some()).await;
+    let ask = |kind, name: &'static str, arg: &str| {
+        let rx = rig.discord.interaction(kind, GUILD, HOST, "Hote", name, Some(arg));
+        async move { rx.await.expect("réponse") }
+    };
+    // rien en file : tous les titres sont proposés, au plus 25, filtrés par la frappe
+    assert_eq!(ask(Kind::Complete, "play", "").await.choices.len(), 25);
+    assert_eq!(ask(Kind::Complete, "play", "chan").await.choices[0].1, "Artiste - Chanson");
+    let lists = ask(Kind::Complete, "playlist", "").await.choices;
+    assert_eq!(lists.len(), 2);
+    // pages d'une playlist
+    let long = lists.iter().find(|l| l.0.contains("piste")).expect("la grande playlist").1.clone();
+    let first = ask(Kind::Run, "playlist-view", &long).await;
+    assert!(first.private && first.text.contains("1/2") && first.text.contains("20. piste 19") && !first.text.contains("piste 20"), "{}", first.text);
+    let (prev, next) = first.pages.expect("boutons");
+    assert_eq!(prev, None);
+    tokio::time::sleep(Duration::from_millis(70)).await;
+    let second = ask(Kind::Button, "playlist-view", &next.expect("page suivante")).await;
+    assert!(second.text.contains("2/2") && second.text.contains("25. piste 24"), "{}", second.text);
+    // la playlist en cours est celle qui est proposée
+    command(&rig, "playlist", Some(&long)).await;
+    wait("lecture", || host.bot.view().now.title == "piste 00").await;
+    assert!(ask(Kind::Complete, "play", "").await.choices.iter().all(|c| c.0.starts_with("piste")));
+    assert!(command(&rig, "play", Some("piste 07")).await.contains("piste 07"));
+    wait("titre choisi", || host.bot.view().now.title == "piste 07").await;
+    // statut : titre et artiste, lus dans le nom « Artiste - Chanson »
+    command(&rig, "status", Some("title")).await;
+    command(&rig, "play", Some("Artiste - Chanson")).await;
+    wait("statut", || rig.discord.statuses().iter().any(|s| s.1 == "♫ Chanson · Artiste")).await;
+}
+
+/// Sans autorisation, les noms de la bibliothèque de l'hôte ne sont pas proposés.
+#[tokio::test]
+async fn suggestions_stay_private_to_people_allowed() {
+    let rig = rig(|_| {}).await;
+    let host = user(&rig, "Hote", HOST, true);
+    host.add_album(&["secret"], 1);
+    host.online().await;
+    command(&rig, "join", None).await;
+    wait("session", || host.bot.view().session.is_some()).await;
+    rig.discord.set_voice(GUILD, STRANGER, "Intrus", Some(CHAN));
+    let r = rig.discord.interaction(mc_bot::discord::Kind::Complete, GUILD, STRANGER, "Intrus", "play", Some("")).await.unwrap();
+    assert!(r.choices.is_empty());
 }

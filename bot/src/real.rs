@@ -6,7 +6,7 @@ use crate::proto::{COMMANDS, Opt};
 use crate::track::Track;
 use async_trait::async_trait;
 use serenity::all::{
-    CommandDataOptionValue, CommandInteraction, CommandOptionType, CreateAllowedMentions, CreateCommand, CreateCommandOption,
+    CommandDataOptionValue, CommandInteraction, ComponentInteraction, CreateActionRow, CreateAutocompleteResponse, CreateButton, CommandOptionType, CreateAllowedMentions, CreateCommand, CreateCommandOption,
     CreateInteractionResponse, CreateInteractionResponseMessage, EditInteractionResponse, Interaction,
 };
 use serenity::all::{Context, EventHandler, Guild, GatewayIntents, Http, Ready, UnavailableGuild, UserId, VoiceState};
@@ -59,7 +59,13 @@ fn slash_commands() -> Vec<CreateCommand> {
             let option = |kind| CreateCommandOption::new(kind, c.opt_name.0, c.help_en).name_localized("fr", c.opt_name.1).description_localized("fr", c.help_fr);
             match c.opt {
                 Opt::None => command,
-                Opt::Text => command.add_option(option(CommandOptionType::String).required(true).max_length(100)),
+                Opt::Text => command.add_option(option(CommandOptionType::String).required(true).max_length(100).set_autocomplete(true)),
+                Opt::Status => command.add_option(
+                    option(CommandOptionType::String)
+                        .add_string_choice_localized("lyrics", "lyrics", [("fr", "paroles")])
+                        .add_string_choice_localized("title and artist", "title", [("fr", "titre et artiste")])
+                        .add_string_choice_localized("nothing", "off", [("fr", "rien")]),
+                ),
                 Opt::Int(min, max) => command.add_option(option(CommandOptionType::Integer).min_int_value(min.max(0) as u64).max_int_value(max as u64)),
                 Opt::Repeat => command.add_option(option(CommandOptionType::String).add_string_choice("off", "off").add_string_choice("all", "all").add_string_choice("one", "one")),
                 Opt::User => command.add_option(option(CommandOptionType::User).required(true)),
@@ -68,25 +74,54 @@ fn slash_commands() -> Vec<CreateCommand> {
         .collect()
 }
 
-/// Transmet la commande au serveur et affiche sa réponse (Discord exige un premier signe de vie en moins de 3 secondes).
-async fn run_command(ctx: Context, c: CommandInteraction, commands: mpsc::Sender<Command>) {
-    let Some(guild) = c.guild_id else { return };
-    let arg = c.data.options.first().and_then(|o| match &o.value {
+fn page_buttons(pages: &Option<(Option<String>, Option<String>)>) -> Vec<CreateActionRow> {
+    let Some((prev, next)) = pages else { return Vec::new() };
+    let button = |value: &Option<String>, label: &str, side: &str| {
+        let id = value.as_ref().map_or_else(|| format!("none:{side}"), |v| format!("pv:{v}"));
+        CreateButton::new(id).label(label).disabled(value.is_none())
+    };
+    vec![CreateActionRow::Buttons(vec![button(prev, "◀", "prev"), button(next, "▶", "next")])]
+}
+
+struct Asked {
+    guild: u64,
+    user: u64,
+    user_name: String,
+    name: String,
+    arg: Option<String>,
+    locale: String,
+}
+
+/// Transmet au serveur ce qui a été tapé ou cliqué et rend le canal de sa réponse.
+async fn ask(commands: &mpsc::Sender<Command>, kind: Kind, a: Asked) -> Option<oneshot::Receiver<Reply>> {
+    let (reply, rx) = oneshot::channel();
+    let command = Command { guild: a.guild, user: a.user, user_name: a.user_name, name: a.name, arg: a.arg, english: !a.locale.starts_with("fr"), kind, reply };
+    commands.send(command).await.ok().map(|()| rx)
+}
+
+fn asked(c: &CommandInteraction, arg: Option<String>) -> Option<Asked> {
+    let user_name = c.member.as_ref().map(|m| m.display_name().to_string()).unwrap_or_else(|| c.user.name.clone());
+    Some(Asked { guild: c.guild_id?.get(), user: c.user.id.get(), user_name, name: c.data.name.clone(), arg, locale: c.locale.clone() })
+}
+
+fn option_value(c: &CommandInteraction) -> Option<String> {
+    c.data.options.first().and_then(|o| match &o.value {
         CommandDataOptionValue::String(s) => Some(s.clone()),
         CommandDataOptionValue::Integer(n) => Some(n.to_string()),
         CommandDataOptionValue::User(u) => Some(u.get().to_string()),
+        CommandDataOptionValue::Autocomplete { value, .. } => Some(value.clone()),
         _ => None,
-    });
-    let user_name = c.member.as_ref().map(|m| m.display_name().to_string()).unwrap_or_else(|| c.user.name.clone());
-    let (reply, mut rx) = oneshot::channel();
-    let command = Command { guild: guild.get(), user: c.user.id.get(), user_name, name: c.data.name.clone(), arg, english: !c.locale.starts_with("fr"), reply };
-    if commands.send(command).await.is_err() {
-        return;
-    }
+    })
+}
+
+/// Transmet la commande au serveur et affiche sa réponse (Discord exige un premier signe de vie en moins de 3 secondes).
+async fn run_command(ctx: Context, c: CommandInteraction, commands: mpsc::Sender<Command>) {
+    let Some(a) = asked(&c, option_value(&c)) else { return };
+    let Some(mut rx) = ask(&commands, Kind::Run, a).await else { return };
     let quiet = CreateAllowedMentions::new(); // aucune mention, même si un titre en contenait
     let sent = match tokio::time::timeout(Duration::from_millis(2000), &mut rx).await {
         Ok(Ok(r)) => {
-            let message = CreateInteractionResponseMessage::new().content(r.text).ephemeral(r.private).allowed_mentions(quiet);
+            let message = CreateInteractionResponseMessage::new().content(r.text).ephemeral(r.private).components(page_buttons(&r.pages)).allowed_mentions(quiet);
             c.create_response(&ctx.http, CreateInteractionResponse::Message(message)).await
         }
         Ok(Err(_)) => return,
@@ -95,7 +130,7 @@ async fn run_command(ctx: Context, c: CommandInteraction, commands: mpsc::Sender
                 Err(e)
             } else {
                 let Ok(Ok(r)) = tokio::time::timeout(Duration::from_secs(40), rx).await else { return };
-                c.edit_response(&ctx.http, EditInteractionResponse::new().content(r.text).allowed_mentions(quiet)).await.map(|_| ())
+                c.edit_response(&ctx.http, EditInteractionResponse::new().content(r.text).components(page_buttons(&r.pages)).allowed_mentions(quiet)).await.map(|_| ())
             }
         }
     };
@@ -104,11 +139,34 @@ async fn run_command(ctx: Context, c: CommandInteraction, commands: mpsc::Sender
     }
 }
 
+/// Propositions affichées pendant la saisie d'un titre ou d'une playlist.
+async fn complete(ctx: Context, c: CommandInteraction, commands: mpsc::Sender<Command>) {
+    let Some(a) = asked(&c, option_value(&c)) else { return };
+    let Some(rx) = ask(&commands, Kind::Complete, a).await else { return };
+    let Ok(Ok(r)) = tokio::time::timeout(Duration::from_millis(2500), rx).await else { return };
+    let list = r.choices.into_iter().fold(CreateAutocompleteResponse::new(), |l, (name, value)| l.add_string_choice(name, value));
+    let _ = c.create_response(&ctx.http, CreateInteractionResponse::Autocomplete(list)).await;
+}
+
+/// Bouton de page : le message est remplacé par la page demandée.
+async fn click(ctx: Context, c: ComponentInteraction, commands: mpsc::Sender<Command>) {
+    let (Some(guild), Some(page)) = (c.guild_id, c.data.custom_id.strip_prefix("pv:")) else { return };
+    let user_name = c.member.as_ref().map(|m| m.display_name().to_string()).unwrap_or_else(|| c.user.name.clone());
+    let a = Asked { guild: guild.get(), user: c.user.id.get(), user_name, name: "playlist-view".into(), arg: Some(page.to_string()), locale: c.locale.clone() };
+    let Some(rx) = ask(&commands, Kind::Button, a).await else { return };
+    let Ok(Ok(r)) = tokio::time::timeout(Duration::from_millis(2500), rx).await else { return };
+    let message = CreateInteractionResponseMessage::new().content(r.text).components(page_buttons(&r.pages)).allowed_mentions(CreateAllowedMentions::new());
+    let _ = c.create_response(&ctx.http, CreateInteractionResponse::UpdateMessage(message)).await;
+}
+
 #[serenity::async_trait]
 impl EventHandler for Handler {
     async fn interaction_create(&self, ctx: Context, interaction: Interaction) {
-        if let Interaction::Command(c) = interaction {
-            run_command(ctx, c, self.commands.clone()).await;
+        match interaction {
+            Interaction::Command(c) => run_command(ctx, c, self.commands.clone()).await,
+            Interaction::Autocomplete(c) => complete(ctx, c, self.commands.clone()).await,
+            Interaction::Component(c) => click(ctx, c, self.commands.clone()).await,
+            _ => {}
         }
     }
 

@@ -134,10 +134,34 @@ pub fn register_local(bytes: Vec<u8>) -> String {
 }
 
 pub fn is_local(url: &str) -> bool {
-    url.starts_with(LOCAL_SCHEME)
+    url.starts_with(LOCAL_SCHEME) || url.starts_with(CACHE_SCHEME)
+}
+
+/// Pochettes préparées sur le disque (`crate::coverstore`) : `mc-cache://empreinte`, refusée partout ailleurs comme `mc-local`.
+const CACHE_SCHEME: &str = "mc-cache://";
+static CACHE_DIR: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+pub fn set_cache_dir(dir: &std::path::Path) {
+    *CACHE_DIR.lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.to_path_buf());
+}
+
+pub fn cache_url(key: &str) -> String {
+    format!("{CACHE_SCHEME}{key}")
+}
+
+/// Lit une image du cache. `key` doit être une empreinte : jamais un chemin.
+pub fn cache_read(key: &str) -> Option<Vec<u8>> {
+    if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let dir = CACHE_DIR.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    std::fs::read(dir.join(format!("{key}.jpg"))).ok()
 }
 
 fn local_get(url: &str) -> Option<std::sync::Arc<Vec<u8>>> {
+    if let Some(key) = url.strip_prefix(CACHE_SCHEME) {
+        return cache_read(key).map(std::sync::Arc::new);
+    }
     let id: u64 = url.strip_prefix(LOCAL_SCHEME)?.parse().ok()?;
     local_store().lock().unwrap_or_else(|e| e.into_inner()).1.iter().find(|(i, _)| *i == id).map(|(_, b)| b.clone())
 }

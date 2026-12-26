@@ -50,13 +50,15 @@ pub struct GlobalSettings {
     pub volume: f32,
     pub shuffle: bool,
     pub repeat: Repeat,
-    /// Écrire les paroles dans le statut du salon vocal.
+    /// Écrire un statut sous le nom du salon vocal (paroles, ou titre et artiste).
     pub status_lyrics: bool,
+    /// Le statut montre le titre et l'artiste au lieu des paroles.
+    pub status_title: bool,
 }
 
 impl Default for GlobalSettings {
     fn default() -> Self {
-        Self { url: DEFAULT_URL.into(), client_id: DEFAULT_CLIENT_ID.into(), volume: 0.5, shuffle: false, repeat: Repeat::Off, status_lyrics: true }
+        Self { url: DEFAULT_URL.into(), client_id: DEFAULT_CLIENT_ID.into(), volume: 0.5, shuffle: false, repeat: Repeat::Off, status_lyrics: true, status_title: false }
     }
 }
 
@@ -71,7 +73,22 @@ pub fn valid_url(url: &str) -> bool {
     url.strip_prefix("ws://").is_some_and(|rest| rest.starts_with("127.0.0.1") || rest.starts_with("localhost") || rest.starts_with("[::1]"))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusMode {
+    Lyrics,
+    Title,
+    Off,
+}
+
 impl GlobalSettings {
+    pub fn status(&self) -> StatusMode {
+        match (self.status_lyrics, self.status_title) {
+            (false, _) => StatusMode::Off,
+            (true, false) => StatusMode::Lyrics,
+            (true, true) => StatusMode::Title,
+        }
+    }
+
     pub fn sanitized(mut self) -> Self {
         if !valid_url(&self.url) {
             self.url = DEFAULT_URL.into();
@@ -303,8 +320,9 @@ impl GlobalBot {
         self.inner.feed.set_fetcher(f);
     }
 
-    pub fn set_status_lyrics(&self, on: bool) {
-        self.inner.set_status_lyrics(on);
+    /// Ce que montre le statut du salon vocal.
+    pub fn set_status(&self, mode: StatusMode) {
+        self.inner.set_status(mode);
     }
 
     pub fn start(&self) {
@@ -647,14 +665,14 @@ impl Inner {
         if !self.server_status.load(Ordering::SeqCst) || !self.session_is_mine() || lock(&self.tx).is_none() {
             return;
         }
-        let (enabled, now) = (lock(&self.settings).status_lyrics, lock(&self.view).now.clone());
-        let want = if !enabled || now.state == PlayState::Stopped {
+        let (mode, now) = (lock(&self.settings).status(), lock(&self.view).now.clone());
+        let want = if mode == StatusMode::Off || now.state == PlayState::Stopped {
             String::new()
         } else {
             let lead = if now.state == PlayState::Playing { LYRICS_LEAD } else { 0.0 };
             let position = lock(&self.clock).position() + lead;
             let track = crate::voice::status::Track { title: &now.title, artist: &now.artist, duration: now.duration, position, paused: now.state == PlayState::Paused };
-            self.feed.text(&self.rt, &track)
+            if mode == StatusMode::Title { crate::voice::status::title_text(&track) } else { self.feed.text(&self.rt, &track) }
         };
         let Some(text) = lock(&self.pacer).next(&want, Instant::now()) else { return };
         self.send_quiet(json!({"t": "status", "text": text}));
@@ -785,6 +803,9 @@ impl Inner {
             return Err("annulé".into());
         }
         let tx = lock(&self.tx).clone().ok_or("pas connecté au serveur du bot")?;
+        // titre, artiste et durée lus dans les balises du fichier (sinon « Artiste - Titre » dans son nom)
+        let file = entry.path.clone();
+        let entry = tokio::task::spawn_blocking(move || crate::audiolib::read_meta(&file)).await.unwrap_or(entry);
         let id = {
             let mut e = lock(&self.eng);
             e.next_id += 1;
@@ -1114,10 +1135,11 @@ impl Inner {
         true
     }
 
-    fn set_status_lyrics(&self, on: bool) {
+    fn set_status(&self, mode: StatusMode) {
         let s = {
             let mut s = lock(&self.settings);
-            s.status_lyrics = on;
+            s.status_lyrics = mode != StatusMode::Off;
+            s.status_title = mode == StatusMode::Title;
             s.clone()
         };
         save_settings(&self.dir, &s);

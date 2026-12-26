@@ -960,7 +960,10 @@ impl Playlists {
                             g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, Color32::from_white_alpha(0x30));
                         }
                         g.rrect(rx + 5.0, ry + 1.0, 20.0, 20.0, 3.0, a(pal.panel_hi, 1.0));
-                        g.note(rx + 15.0, ry + 11.0, 8.0, a(if current { pal.accent_hi } else { MUTED }, 1.0));
+                        match self.mgr.covers.url(path) {
+                            Some(url) => draw_cover(g, &ctx, &self.covers, Some(&url), rx + 5.0, ry + 1.0, 20.0),
+                            None => g.note(rx + 15.0, ry + 11.0, 8.0, a(if current { pal.accent_hi } else { MUTED }, 1.0)),
+                        }
                         let ext = path.extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
                         g.text(rx + 30.0, ry + 2.0, &g.fit(&name, rw - 70.0), if current { a(pal.accent_hi, 1.0) } else { a(TEXT, 1.0) });
                         g.text(rx + 30.0, ry + 12.0, &ext, a(MUTED, 1.0));
@@ -975,6 +978,18 @@ impl Playlists {
                 }
             }
         }
+        if let Some((done, total)) = self.mgr.covers.progress() {
+            g.rrect(rx + 4.0, list_bot - 18.0, rw - 8.0, 14.0, 4.0, a(pal.bg, 0.9));
+            let t = ui.input(|i| i.time) as f32;
+            let centre = g.o + Vec2::new(rx + 13.0, list_bot - 11.0) * g.k;
+            for n in 0..8 {
+                let angle = t * 6.0 + n as f32 * std::f32::consts::TAU / 8.0;
+                g.p.circle_filled(centre + Vec2::new(angle.cos(), angle.sin()) * 3.5 * g.k, g.k, Color32::from_white_alpha(30 + n * 28));
+            }
+            g.text(rx + 22.0, list_bot - 16.0, &g.fit(&crate::i18n::tr(&format!("Chargement des pochettes : {done} / {total}")), rw - 30.0), a(TEXT, 1.0));
+            ui.ctx().request_repaint();
+        }
+
         // erreur de lecture ou d'ajout : en bas de la colonne des titres (l'en-tête est occupé par les onglets)
         if let Some(e) = lv.error.clone().or_else(|| self.adder.error()) {
             g.rrect(rx + 4.0, list_bot - 18.0, rw - 8.0, 14.0, 4.0, a(pal.bg, 0.9));

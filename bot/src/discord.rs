@@ -17,14 +17,28 @@ pub struct Command {
     pub arg: Option<String>,
     /// Discord de la personne en anglais.
     pub english: bool,
+    pub kind: Kind,
     pub reply: oneshot::Sender<Reply>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Run,
+    /// Propositions pendant que la personne écrit la valeur d'une commande.
+    Complete,
+    /// Bouton de page sous une réponse.
+    Button,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reply {
     pub text: String,
     /// Visible seulement par la personne qui a tapé la commande.
     pub private: bool,
+    /// Propositions (nom affiché, valeur) pour `Kind::Complete`.
+    pub choices: Vec<(String, String)>,
+    /// Valeurs des boutons « page précédente » et « page suivante ».
+    pub pages: Option<(Option<String>, Option<String>)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

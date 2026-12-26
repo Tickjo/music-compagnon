@@ -43,8 +43,13 @@ impl FakeDiscord {
 
     /// Quelqu'un tape une commande ; la réponse arrive sur le canal rendu.
     pub fn command(&self, guild: u64, user: u64, user_name: &str, name: &str, arg: Option<&str>) -> oneshot::Receiver<Reply> {
+        self.interaction(Kind::Run, guild, user, user_name, name, arg)
+    }
+
+    /// Comme `command`, pour les propositions de saisie et les boutons.
+    pub fn interaction(&self, kind: Kind, guild: u64, user: u64, user_name: &str, name: &str, arg: Option<&str>) -> oneshot::Receiver<Reply> {
         let (reply, rx) = oneshot::channel();
-        let _ = self.cmd_tx.try_send(Command { guild, user, user_name: user_name.into(), name: name.into(), arg: arg.map(Into::into), english: false, reply });
+        let _ = self.cmd_tx.try_send(Command { guild, user, user_name: user_name.into(), name: name.into(), arg: arg.map(Into::into), english: false, kind, reply });
         rx
     }
 

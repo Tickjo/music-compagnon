@@ -16,18 +16,22 @@ pub const MAX_TRACKS: usize = 3;
 /// Actions de contrôle qu'un ami autorisé peut demander (exécutées par l'application de l'hôte).
 pub const CTL_ACTIONS: [&str; 9] = ["pause", "resume", "toggle", "next", "prev", "shuffle", "repeat", "stop", "volume"];
 
+/// Propositions de saisie (limite de Discord : 25, de 100 caractères).
+pub const MAX_CHOICES: usize = 25;
 /// Longueur maximale d'une réponse à une commande Discord.
 pub const MAX_REPLY: usize = 1800;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Opt {
     None,
-    /// Texte obligatoire.
+    /// Texte obligatoire, avec propositions pendant la saisie.
     Text,
     /// Entier facultatif entre les deux bornes.
     Int(i64, i64),
     /// « off », « all » ou « one », facultatif.
     Repeat,
+    /// « lyrics », « title » ou « off », facultatif.
+    Status,
     /// Personne du serveur, obligatoire.
     User,
 }
@@ -52,13 +56,14 @@ const fn cmd_with(name: &'static str, fr: &'static str, help_en: &'static str, h
 }
 
 /// Toutes les commandes Discord du bot.
-pub const COMMANDS: [CommandSpec; 21] = [
+pub const COMMANDS: [CommandSpec; 22] = [
     cmd("help", "aide", "List the commands", "Liste des commandes"),
     cmd("join", "rejoindre", "Bring the bot into your voice channel", "Faire venir le bot dans ton salon vocal"),
     cmd("leave", "quitter", "Stop the music and make the bot leave", "Arrêter la musique et faire partir le bot"),
     cmd_with("play", "jouer", "Play a track from the host's files", "Jouer un titre des fichiers de l'hôte", Opt::Text, ("title", "titre")),
     cmd("playlists", "playlists", "List the host's playlists", "Liste des playlists de l'hôte"),
     cmd_with("playlist", "playlist", "Play a playlist", "Jouer une playlist", Opt::Text, ("name", "nom")),
+    cmd_with("playlist-view", "playlist-voir", "See the tracks of a playlist", "Voir les titres d'une playlist", Opt::Text, ("name", "nom")),
     cmd("pause", "pause", "Pause", "Mettre en pause"),
     cmd("resume", "reprendre", "Resume playback", "Reprendre la lecture"),
     cmd("stop", "stop", "Stop the music (the bot stays)", "Arrêter la musique (le bot reste)"),
@@ -71,7 +76,7 @@ pub const COMMANDS: [CommandSpec; 21] = [
     cmd_with("volume", "volume", "Show or set the volume", "Voir ou régler le volume", Opt::Int(0, 100), ("level", "niveau")),
     cmd("shuffle", "aleatoire", "Turn shuffle on or off", "Activer ou couper la lecture aléatoire"),
     cmd_with("repeat", "repetition", "Change the repeat mode", "Changer la répétition", Opt::Repeat, ("mode", "mode")),
-    cmd("lyrics", "paroles", "Show or hide the lyrics under the channel name", "Afficher ou masquer les paroles sous le nom du salon"),
+    cmd_with("status", "statut", "What to show under the channel name", "Ce qui s'affiche sous le nom du salon", Opt::Status, ("mode", "mode")),
     cmd_with("allow", "autoriser", "Let someone use the commands (host only)", "Laisser quelqu'un utiliser les commandes (hôte)", Opt::User, ("user", "personne")),
     cmd_with("deny", "retirer", "Take that right back (host only)", "Retirer ce droit (hôte)", Opt::User, ("user", "personne")),
 ];

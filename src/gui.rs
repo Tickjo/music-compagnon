@@ -549,6 +549,7 @@ impl eframe::App for GuiApp {
             self.update_banner(ui);
             self.extension_banner(ui);
             self.deck_banner(ui);
+            self.cover_banner(ui);
             ui.set_opacity(ease);
             ui.add_space((1.0 - ease) * 14.0);
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.tab {
