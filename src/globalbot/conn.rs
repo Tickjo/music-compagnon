@@ -4,6 +4,10 @@ use super::*;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Error as WsError;
 
+/// Messages texte envoyés d'affilée, puis par seconde : sous la limite du serveur.
+const BURST: f64 = 40.0;
+const PER_SECOND: f64 = 20.0;
+
 /// Messages courts et bornés : on ne garde jamais plus que ce que l'interface affiche.
 fn text(v: &Value, max: usize) -> String {
     mc_bot::proto::clean_text(v.as_str().unwrap_or(""), max)
@@ -233,7 +237,18 @@ async fn attempt(i: &Arc<Inner>, generation: u64) -> Outcome {
     let (mut sink, mut stream) = ws.split();
     let (tx, mut rx) = mpsc::channel::<Message>(512);
     let writer = tokio::spawn(async move {
+        // le serveur refuse les rafales de messages texte : elles sont étalées ici, rien n'est perdu (un curseur de volume qu'on fait
+        // glisser en envoie des dizaines, et un départ du salon ne doit pas être refusé à leur suite)
+        let (mut allowance, mut last) = (BURST, Instant::now());
         while let Some(m) = rx.recv().await {
+            if matches!(m, Message::Text(_)) {
+                allowance = (allowance + last.elapsed().as_secs_f64() * PER_SECOND).min(BURST);
+                last = Instant::now();
+                if allowance < 1.0 {
+                    tokio::time::sleep(Duration::from_secs_f64((1.0 - allowance) / PER_SECOND)).await;
+                }
+                allowance -= 1.0;
+            }
             let close = matches!(m, Message::Close(_));
             if sink.send(m).await.is_err() || close {
                 break;

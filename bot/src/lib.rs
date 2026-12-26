@@ -93,7 +93,9 @@ impl Default for Config {
             trust_proxy: false,
             proxy_hops: 1,
             fly: false,
-            msgs_per_sec: 10.0,
+            // une application enchaîne plusieurs messages par titre (piste, lecture, état, paroles) : « suivant » répété ne
+            // doit pas faire perdre un arrêt ou un départ
+            msgs_per_sec: 25.0,
             ctl_interval: Duration::from_millis(250),
             status_gap: Duration::from_millis(2500),
             max_allowed: 8,
@@ -962,6 +964,11 @@ async fn connection(sh: Arc<Shared>, mut stream: TcpStream, peer: IpAddr) {
             continue;
         }
         let parsed = if text.len() > MAX_TEXT { None } else { serde_json::from_str::<Value>(text.as_str()).ok() };
+        // les réponses attendues par une commande Discord (une par lettre tapée) ne comptent pas dans la limite
+        let expected = parsed.as_ref().is_some_and(|m| m["t"] == "reply" && cx.as_ref().is_some_and(|c| m["rid"].as_u64().is_some_and(|r| sh.lock().replies.get(&r).is_some_and(|(o, _)| *o == c.id))));
+        if !expected {
+            tokens -= 1.0;
+        }
         let Some(msg) = parsed else {
             err(&tx, "bad_message");
             if cx.is_none() {
@@ -969,10 +976,6 @@ async fn connection(sh: Arc<Shared>, mut stream: TcpStream, peer: IpAddr) {
             }
             continue;
         };
-        // les réponses attendues par une commande Discord (une par lettre tapée) ne comptent pas dans la limite
-        if !(msg["t"] == "reply" && cx.as_ref().is_some_and(|c| msg["rid"].as_u64().is_some_and(|r| sh.lock().replies.get(&r).is_some_and(|(o, _)| *o == c.id)))) {
-            tokens -= 1.0;
-        }
         match cx.as_mut() {
             Some(c) => handle(&sh, c, &msg, &mut up).await,
             None => {

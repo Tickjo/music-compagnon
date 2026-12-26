@@ -447,3 +447,20 @@ async fn suggestions_stay_private_to_people_allowed() {
     let r = rig.discord.interaction(mc_bot::discord::Kind::Complete, GUILD, STRANGER, "Intrus", "play", Some("")).await.unwrap();
     assert!(r.choices.is_empty());
 }
+
+/// Beaucoup de commandes à la suite (« suivant » répété, réglages) : aucune n'est perdue, le départ du bot non plus.
+#[tokio::test]
+async fn a_burst_of_commands_does_not_lose_the_goodbye() {
+    let r = rig(|_| {}).await;
+    let host = user(&r, "Tickjo", HOST, true);
+    host.add_album(&["a", "b"], 1);
+    host.online().await;
+    host.bot.start_session(&GUILD.to_string());
+    wait("session", || host.bot.view().session.is_some()).await;
+    for i in 0..60 {
+        host.bot.set_volume(if i % 2 == 0 { 0.4 } else { 0.5 });
+    }
+    host.bot.leave();
+    wait("bot parti", || r.discord.joined(GUILD).is_none() && host.bot.view().session.is_none()).await;
+    assert_eq!(host.bot.view().message, None);
+}
