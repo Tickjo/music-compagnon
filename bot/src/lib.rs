@@ -214,6 +214,8 @@ struct Ctx {
     tx: Tx,
     guilds: Vec<u64>,
     last_ctl: Option<Instant>,
+    /// Dernière relecture de l'identité à la demande (limitée : elle interroge Discord).
+    last_identify: Option<Instant>,
 }
 
 /// Piste en cours de réception.
@@ -937,10 +939,26 @@ async fn members_json(sh: &Shared, guild: u64, channel: u64, owner: u64, allowed
     json!({"t": "members", "guild": guild.to_string(), "list": list})
 }
 
+/// Actualisation à la main : avec son jeton, l'utilisateur fait relire la liste de ses serveurs (rejoints depuis la connexion).
+/// Seule la liste change, et seulement si le jeton est bien le sien ; il n'est pas conservé.
+async fn reread_guilds(sh: &Shared, cx: &mut Ctx, msg: &Value) {
+    let Some(token) = msg["token"].as_str().filter(|t| valid_oauth_token(t)) else { return };
+    if cx.last_identify.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+        return;
+    }
+    cx.last_identify = Some(Instant::now());
+    if let Ok(Ok(who)) = tokio::time::timeout(sh.cfg.id_timeout, sh.identity.identify(token)).await
+        && who.id == cx.id
+    {
+        cx.guilds = who.guilds;
+    }
+}
+
 async fn handle(sh: &Arc<Shared>, cx: &mut Ctx, msg: &Value, up: &mut Option<Incoming>) {
     match msg["t"].as_str() {
         Some("ping") => send(&cx.tx, &json!({"t": "pong"})),
         Some("refresh") => {
+            reread_guilds(sh, cx, msg).await;
             let g = guilds_json(sh, cx).await;
             send(&cx.tx, &g);
         }
@@ -1151,7 +1169,7 @@ async fn connection(sh: Arc<Shared>, mut stream: TcpStream, peer: IpAddr) {
                     }
                     conn
                 };
-                let c = Ctx { id: who.id, name: name.clone(), conn, tx: tx.clone(), guilds: who.guilds, last_ctl: None };
+                let c = Ctx { id: who.id, name: name.clone(), conn, tx: tx.clone(), guilds: who.guilds, last_ctl: None, last_identify: None };
                 send(&tx, &json!({"t": "ready", "features": ["status", "stream", "commands"], "user": {"id": c.id.to_string(), "name": name}, "limits": {"track_bytes": MAX_TRACK, "chunk_bytes": MAX_CHUNK, "tracks": MAX_TRACKS}}));
                 let g = guilds_json(&sh, &c).await;
                 send(&tx, &g);

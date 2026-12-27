@@ -169,6 +169,8 @@ pub struct GlobalView {
     pub account: AccountStatus,
     pub link: Link,
     pub guilds: Vec<GuildEntry>,
+    /// Une actualisation demandée à la main est en cours.
+    pub refreshing: bool,
     pub session: Option<SessionInfo>,
     /// Personnes présentes dans le salon vocal du bot (pour autoriser des amis).
     pub members: Vec<Person>,
@@ -423,8 +425,22 @@ impl GlobalBot {
 
     // ----- serveur / session -----
 
+    /// Actualisation demandée à la main : le jeton est joint pour que le serveur relise la liste de tes serveurs Discord
+    /// (sans lui, il ne connaît que ceux que tu avais à la connexion).
     pub fn refresh(&self) {
-        self.inner.send(json!({"t": "refresh"}));
+        if lock(&self.inner.tx).is_none() {
+            return self.inner.set_message(Some("Pas connecté au serveur du bot".into()));
+        }
+        lock(&self.inner.view).refreshing = true;
+        self.inner.notify();
+        self.inner.spawn(|i| async move {
+            let client_id = lock(&i.settings).client_id.clone();
+            let message = match oauth::fresh_access(&i.ep, &client_id, &i.store).await {
+                Ok(token) => json!({"t": "refresh", "token": token.expose()}),
+                Err(_) => json!({"t": "refresh"}),
+            };
+            i.send(message);
+        });
     }
 
     /// Le bot rejoint le salon vocal où l'on se trouve dans ce serveur.

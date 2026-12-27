@@ -47,11 +47,6 @@ impl GuiApp {
         title(ui, crate::i18n::ts("Bot Discord"));
         ui.label(RichText::new(crate::i18n::tr("Fais jouer tes propres fichiers audio dans un salon vocal Discord : connecte ton compte, entre dans un salon vocal, lance le bot.")).color(TEXT_DIM));
         ui.add_space(8.0);
-        card(ui, |ui| {
-            icons::label(ui, Icon::Warn, RichText::new(crate::i18n::tr("Fichiers audio à toi uniquement")).strong(), ORANGE);
-            note(ui, "Le bot ne lit que des fichiers qui sont sur cet ordinateur (mp3, flac, ogg, wav, m4a, aac) : tes achats, tes créations, de la musique libre de droits. Il ne diffuse jamais Deezer, Spotify ni YouTube : leurs conditions d'utilisation interdisent de rediffuser leur contenu par un bot.");
-        });
-        ui.add_space(6.0);
         let v = self.mgr.global.view();
         self.global_account_card(ui, &v);
         ui.add_space(6.0);
@@ -131,7 +126,6 @@ impl GuiApp {
                     }
                 }
             });
-            note(ui, "Seules les autorisations « identify » et « guilds » sont demandées : ton nom et la liste de tes serveurs. Le bot ne lit aucun message.");
             if let Some(m) = &v.message {
                 ui.label(RichText::new(m).size(12.5).color(Color32::from_rgb(0xE8, 0x9A, 0x6A)));
             }
@@ -145,6 +139,9 @@ impl GuiApp {
             ui.horizontal(|ui| {
                 if ui.button(crate::i18n::tr("Actualiser les serveurs")).clicked() {
                     self.mgr.global.refresh();
+                }
+                if v.refreshing && v.link == Link::Online {
+                    ui.spinner();
                 }
                 if !v.settings.client_id.is_empty() && ui.button(crate::i18n::tr("Inviter le bot")).on_hover_text(crate::i18n::tr("Ajoute le bot à un serveur dont tu gères les membres")).clicked() {
                     let url = crate::voice::api::invite_url(&crate::voice::api::Endpoints::default(), &v.settings.client_id);

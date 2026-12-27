@@ -166,17 +166,6 @@ impl Platform {
         }
     }
 
-    /// Site à ouvrir dans ton navigateur.
-    pub fn site(self) -> &'static str {
-        match self {
-            Platform::Deezer => "deezer.com",
-            Platform::Spotify => "open.spotify.com",
-            Platform::Youtube => "youtube.com",
-            Platform::Twitch => "twitch.tv",
-            Platform::Local => "",
-        }
-    }
-
     /// Plateforme d'un état musical (champ `provider`) ; un état sans ce champ vient d'une ancienne extension : Deezer.
     pub fn of_state(state: &serde_json::Value) -> Platform {
         match state.get("provider").and_then(serde_json::Value::as_str) {

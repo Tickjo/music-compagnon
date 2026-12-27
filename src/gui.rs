@@ -573,7 +573,7 @@ impl eframe::App for GuiApp {
                 Tab::Versions => self.versions_tab(ui),
                 Tab::Party => self.party_tab(ui),
                 Tab::Voice => self.bot_tab(ui),
-                Tab::Settings => self.settings(ui, &view),
+                Tab::Settings => self.settings(ui),
                 Tab::Tuto => self.tuto(ui, &view),
                 Tab::Log => self.log(ui),
             });
@@ -694,12 +694,11 @@ impl GuiApp {
         ui.columns(4, |cols| {
             for (col, (name, chip)) in cols.iter_mut().zip(chips) {
                 card(col, |ui| {
-                    ui.label(RichText::new(name).color(TEXT_DIM));
+                    ui.label(RichText::new(name).color(TEXT_DIM)).on_hover_text(chip.detail);
                     ui.horizontal_wrapped(|ui| {
                         dot(ui, chip.color);
                         ui.label(RichText::new(chip.label).strong().size(15.0));
                     });
-                    ui.label(RichText::new(chip.detail).size(12.0).color(TEXT_DIM));
                 });
             }
         });
@@ -754,19 +753,8 @@ impl GuiApp {
                     }
                 });
             }
-            // les sites à ouvrir dans le navigateur (Spotify appli n'en a pas)
-            let sites: Vec<&str> = Choice::ALL.into_iter().filter(|c| c.needs_extension() && c.is_on(&settings)).map(|c| c.platform().site()).collect();
-            if sites.is_empty() {
+            if !Choice::ALL.into_iter().any(|c| c.needs_extension() && c.is_on(&settings)) {
                 ui.label(RichText::new(crate::i18n::tr("Ni navigateur ni extension ne sont nécessaires avec tes plateformes actuelles.")).size(12.5).color(TEXT_DIM));
-            } else {
-                ui.label(
-                    RichText::new(crate::i18n::tr(&format!(
-                        "Plusieurs plateformes peuvent être actives ensemble : l'overlay, la barre des tâches, Discord et Minecraft suivent celle qui joue (la dernière lancée). Ouvre {} dans ton navigateur (extension installée). Les changements sont immédiats.",
-                        sites.join(" / ")
-                    )))
-                    .size(12.5)
-                    .color(TEXT_DIM),
-                );
             }
         });
     }
@@ -780,8 +768,6 @@ impl GuiApp {
                 ui.label(RichText::new(crate::i18n::tr("Lance une playlist de « Fichier local » pour commencer.")).color(TEXT_DIM));
             } else if view.platform == Platform::Spotify && view.spotify_app {
                 ui.label(RichText::new(crate::i18n::tr("Lance une musique dans l'application Spotify.")).color(TEXT_DIM));
-            } else {
-                ui.label(RichText::new(crate::i18n::tr(&format!("Lance une musique sur {} dans ton navigateur.", view.platform.label()))).color(TEXT_DIM));
             }
             if view.active.contains(&Platform::Local) {
                 ui.add_space(6.0);
@@ -937,7 +923,9 @@ impl GuiApp {
                 ui.vertical(|ui| {
                     ui.set_max_width(w);
                     ui.label(RichText::new(title).size(16.0).strong());
-                    ui.label(RichText::new(desc).size(12.5).color(TEXT_DIM));
+                    if !desc.is_empty() {
+                        ui.label(RichText::new(desc).size(12.5).color(TEXT_DIM));
+                    }
                 });
                 if let Some(c) = chip {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -957,10 +945,6 @@ impl GuiApp {
 
     fn features(&mut self, ui: &mut egui::Ui, view: &View) {
         title(ui, crate::i18n::ts("Fonctionnalités"));
-        ui.label(
-            RichText::new(crate::i18n::tr("Une fonctionnalité désactivée arrête réellement son travail en arrière-plan. La lecture de la plateforme choisie et la synchronisation restent toujours actives."))
-                .color(TEXT_DIM),
-        );
         let s = self.mgr.settings();
         self.feature_card(
             ui,
@@ -974,7 +958,7 @@ impl GuiApp {
         self.feature_row(
             ui,
             crate::i18n::ts("Intégration Minecraft"),
-            crate::i18n::ts("Communique avec le mod Music Overlay (overlay, playlists, commandes)."),
+            "",
             s.minecraft_enabled,
             Some(minecraft_chip(view)),
             |m, on| m.set_feature(Feature::Minecraft, on),
@@ -994,7 +978,7 @@ impl GuiApp {
         self.feature_card(
             ui,
             crate::i18n::ts("Overlay musical permanent"),
-            crate::i18n::ts("Même overlay que dans Minecraft (5 styles, couleurs, position libre…), toujours au premier plan sur ton bureau. Indépendant de l'overlay Minecraft."),
+            "",
             s.overlay_enabled,
             Some(overlay_chip),
             |m, on| m.set_feature(Feature::Overlay, on),
@@ -1021,7 +1005,7 @@ impl GuiApp {
         self.feature_card(
             ui,
             crate::i18n::ts("Panneau dans la barre des tâches Windows"),
-            crate::i18n::ts("Affiche un vrai panneau de contrôle dans la barre des tâches : pochette, titre, artiste et boutons précédent / lecture-pause / suivant. Le titre est aussi publié dans le panneau multimédia de Windows (touches média, volume). Se masque en plein écran."),
+            "",
             s.taskbar_enabled,
             Some(media_chip),
             |m, on| m.set_feature(Feature::Taskbar, on),
@@ -1038,7 +1022,7 @@ impl GuiApp {
         self.feature_card(
             ui,
             crate::i18n::ts("Overlay pour les streams (OBS)"),
-            crate::i18n::ts("Une page web locale (titre, pochette, paroles, couleur de la pochette) à ajouter comme « Source navigateur » dans OBS ou un autre logiciel de stream. Elle n'est accessible que depuis cet ordinateur."),
+            crate::i18n::ts("Une page web locale à ajouter comme « Source navigateur » dans OBS ou un autre logiciel de stream."),
             s.stream_enabled,
             Some(stream_chip),
             |m, on| m.set_feature(Feature::Stream, on),
@@ -1152,7 +1136,7 @@ impl GuiApp {
         self.feature_row(
             ui,
             crate::i18n::ts("Démarrer automatiquement les services"),
-            crate::i18n::ts("Au lancement de Music Compagnon, les fonctionnalités activées démarrent toutes seules. OFF : tout reste arrêté jusqu'au bouton « Démarrer les services »."),
+            "",
             s.autostart_services,
             None,
             |m, on| m.set_autostart_services(on),
@@ -1219,7 +1203,6 @@ impl GuiApp {
         ui.add_space(6.0);
         (|ui: &mut egui::Ui| {
             ui.label(RichText::new(crate::i18n::tr("Aide et retours")).size(15.0).strong());
-            ui.label(RichText::new(crate::i18n::tr("Ton message m'arrive directement sur Discord.")).size(12.5).color(TEXT_DIM));
             let url = feedback::webhook_url();
             if url.is_none() {
                 ui.label(RichText::new(crate::i18n::tr("L'envoi n'est pas disponible dans cette version (compilation sans canal de retours).")).size(12.5).color(ORANGE));
@@ -1299,16 +1282,14 @@ impl GuiApp {
         })(ui);
     }
 
-    fn settings(&mut self, ui: &mut egui::Ui, view: &View) {
+    fn settings(&mut self, ui: &mut egui::Ui) {
         title(ui, crate::i18n::ts("Paramètres"));
-        ui.label(RichText::new(crate::i18n::tr("Les changements sont enregistrés automatiquement.")).color(TEXT_DIM));
 
         self.startup_settings(ui);
         ui.add_space(8.0);
         ui.add_space(8.0);
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Communication avec le navigateur et Minecraft")).size(16.0).strong());
-            ui.label(RichText::new(crate::i18n::tr("Serveur local (127.0.0.1 uniquement), utilisé par l'extension et par le mod.")).size(12.5).color(TEXT_DIM));
+            ui.label(RichText::new(crate::i18n::tr("Communication avec le navigateur")).size(16.0).strong());
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::tr("Port :"));
                 ui.add(egui::TextEdit::singleline(&mut self.port_edit).desired_width(80.0));
@@ -1349,7 +1330,6 @@ impl GuiApp {
 
         self.update_settings(ui);
 
-        self.diagnostic_card(ui, view);
         ui.add_space(8.0);
         card(ui, |ui| {
             ui.label(RichText::new(crate::i18n::tr("À propos")).size(16.0).strong());
@@ -1439,11 +1419,6 @@ impl GuiApp {
             {
                 self.mgr.set_discord_show_paused(paused);
             }
-            ui.label(
-                RichText::new(crate::i18n::tr("Le titre (et la pochette) deviennent un lien vers la musique, la vidéo ou le direct dans Discord."))
-                    .small()
-                    .weak(),
-            );
         }
     }
 
@@ -1515,13 +1490,6 @@ impl GuiApp {
             ui.label(st);
             ui.label(RichText::new(crate::i18n::tr(&format!("Pochette : {tip}"))).small().weak());
         });
-        if lines.uses_lyric() {
-            ui.label(
-                RichText::new(crate::i18n::tr("Les paroles en direct demandent la fonctionnalité « Paroles » activée ; le statut est renvoyé à chaque nouvelle ligne (Discord impose environ 3,5 s entre deux envois)."))
-                    .small()
-                    .weak(),
-            );
-        }
         ui.add_space(6.0);
     }
 
@@ -1572,11 +1540,6 @@ impl GuiApp {
         let status = self.mgr.hotkeys.status();
         card(ui, |ui| {
             ui.label(RichText::new(crate::i18n::tr("Raccourcis clavier")).size(16.0).strong());
-            ui.label(
-                RichText::new(crate::i18n::tr("Fonctionnent partout, même quand une autre application est au premier plan. Aucun raccourci par défaut : clique sur « Définir » puis appuie sur ta combinaison (Échap pour annuler)."))
-                    .size(12.5)
-                    .color(TEXT_DIM),
-            );
             let mut step = st.hotkey_volume_step as i32;
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::tr("Pas du volume :"));
@@ -1647,7 +1610,6 @@ impl GuiApp {
         let s = self.mgr.settings();
         card(ui, |ui| {
             ui.label(RichText::new(crate::i18n::tr("Apparence de l'application")).size(16.0).strong());
-            ui.label(RichText::new(crate::i18n::tr("Mêmes préréglages que l'overlay Minecraft.")).size(12.5).color(TEXT_DIM));
             use crate::config::ColorMode;
             let mut n = (s.theme_mode, s.theme_color, s.theme_hue, s.theme_color2, s.theme_hue2, s.theme_gradient_dir);
             ui.horizontal(|ui| {
@@ -1674,7 +1636,6 @@ impl GuiApp {
                     });
                 }
                 ColorMode::Cover => {
-                    ui.label(RichText::new(crate::i18n::tr("L'accent est la couleur dominante de la pochette ; il change à chaque morceau. Sans pochette, la couleur choisie ci-dessous est utilisée.")).size(12.5).color(TEXT_DIM));
                     ui.label(crate::i18n::tr("Couleur de secours :"));
                     (n.1, n.2) = color_picker(ui, "theme", n.1, n.2);
                 }
@@ -1716,7 +1677,6 @@ impl GuiApp {
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::tr("Distance au bord :"));
                 ui.add(egui::DragValue::new(&mut n.offset).range(0..=1500).suffix(" px"));
-                ui.label(RichText::new(crate::i18n::tr("à augmenter si le panneau chevauche le bouton Widgets ou les icônes")).color(TEXT_DIM).size(12.0));
             });
             ui.checkbox(&mut n.show_progress, crate::i18n::tr("Ligne de progression sous le panneau"));
             ui.horizontal(|ui| {
@@ -1791,7 +1751,6 @@ impl GuiApp {
                     }).size(12.5).color(TEXT_DIM));
                 }
                 crate::config::ColorMode::Cover => {
-                    ui.label(RichText::new(crate::i18n::tr("L'accent est la couleur dominante de la pochette ; il change à chaque morceau. Sans pochette, la couleur unie choisie est utilisée.")).size(12.5).color(TEXT_DIM));
                     ui.label(crate::i18n::tr("Couleur de secours :"));
                     let (c, h) = color_picker(ui, "overlay", n.color, n.custom_hue);
                     n.color = c;
@@ -1873,11 +1832,6 @@ impl GuiApp {
                     });
                 }
             });
-            ui.label(
-                RichText::new(crate::i18n::tr("« Déplacer en maintenant le clic gauche » (activé par défaut) permet de glisser l'overlay à tout moment, mais il capte alors les clics sur son panneau ; décoche-le pour que les clics le traversent. « Overlay cliquable » active ses boutons (précédent, lecture, suivant, volume, barre de progression, ouverture de l'application). Les paroles s'ajoutent sous les styles Classique, Étendu et Moderne (voir « Paroles » plus haut). « Déplacer » le rend temporairement saisissable : glisse-le, il s'aimante aux marges et au centre. Il reste visible dans les jeux en plein écran sans bordure ; un plein écran exclusif peut le masquer."))
-                    .size(12.5)
-                    .color(TEXT_DIM),
-            );
             ui.add_space(6.0);
             ui.label(RichText::new(crate::i18n::tr("Aperçu")).color(TEXT_DIM));
             self.overlay.preview(ui, view, ui.available_width().min(420.0));

@@ -80,8 +80,6 @@ impl GuiApp {
             }
             if v.active() && v.status != Status::Connecting {
                 self.party_live_info(ui, &v, false);
-            } else if matches!(v.status, Status::Off) {
-                ui.label(RichText::new(crate::i18n::tr("Aucune session en cours.")).size(12.5).color(TEXT_DIM));
             }
         });
     }
@@ -230,7 +228,6 @@ impl GuiApp {
                     }
                 }
             });
-            ui.label(RichText::new(crate::i18n::tr("Le titre est lancé automatiquement chez toi si toi et l'hôte êtes sur Deezer ; sur d'autres plateformes, la pause / lecture et la position sont suivies et le titre à lancer t'est indiqué.")).size(12.5).color(TEXT_DIM));
         });
         ui.add_space(6.0);
 

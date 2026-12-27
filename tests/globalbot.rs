@@ -396,6 +396,33 @@ async fn a_refused_account_and_a_dead_server_are_reported_without_looping() {
 }
 
 #[tokio::test]
+async fn the_volume_chosen_beforehand_applies_to_the_first_track() {
+    let r = rig(|_| {}).await;
+    let host = user(&r, "Tickjo", HOST, true);
+    host.add_album(&["a"], 3);
+    host.online().await;
+    host.bot.set_volume(0.15); // réglé alors que le bot n'est dans aucun salon
+    host.bot.start_session(&GUILD.to_string());
+    wait("session", || host.bot.view().session.is_some()).await;
+    host.bot.play_playlist(0, 0);
+    wait("lecture", || r.discord.playing(GUILD).is_some()).await;
+    assert!((r.discord.playing(GUILD).unwrap().1 - 0.15).abs() < 1e-6, "volume de départ : {}", r.discord.playing(GUILD).unwrap().1);
+}
+
+#[tokio::test]
+async fn refreshing_shows_a_server_joined_after_the_connection() {
+    let r = rig(|_| {}).await;
+    let host = user(&r, "Tickjo", HOST, true);
+    host.online().await;
+    wait("premier serveur", || host.bot.view().guilds.len() == 1).await;
+    let other = GUILD + 1;
+    r.discord.add_guild(other, "Nouveau serveur");
+    r.ident.add(&format!("token-Tickjo-{HOST}"), HOST, "Tickjo", &[GUILD, other]);
+    host.bot.refresh();
+    wait("nouveau serveur", || host.bot.view().guilds.iter().any(|g| g.name == "Nouveau serveur")).await;
+}
+
+#[tokio::test]
 async fn nothing_secret_is_written_to_the_settings_file() {
     let r = rig(|_| {}).await;
     let u = user(&r, "Tickjo", HOST, true);

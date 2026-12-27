@@ -87,7 +87,11 @@ fn on_message(i: &Arc<Inner>, v: &Value) {
                         .collect()
                 })
                 .unwrap_or_default();
-            lock(&i.view).guilds = list;
+            {
+                let mut view = lock(&i.view);
+                view.guilds = list;
+                view.refreshing = false;
+            }
             i.notify();
         }
         Some("session") => {
@@ -107,6 +111,9 @@ fn on_message(i: &Arc<Inner>, v: &Value) {
             lock(&i.view).session = Some(s);
             i.notify();
             if mine {
+                // le volume réglé ici est celui du bot dès la première piste (le serveur, lui, ouvre un salon à 50 %)
+                let volume = lock(&i.settings).volume;
+                i.send_quiet(json!({"t": "volume", "v": volume}));
                 i.send_quiet(json!({"t": "members"}));
                 // retour de connexion : si le titre que l'on croyait en lecture a fini pendant la coupure, on passe au suivant
                 let (have, stale) = {
@@ -299,7 +306,6 @@ async fn attempt(i: &Arc<Inner>, generation: u64) -> Outcome {
                             online = true;
                             *lock(&i.tx) = Some(tx.clone());
                             lock(&i.view).link = Link::Online;
-                            // le volume réglé ici est celui du bot dès la première piste
                             i.notify();
                         }
                         Some("error") => {

@@ -23,10 +23,6 @@ fn line(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).color(Color32::from_gray(215))).wrap());
 }
 
-fn dim(ui: &mut egui::Ui, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).color(TEXT_DIM).size(13.0)).wrap());
-}
-
 /// Pages du tuto, ouvertes au choix depuis le menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TutoPage {
@@ -85,14 +81,13 @@ impl GuiApp {
 
     /// Menu : une carte par étape, à ouvrir dans l'ordre que l'on veut.
     fn tuto_menu(&mut self, ui: &mut egui::Ui, view: &View) {
-        dim(ui, crate::i18n::ts("Choisis l'étape que tu veux revoir. Les options (mod Minecraft, Stream Deck) sont facultatives."));
         ui.add_space(8.0);
         let entries = [
-            (TutoPage::Extension, crate::i18n::ts("Installer l'extension"), crate::i18n::ts("Charger l'extension dans ton navigateur."), None),
-            (TutoPage::Link, crate::i18n::ts("Connecter l'extension"), crate::i18n::ts("Relier l'extension à l'appli avec le jeton."), Some(view.status.extensions > 0)),
-            (TutoPage::Spotify, crate::i18n::ts("Spotify appli"), crate::i18n::ts("Relier ton compte Spotify Premium, sans la page web."), Some(self.mgr.spotify.has_account())),
-            (TutoPage::Mod, crate::i18n::ts("Mod Minecraft"), crate::i18n::ts("Voir et contrôler la musique en jeu (facultatif)."), Some(self.mod_done(view))),
-            (TutoPage::Deck, "Stream Deck", crate::i18n::ts("Touches de contrôle sur ton Stream Deck (facultatif)."), Some(self.deck_done(view))),
+            (TutoPage::Extension, crate::i18n::ts("Installer l'extension"), "", None),
+            (TutoPage::Link, crate::i18n::ts("Connecter l'extension"), "", Some(view.status.extensions > 0)),
+            (TutoPage::Spotify, crate::i18n::ts("Spotify appli"), crate::i18n::ts("Relier ton compte Spotify Premium."), Some(self.mgr.spotify.has_account())),
+            (TutoPage::Mod, crate::i18n::ts("Mod Minecraft"), crate::i18n::ts("Facultatif."), Some(self.mod_done(view))),
+            (TutoPage::Deck, "Stream Deck", crate::i18n::ts("Facultatif."), Some(self.deck_done(view))),
             (TutoPage::Help, crate::i18n::ts("Ça ne marche pas ?"), crate::i18n::ts("Les problèmes les plus courants."), None),
         ];
         for (page, name, desc, done) in entries {
@@ -105,7 +100,9 @@ impl GuiApp {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             ui.label(RichText::new(name).size(16.0).strong().color(Color32::WHITE));
-                            ui.label(RichText::new(desc).size(13.0).color(TEXT_DIM));
+                            if !desc.is_empty() {
+                                ui.label(RichText::new(desc).size(13.0).color(TEXT_DIM));
+                            }
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| match done {
                             Some(true) => super::icons::label(ui, super::icons::Icon::Check, RichText::new(crate::i18n::tr("fait")).strong(), GREEN),

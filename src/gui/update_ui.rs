@@ -191,7 +191,6 @@ impl GuiApp {
                     Status::Idle => ui.label(""),
                 };
             });
-            ui.label(RichText::new(crate::i18n::tr("Chaque mise à jour est signée par l'éditeur : le programme refuse tout fichier dont la signature ou l'empreinte ne correspond pas.")).size(12.5).color(TEXT_DIM));
         });
     }
 }

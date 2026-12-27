@@ -1,4 +1,4 @@
-//! Bandeaux et cartes ajoutés autour de l'interface : rapport de plantage, « Quoi de neuf » et diagnostic.
+//! Bandeaux et cartes ajoutés autour de l'interface : rapport de plantage et « Quoi de neuf ».
 
 use super::*;
 use crate::update::CURRENT_VERSION;
@@ -39,9 +39,6 @@ pub fn notes() -> &'static str {
     if crate::i18n::get() == crate::i18n::Lang::En && !NOTES_EN.trim().is_empty() { NOTES_EN } else { NOTES }
 }
 
-/// Un contrôle du diagnostic : nom, réussi, détail.
-pub type DiagRow = (String, bool, String);
-
 #[derive(Default)]
 pub struct Extras {
     /// Rapport d'un plantage précédent, en attente de décision de l'utilisateur.
@@ -52,7 +49,6 @@ pub struct Extras {
     pub whats_new: bool,
     /// Versions de retard, quand il y en a assez pour le signaler par une fenêtre (voir `watch_age`).
     outdated: Arc<Mutex<Option<usize>>>,
-    /// Contrôles réseau du diagnostic (None = jamais lancé, Some(None) = en cours).
     /// Historique chargé (rechargé à l'ouverture de l'onglet).
     pub(super) hist: Option<(Vec<crate::history::Entry>, crate::history::Stats)>,
     /// Moment du dernier chargement et plateforme choisie pour trier (None = toutes ; Some("") = anciens sans plateforme).
@@ -60,7 +56,6 @@ pub struct Extras {
     pub(super) hist_filter: Option<String>,
     /// L'utilisateur a cliqué sur « Effacer l'historique » : on attend sa confirmation (en rouge).
     pub(super) hist_confirm: bool,
-    diag: Option<Arc<Mutex<Option<Vec<DiagRow>>>>>,
     /// Saisies de la page « Écouter avec des amis ».
     pub(super) party: super::party_ui::PartyForm,
     /// Saisies de la page « Bot Discord ».
@@ -391,69 +386,4 @@ impl GuiApp {
             }
         });
     }
-
-    /// Carte « Diagnostic » (bas des Paramètres) : état de chaque composant + contrôles réseau.
-    pub(super) fn diagnostic_card(&mut self, ui: &mut egui::Ui, view: &View) {
-        card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Diagnostic")).size(16.0).strong());
-            ui.label(RichText::new(crate::i18n::tr("Vérifie chaque composant pour savoir lequel pose problème.")).size(12.5).color(TEXT_DIM));
-            let chips = [
-                (crate::i18n::ts("Extension du navigateur"), brave_chip(view)),
-                (view.platform.label(), player_chip(view)),
-                ("Discord", discord_chip(view)),
-                (crate::i18n::ts("Mod Minecraft"), minecraft_chip(view)),
-            ];
-            for (name, c) in chips {
-                ui.horizontal(|ui| {
-                    dot(ui, c.color);
-                    ui.label(RichText::new(name).strong());
-                    ui.label(RichText::new(format!("{} — {}", c.label, c.detail)).color(TEXT_DIM));
-                });
-            }
-            ui.horizontal(|ui| {
-                let ok = view.bridge_error.is_none();
-                dot(ui, if ok { GREEN } else { RED });
-                ui.label(RichText::new(crate::i18n::tr("Serveur local")).strong());
-                ui.label(RichText::new(view.bridge_error.clone().unwrap_or_else(|| crate::i18n::ts("à l'écoute").into())).color(TEXT_DIM));
-            });
-            let running = self.extras.diag.as_ref().is_some_and(|d| d.lock().is_ok_and(|g| g.is_none()));
-            if ui.add_enabled(!running, egui::Button::new(if running { crate::i18n::ts("Vérification…") } else { crate::i18n::ts("Tester la connexion (paroles, mises à jour)") })).clicked() {
-                let slot: Arc<Mutex<Option<Vec<DiagRow>>>> = Arc::default();
-                self.extras.diag = Some(slot.clone());
-                let ctx = ui.ctx().clone();
-                self.rt.spawn(async move {
-                    let rows = run_network_checks().await;
-                    if let Ok(mut g) = slot.lock() {
-                        *g = Some(rows);
-                    }
-                    ctx.request_repaint();
-                });
-            }
-            if let Some(rows) = self.extras.diag.as_ref().and_then(|d| d.lock().ok().and_then(|g| g.clone())) {
-                for (name, ok, detail) in rows {
-                    ui.horizontal(|ui| {
-                        dot(ui, if ok { GREEN } else { RED });
-                        ui.label(RichText::new(name).strong());
-                        ui.label(RichText::new(detail).color(TEXT_DIM));
-                    });
-                }
-            }
-        });
-    }
-}
-
-async fn run_network_checks() -> Vec<DiagRow> {
-    let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(8)).user_agent(concat!("Music-Compagnon/", env!("CARGO_PKG_VERSION"))).build() {
-        Ok(c) => c,
-        Err(e) => return vec![(crate::i18n::ts("Réseau").into(), false, e.to_string())],
-    };
-    let mut rows = vec![];
-    for (name, url) in [("Paroles (LRCLIB)", "https://lrclib.net/api/search?q=test"), (crate::i18n::ts("Mises à jour (GitHub)"), "https://github.com/Tickjo/music-compagnon/releases/latest"), ("Discord", "https://discord.com/api/v10/gateway")] {
-        rows.push(match client.get(url).send().await {
-            Ok(r) if r.status().is_success() || r.status().is_redirection() => (name.to_string(), true, "accessible".to_string()),
-            Ok(r) => (name.to_string(), false, crate::i18n::tr(&format!("réponse {}", r.status().as_u16()))),
-            Err(_) => (name.to_string(), false, crate::i18n::ts("injoignable : vérifie ta connexion ou ton pare-feu").to_string()),
-        });
-    }
-    rows
 }
