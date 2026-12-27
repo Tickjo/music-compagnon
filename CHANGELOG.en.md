@@ -1,5 +1,12 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.18.7
+- **Discord bot**: an authorised friend has the "Playlists" button and can start the host's playlists.
+- **Discord bot**: the voice channel queue is shown in the playlist menu; click a track to jump to it.
+- **Setup**: the first screen asks for platforms and browser; only the chosen browser's extensions address is shown.
+- **Spotify**: "Spotify web" and "Spotify app" (Premium) are two separate choices, on the dashboard, in shortcuts, on Stream Deck and in listening parties.
+- **Spotify app**: the account is linked from the "Setup guide" and is no longer in Settings.
+
 ## 1.18.6
 - **Discord bot**: `/play` suggests the tracks of the current playlist and `/playlist` the list of playlists while you type.
 - **Discord bot**: new `/playlist-view` command, with pages for long playlists.

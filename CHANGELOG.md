@@ -1,5 +1,12 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.18.7
+- **Bot Discord** : un ami autorisé a le bouton « Playlists » et peut lancer les playlists de l'hôte.
+- **Bot Discord** : la file d'attente du salon est affichée dans le menu des playlists ; un clic sur un titre y saute.
+- **Installation** : le premier écran demande les plateformes et le navigateur ; seule l'adresse des extensions du navigateur choisi est affichée.
+- **Spotify** : « Spotify web » et « Spotify appli » (Premium) sont deux choix distincts, dans le tableau de bord, les raccourcis, le Stream Deck et les écoutes à plusieurs.
+- **Spotify appli** : la connexion du compte se fait dans « Tuto d'installation » et n'est plus dans les Paramètres.
+
 ## 1.18.6
 - **Bot Discord** : `/jouer` propose les titres de la playlist en cours et `/playlist` la liste des playlists, pendant que tu écris.
 - **Bot Discord** : nouvelle commande `/playlist-voir`, avec des pages pour les grandes playlists.

@@ -3,7 +3,7 @@ members = ["relay", "bot"]
 
 [package]
 name = "music-compagnon"
-version = "1.18.6"
+version = "1.18.7"
 edition = "2024"
 
 [dependencies]

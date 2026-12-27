@@ -1,1 +1,1 @@
-Discord bot: track and playlist suggestions, /playlist-view and a choice of channel status. Covers of your music are prepared as soon as you add it.
+New guided setup (platforms and browser), separate "Spotify web" and "Spotify app" choices. Discord bot: playlists for authorised friends and the queue in the menu.
