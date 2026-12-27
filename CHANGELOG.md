@@ -1,5 +1,11 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.18.9
+- **Bot Discord** : « Actualiser les serveurs » prend en compte un serveur rejoint après la connexion.
+- **Bot Discord** : le volume réglé auparavant s'applique dès le premier morceau.
+- **Interface** : textes d'explication superflus retirés.
+- **Paramètres** : la carte « Diagnostic » est retirée.
+
 ## 1.18.8
 - **Playlists** : les pochettes s'affichent dans la file d'attente (lecteur local et bot Discord).
 - **Bot Discord** : un ami autorisé voit les pochettes dans le menu des playlists (l'hôte doit aussi être à jour).

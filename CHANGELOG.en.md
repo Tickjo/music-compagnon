@@ -1,5 +1,11 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.18.9
+- **Discord bot**: "Refresh servers" picks up a server joined after signing in.
+- **Discord bot**: the volume you had set applies from the first track.
+- **Interface**: unnecessary explanatory text removed.
+- **Settings**: the "Diagnostics" card is removed.
+
 ## 1.18.8
 - **Playlists**: covers are shown in the queue (local player and Discord bot).
 - **Discord bot**: an authorised friend sees covers in the playlist menu (the host has to be up to date too).
