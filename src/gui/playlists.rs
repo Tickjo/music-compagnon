@@ -80,7 +80,7 @@ fn explain(code: &str) -> String {
         "gw_unavailable" => crate::i18n::ts("Accès aux playlists indisponible"),
         "queue_unavailable" => crate::i18n::ts("Liste de lecture indisponible (le lecteur Deezer ne l'expose pas)"),
         "no_player" => crate::i18n::ts("Lecteur Deezer introuvable"),
-        "no_deezer_tab" => crate::i18n::ts("Aucun onglet Deezer ouvert dans Brave"),
+        "no_deezer_tab" => crate::i18n::ts("Aucun onglet Deezer ouvert dans ton navigateur"),
         "tab_unreachable" => crate::i18n::ts("Onglet Deezer injoignable (recharge-le)"),
         "timeout" => crate::i18n::ts("Pas de réponse (délai dépassé)"),
         "invalid_command" => crate::i18n::ts("Commande refusée par Music Compagnon"),
@@ -411,7 +411,7 @@ impl Playlists {
 
         // ── message unique quand Deezer n'est pas utilisable ─────────────────────────────────────────────────────────────
         if !supported {
-            let msg = if !deezer { crate::i18n::ts("Uniquement disponible pour Deezer") } else { crate::i18n::ts("Extension Brave non connectée") };
+            let msg = if !deezer { crate::i18n::ts("Uniquement disponible pour Deezer") } else { crate::i18n::ts("Extension non connectée") };
             g.text_c(PW / 2.0, PH / 2.0 - 4.0, msg, a(MUTED, 1.0));
             return closed;
         }

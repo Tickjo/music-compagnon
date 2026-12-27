@@ -2,7 +2,7 @@
 //! serveur, création / arrivée dans une session, participants). Toute la logique est dans `crate::party` ; ici, seulement l'affichage.
 
 use super::*;
-use crate::config::Platform;
+use crate::config::{Choice, Platform};
 use crate::party::{Happening, Mode, PartyView, Status, error_text};
 
 /// Champs de saisie de la page (ce qui n'est pas encore validé).
@@ -215,16 +215,18 @@ impl GuiApp {
             ui.label(RichText::new(crate::i18n::tr("Ta plateforme musicale")).color(TEXT_DIM));
             ui.horizontal_wrapped(|ui| {
                 // le lecteur de fichiers locaux n'a pas de morceau à partager avec des amis
-                for p in Platform::ALL.into_iter().filter(|p| *p != Platform::Local) {
-                    let on = v.identity.platform == p.id();
-                    let b = egui::Button::new(RichText::new(p.label()).strong().color(if on { Color32::WHITE } else { TEXT_DIM }))
+                let settings = self.mgr.settings();
+                for c in Choice::ALL.into_iter().filter(|c| *c != Choice::Local) {
+                    let p = c.platform();
+                    // Spotify : la version cochée ici (web tant qu'aucune ne l'est) est celle qui est surlignée
+                    let spotify_version = (c == Choice::SpotifyApp) == settings.spotify_official;
+                    let on = v.identity.platform == p.id() && (p != Platform::Spotify || spotify_version);
+                    let b = egui::Button::new(RichText::new(c.label()).strong().color(if on { Color32::WHITE } else { TEXT_DIM }))
                         .fill(if on { accent().gamma_multiply(0.7) } else { Color32::from_black_alpha(60) })
                         .min_size(Vec2::new(100.0, 30.0));
                     if ui.add(b).clicked() && !on {
                         self.mgr.party.set_platform(p);
-                        if !self.mgr.platform_enabled(p) {
-                            self.mgr.set_platform_enabled(p, true);
-                        }
+                        self.mgr.set_choice(c, true);
                     }
                 }
             });

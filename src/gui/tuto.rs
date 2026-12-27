@@ -1,4 +1,4 @@
-//! Onglet « Tuto d'installation » : pas à pas, de l'extension Brave au mod Minecraft (optionnel).
+//! Onglet « Tuto d'installation » : pas à pas, de l'extension au mod Minecraft (optionnel).
 //! Chaque étape affiche en direct si elle est réussie (extension connectée, mod connecté).
 
 use super::{GREEN, GuiApp, TEXT_DIM, accent, card, title};
@@ -32,6 +32,7 @@ fn dim(ui: &mut egui::Ui, text: &str) {
 pub(super) enum TutoPage {
     Extension,
     Link,
+    Spotify,
     Mod,
     Deck,
     Help,
@@ -51,7 +52,11 @@ impl GuiApp {
         ui.add_space(8.0);
         self.flow_banners(ui, view);
         match page {
-            TutoPage::Extension => self.screen_extension(ui),
+            TutoPage::Extension => {
+                self.browser_picker(ui);
+                self.screen_extension(ui);
+            }
+            TutoPage::Spotify => self.screen_spotify(ui),
             TutoPage::Link => self.screen_link(ui, view),
             TutoPage::Mod => self.screen_mod(ui, view),
             TutoPage::Deck => self.screen_deck(ui, view),
@@ -65,6 +70,19 @@ impl GuiApp {
         }
     }
 
+    fn browser_picker(&mut self, ui: &mut egui::Ui) {
+        let current = self.mgr.settings().browser;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(crate::i18n::tr("Ton navigateur :")).color(TEXT_DIM));
+            for (id, name) in crate::config::BROWSERS {
+                if ui.radio(current == id, name).clicked() {
+                    self.mgr.update_overlay(|s| s.browser = id.to_string());
+                }
+            }
+        });
+        ui.add_space(6.0);
+    }
+
     /// Menu : une carte par étape, à ouvrir dans l'ordre que l'on veut.
     fn tuto_menu(&mut self, ui: &mut egui::Ui, view: &View) {
         dim(ui, crate::i18n::ts("Choisis l'étape que tu veux revoir. Les options (mod Minecraft, Stream Deck) sont facultatives."));
@@ -72,6 +90,7 @@ impl GuiApp {
         let entries = [
             (TutoPage::Extension, crate::i18n::ts("Installer l'extension"), crate::i18n::ts("Charger l'extension dans ton navigateur."), None),
             (TutoPage::Link, crate::i18n::ts("Connecter l'extension"), crate::i18n::ts("Relier l'extension à l'appli avec le jeton."), Some(view.status.extensions > 0)),
+            (TutoPage::Spotify, crate::i18n::ts("Spotify appli"), crate::i18n::ts("Relier ton compte Spotify Premium, sans la page web."), Some(self.mgr.spotify.has_account())),
             (TutoPage::Mod, crate::i18n::ts("Mod Minecraft"), crate::i18n::ts("Voir et contrôler la musique en jeu (facultatif)."), Some(self.mod_done(view))),
             (TutoPage::Deck, "Stream Deck", crate::i18n::ts("Touches de contrôle sur ton Stream Deck (facultatif)."), Some(self.deck_done(view))),
             (TutoPage::Help, crate::i18n::ts("Ça ne marche pas ?"), crate::i18n::ts("Les problèmes les plus courants."), None),
@@ -108,6 +127,7 @@ impl GuiApp {
         ui.add_space(8.0);
         if ui.button(crate::i18n::tr("Relancer l'assistant de première installation")).clicked() {
             self.wiz_sub = None;
+            self.wiz_choices = None;
             self.mgr.update_overlay(|s| s.setup_step = 0);
         }
     }

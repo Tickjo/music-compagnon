@@ -1,22 +1,75 @@
 //! Assistant de première installation (plein écran) et onglet « Tuto d'installation » : mêmes écrans.
-//!   Écran 1 : installer l'extension dans le navigateur   Écran 2 : la relier à Music Compagnon
-//!   Écran 3 : options facultatives (mod Minecraft, Stream Deck) → écrans 4 (mod) et 4 bis (Stream Deck), puis retour à l'écran 3
-//!   Écran 5 : terminé.
-//! L'écran atteint est enregistré (`setup_step`) : fermer l'application ne fait pas tout recommencer. Les écrans 4 et 4 bis sont des
-//! sous-écrans de l'écran 3 (non enregistrés).
+//!   0 : mes plateformes et mon navigateur      1 : installer l'extension      2 : la relier à Music Compagnon
+//!   3 : Spotify appli                          4 : options facultatives (mod Minecraft, Stream Deck, sous-écrans)      5 : terminé
+//! Les écrans 1 et 2 n'apparaissent que si une plateforme passe par le navigateur, le 3 que si « Spotify appli » est coché.
+//! L'écran atteint est enregistré (`setup_step`) : fermer l'application ne fait pas tout recommencer.
 
-use super::{GREEN, GREY, GuiApp, RED, TEXT_DIM, accent, card, dot};
-use crate::config::SETUP_DONE;
+use super::{GREEN, GREY, GuiApp, ORANGE, RED, TEXT_DIM, accent, card, dot};
+use crate::config::{BROWSERS, Choice, SETUP_DONE, Settings};
 use crate::extension_pack;
 use crate::state::View;
 use eframe::egui::{self, Align, Color32, Layout, RichText, Vec2};
 
-/// Écrans enregistrés : 0 extension, 1 connexion, 2 options facultatives, 3 terminé (`SETUP_DONE` = assistant fini).
-pub const SCREEN_EXTENSION: u8 = 0;
-pub const SCREEN_LINK: u8 = 1;
-pub const SCREEN_OPTIONS: u8 = 2;
-pub const SCREEN_END: u8 = 3;
+/// Écrans enregistrés (`SETUP_DONE` = assistant fini).
+pub const SCREEN_CHOICES: u8 = 0;
+pub const SCREEN_EXTENSION: u8 = 1;
+pub const SCREEN_LINK: u8 = 2;
+pub const SCREEN_SPOTIFY: u8 = 3;
+pub const SCREEN_OPTIONS: u8 = 4;
+pub const SCREEN_END: u8 = 5;
 pub const LAST_STEP: u8 = SCREEN_END;
+
+/// Les écrans qui concernent ces choix, dans l'ordre.
+pub fn screens(extension: bool, spotify_app: bool) -> Vec<u8> {
+    let mut v = vec![SCREEN_CHOICES];
+    if extension {
+        v.extend([SCREEN_EXTENSION, SCREEN_LINK]);
+    }
+    if spotify_app {
+        v.push(SCREEN_SPOTIFY);
+    }
+    v.extend([SCREEN_OPTIONS, SCREEN_END]);
+    v
+}
+
+fn screens_for(s: &Settings) -> Vec<u8> {
+    screens(Choice::ALL.into_iter().any(|c| c.needs_extension() && c.is_on(s)), Choice::SpotifyApp.is_on(s))
+}
+
+/// Ce qui est coché au premier écran avant « Suivant ».
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Choices {
+    pub platforms: Vec<Choice>,
+    pub browser: String,
+}
+
+impl Choices {
+    /// Première installation : rien n'est coché d'avance. Assistant relancé : ce qui est réglé.
+    fn from_settings(s: &Settings) -> Choices {
+        let platforms = if s.browser.is_empty() { Vec::new() } else { Choice::ALL.into_iter().filter(|c| c.is_on(s)).collect() };
+        Choices { platforms, browser: s.browser.clone() }
+    }
+
+    pub fn needs_browser(&self) -> bool {
+        self.platforms.iter().any(|c| c.needs_extension())
+    }
+
+    pub fn complete(&self) -> bool {
+        !self.platforms.is_empty() && (!self.needs_browser() || !self.browser.is_empty())
+    }
+
+    /// Coche / décoche ; une seule des deux versions de Spotify à la fois.
+    pub fn toggle(&mut self, c: Choice) {
+        if let Some(i) = self.platforms.iter().position(|x| *x == c) {
+            self.platforms.remove(i);
+        } else {
+            if matches!(c, Choice::SpotifyWeb | Choice::SpotifyApp) {
+                self.platforms.retain(|x| x.platform() != c.platform());
+            }
+            self.platforms.push(c);
+        }
+    }
+}
 
 /// Sous-écrans de l'écran des options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +177,10 @@ impl GuiApp {
     pub(super) fn apply_act(&mut self, act: Act) {
         match act {
             Act::Goto(n) => {
+                // quitter le premier écran en avant : les choix sont appliqués
+                if n > SCREEN_CHOICES && self.mgr.settings().setup_step == SCREEN_CHOICES {
+                    self.apply_choices();
+                }
                 self.wiz_sub = None;
                 self.set_setup_step(n.min(LAST_STEP));
             }
@@ -134,6 +191,18 @@ impl GuiApp {
                 self.tab = super::Tab::Dashboard;
             }
         }
+    }
+
+    fn apply_choices(&mut self) {
+        let Some(c) = self.wiz_choices.take().filter(Choices::complete) else { return };
+        // cocher d'abord, décocher ensuite : il reste toujours une plateforme active
+        for p in &c.platforms {
+            self.mgr.set_choice(*p, true);
+        }
+        for p in Choice::ALL.into_iter().filter(|p| !c.platforms.contains(p)) {
+            self.mgr.set_choice(p, false);
+        }
+        self.mgr.update_overlay(|s| s.browser = c.browser.clone());
     }
 
     pub(super) fn wizard(&mut self, ui: &mut egui::Ui, view: &View) {
@@ -147,15 +216,28 @@ impl GuiApp {
                 ui.label(RichText::new(crate::i18n::tr("Configuration de départ.")).color(TEXT_DIM));
             });
         });
-        if step == SCREEN_EXTENSION {
+        if step == SCREEN_CHOICES {
             ui.add_space(8.0);
             self.language_picker(ui);
         }
         ui.add_space(12.0);
         card(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (i, label) in [crate::i18n::ts("Installer l'extension"), crate::i18n::ts("Connecter l'extension"), crate::i18n::ts("Options facultatives"), crate::i18n::ts("Terminé")].iter().enumerate() {
-                    pill(ui, i, label, pill_state(i as u8, step));
+            // au premier écran, les étapes suivent ce qui vient d'être coché
+            let list = match &self.wiz_choices {
+                Some(c) if step == SCREEN_CHOICES && !c.platforms.is_empty() => screens(c.needs_browser(), c.platforms.contains(&Choice::SpotifyApp)),
+                _ => screens_for(&self.mgr.settings()),
+            };
+            ui.horizontal_wrapped(|ui| {
+                for (i, screen) in list.into_iter().enumerate() {
+                    let label = match screen {
+                        SCREEN_CHOICES => crate::i18n::ts("Mes choix"),
+                        SCREEN_EXTENSION => crate::i18n::ts("Installer l'extension"),
+                        SCREEN_LINK => crate::i18n::ts("Connecter l'extension"),
+                        SCREEN_SPOTIFY => crate::i18n::ts("Spotify appli"),
+                        SCREEN_OPTIONS => crate::i18n::ts("Options facultatives"),
+                        _ => crate::i18n::ts("Terminé"),
+                    };
+                    pill(ui, i, label, pill_state(screen, step));
                     ui.add_space(18.0);
                 }
             });
@@ -207,6 +289,10 @@ impl GuiApp {
                 .min_size(Vec2::new(150.0, 36.0))
         };
         let any = self.mod_done(view) || self.deck_done(view);
+        let list = screens_for(&self.mgr.settings());
+        let previous = list.iter().copied().rev().find(|s| *s < step);
+        let following = list.iter().copied().find(|s| *s > step).unwrap_or(SCREEN_END);
+        let chosen = self.wiz_choices.as_ref().is_some_and(Choices::complete);
         ui.horizontal(|ui| match (step, sub) {
             (SCREEN_OPTIONS, Some(_)) => {
                 if super::icons::button(ui, super::icons::Icon::Left, &crate::i18n::tr("Retour"), false).clicked() {
@@ -219,13 +305,23 @@ impl GuiApp {
                 });
             }
             _ => {
-                if step > SCREEN_EXTENSION && super::icons::button(ui, super::icons::Icon::Left, &crate::i18n::tr("Précédent"), false).clicked() {
-                    act = Some(Act::Goto(step - 1));
+                if let Some(back) = previous
+                    && super::icons::button(ui, super::icons::Icon::Left, &crate::i18n::tr("Précédent"), false).clicked()
+                {
+                    act = Some(Act::Goto(back));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| match step {
-                    SCREEN_EXTENSION | SCREEN_LINK => {
+                    SCREEN_CHOICES => {
+                        // les écrans suivants dépendent de ces choix : on va au premier après les avoir appliqués
+                        if ui.add_enabled(chosen, next(ui)).clicked() {
+                            let c = self.wiz_choices.clone().unwrap_or_default();
+                            let after = screens(c.needs_browser(), c.platforms.contains(&Choice::SpotifyApp));
+                            act = Some(Act::Goto(after[1]));
+                        }
+                    }
+                    SCREEN_EXTENSION | SCREEN_LINK | SCREEN_SPOTIFY => {
                         if ui.add(next(ui)).clicked() {
-                            act = Some(Act::Goto(step + 1));
+                            act = Some(Act::Goto(following));
                         }
                     }
                     SCREEN_OPTIONS => {
@@ -249,6 +345,14 @@ impl GuiApp {
     /// Contenu d'un écran.
     pub(super) fn flow_screen(&mut self, ui: &mut egui::Ui, view: &View, step: u8, sub: Option<Sub>) -> Option<Act> {
         match (step, sub) {
+            (SCREEN_CHOICES, _) => {
+                self.screen_choices(ui);
+                None
+            }
+            (SCREEN_SPOTIFY, _) => {
+                self.screen_spotify(ui);
+                None
+            }
             (SCREEN_EXTENSION, _) => {
                 self.screen_extension(ui);
                 None
@@ -277,6 +381,48 @@ impl GuiApp {
         }
     }
 
+    fn screen_choices(&mut self, ui: &mut egui::Ui) {
+        let s = self.mgr.settings();
+        let c = self.wiz_choices.get_or_insert_with(|| Choices::from_settings(&s));
+        card(ui, |ui| {
+            heading(ui, crate::i18n::ts("Quelles plateformes veux-tu utiliser ?"));
+            dim(ui, crate::i18n::ts("Coche-en une ou plusieurs : tu pourras changer à tout moment."));
+            ui.add_space(6.0);
+            for p in Choice::ALL {
+                let hint = match p {
+                    Choice::SpotifyWeb => crate::i18n::ts("open.spotify.com dans ton navigateur (compte gratuit ou Premium)"),
+                    Choice::SpotifyApp => crate::i18n::ts("l'application Spotify de ton PC ou téléphone : compte Spotify Premium obligatoire"),
+                    Choice::Local => crate::i18n::ts("les fichiers audio de ton PC"),
+                    _ => crate::i18n::ts("dans ton navigateur"),
+                };
+                let mut on = c.platforms.contains(&p);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.checkbox(&mut on, RichText::new(p.label()).size(16.0).strong()).changed() {
+                        c.toggle(p);
+                    }
+                    ui.label(RichText::new(hint).color(TEXT_DIM).size(12.5));
+                });
+            }
+        });
+        ui.add_space(8.0);
+        card(ui, |ui| {
+            heading(ui, crate::i18n::ts("Quel navigateur utilises-tu ?"));
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                for (id, name) in BROWSERS {
+                    if ui.radio(c.browser == id, RichText::new(name).size(16.0)).clicked() {
+                        c.browser = id.to_string();
+                    }
+                }
+            });
+            dim(ui, crate::i18n::ts("Firefox et Safari ne sont pas pris en charge."));
+        });
+        if !c.complete() {
+            ui.add_space(6.0);
+            dim(ui, crate::i18n::ts("Coche au moins une plateforme (et ton navigateur) pour continuer."));
+        }
+    }
+
     pub(super) fn screen_extension(&mut self, ui: &mut egui::Ui) {
         let planned = extension_pack::planned_extension_dir(self.mgr.dir());
         let shown = self.wiz_ext_path.clone().unwrap_or(planned);
@@ -299,12 +445,15 @@ impl GuiApp {
                 status_row(ui, true, crate::i18n::ts("Extension téléchargée"), "");
             }
             ui.add_space(8.0);
-            line(ui, crate::i18n::ts("b) Ouvre ton navigateur et entre l'url [navigateur]://extensions pour ajouter l'extension"));
+            let browser = self.mgr.settings().browser;
+            line(ui, crate::i18n::ts("b) Ouvre ton navigateur et entre cette url pour ajouter l'extension"));
             ui.horizontal_wrapped(|ui| {
-                for url in ["brave://extensions", "chrome://extensions", "edge://extensions", "opera://extensions"] {
-                    ui.label(RichText::new(url).monospace().color(accent()));
+                // le seul navigateur choisi ; tous tant qu'il n'est pas indiqué (installations d'avant ce choix)
+                for (id, _) in BROWSERS.iter().filter(|(id, _)| browser.is_empty() || *id == browser) {
+                    let url = format!("{id}://extensions");
+                    ui.label(RichText::new(&url).monospace().color(accent()));
                     if ui.small_button(crate::i18n::tr("Copier")).clicked() {
-                        ui.ctx().copy_text(url.to_string());
+                        ui.ctx().copy_text(url);
                     }
                     ui.add_space(10.0);
                 }
@@ -347,7 +496,60 @@ impl GuiApp {
         });
     }
 
-    /// Écran 3 : deux cases au milieu de l'écran ; celle qui est faite passe au vert.
+    /// « Spotify appli » : relier son compte Spotify, pour suivre et commander l'application Spotify sans la page web.
+    pub(super) fn screen_spotify(&mut self, ui: &mut egui::Ui) {
+        use crate::spotify_api::{LinkStatus, redirect_uri, valid_client_id};
+        let s = self.mgr.settings();
+        let status = self.mgr.spotify.status();
+        let linked = self.mgr.spotify.has_account();
+        let official = crate::config::Choice::SpotifyApp.is_on(&s);
+        card(ui, |ui| {
+            heading(ui, crate::i18n::ts("Spotify appli : relier ton compte"));
+            ui.label(RichText::new(crate::i18n::tr("Il faut un compte Spotify Premium. Music Compagnon lit ce que joue ton application Spotify et peut la commander. Aucun mot de passe n'est vu ni gardé : seul un jeton révocable est enregistré sur ce PC.")).size(12.5).color(ORANGE));
+            ui.add_space(4.0);
+            ui.label(RichText::new(crate::i18n::tr("1. Sur developer.spotify.com/dashboard, crée une application (gratuit) avec cette adresse de retour exacte :")).size(12.5).color(TEXT_DIM));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(redirect_uri()).monospace());
+                if ui.button(crate::i18n::tr("Copier")).clicked() {
+                    ui.ctx().copy_text(redirect_uri());
+                    self.notice = Some((crate::i18n::ts("Adresse de retour copiée.").into(), false));
+                }
+            });
+            ui.label(RichText::new(crate::i18n::tr("2. Colle ici son « Client ID » (32 caractères), puis connecte-toi :")).size(12.5).color(TEXT_DIM));
+            ui.horizontal(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut self.spotify_id_edit).desired_width(300.0).hint_text(crate::i18n::tr("Client ID")));
+                if r.lost_focus() && self.spotify_id_edit.trim() != s.spotify_client_id {
+                    self.mgr.set_spotify_client_id(&self.spotify_id_edit);
+                }
+                let ok = valid_client_id(self.spotify_id_edit.trim());
+                if ui.add_enabled(ok, egui::Button::new(if linked { crate::i18n::ts("Se reconnecter") } else { crate::i18n::ts("Se connecter à Spotify") })).clicked() {
+                    self.mgr.set_spotify_client_id(&self.spotify_id_edit);
+                    self.mgr.spotify_connect();
+                    self.notice = Some((crate::i18n::ts("La page de connexion Spotify s'ouvre dans ton navigateur…").into(), false));
+                }
+                if linked && ui.button(crate::i18n::tr("Se déconnecter")).clicked() {
+                    self.mgr.spotify_disconnect();
+                    self.notice = Some((crate::i18n::ts("Compte Spotify oublié.").into(), false));
+                }
+            });
+            let (color, text) = match status {
+                LinkStatus::Off => (GREY, crate::i18n::ts("Aucun compte relié").to_string()),
+                LinkStatus::Waiting => (ORANGE, crate::i18n::ts("En attente de ta réponse dans le navigateur…").to_string()),
+                LinkStatus::Linked(s) if official && s != "arrêté" => (GREEN, crate::i18n::tr(&format!("Compte relié : {s}"))),
+                LinkStatus::Linked(_) => (GREY, if official { crate::i18n::ts("Compte relié").to_string() } else { crate::i18n::ts("Compte relié, mais non utilisé (interrupteur éteint)").to_string() }),
+                LinkStatus::Failed(e) => (RED, e),
+            };
+            ui.horizontal_wrapped(|ui| {
+                dot(ui, color);
+                ui.label(RichText::new(text).color(TEXT_DIM));
+            });
+            if !official {
+                ui.label(RichText::new(crate::i18n::tr("« Spotify appli » n'est pas coché dans le tableau de bord : coche-le pour l'utiliser.")).size(12.5).color(ORANGE));
+            }
+        });
+    }
+
+    /// Options facultatives : deux cases au milieu de l'écran ; celle qui est faite passe au vert.
     fn screen_options(&mut self, ui: &mut egui::Ui, view: &View) -> Option<Act> {
         let mut act = None;
         let opts = [
@@ -469,13 +671,31 @@ mod tests {
 
     #[test]
     fn screens_are_consistent_with_the_saved_setup_step() {
-        // l'écran « terminé » est le dernier écran enregistré ; l'assistant fini vient après (valeur déjà écrite par les anciennes versions)
+        // l'écran « terminé » est le dernier écran enregistré ; l'assistant fini vient après
         #[allow(clippy::assertions_on_constants)]
         {
             assert!(LAST_STEP < SETUP_DONE);
         }
-        assert_eq!((SCREEN_EXTENSION, SCREEN_LINK, SCREEN_OPTIONS, SCREEN_END), (0, 1, 2, 3));
+        assert_eq!(screens(true, true), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(screens(true, false), [0, 1, 2, 4, 5]);
+        assert_eq!(screens(false, true), [0, 3, 4, 5], "Spotify appli seul : pas d'extension à installer");
+        assert_eq!(screens(false, false), [0, 4, 5], "fichiers locaux seuls");
         assert_eq!((pill_state(0, 1), pill_state(1, 1), pill_state(2, 1)), (2, 1, 0));
         assert_eq!(pill_state(3, 3), 1);
+    }
+
+    #[test]
+    fn first_screen_requires_a_platform_and_a_browser_only_when_needed() {
+        let mut c = Choices::default();
+        assert!(!c.complete());
+        c.toggle(Choice::SpotifyApp);
+        assert!(c.complete() && !c.needs_browser());
+        c.toggle(Choice::SpotifyWeb);
+        assert_eq!(c.platforms, [Choice::SpotifyWeb], "une seule version de Spotify");
+        assert!(!c.complete(), "le navigateur manque");
+        c.browser = "brave".into();
+        assert!(c.complete());
+        c.toggle(Choice::SpotifyWeb);
+        assert!(!c.complete());
     }
 }

@@ -256,6 +256,7 @@ mod tests {
             lyrics: None,
             platform: crate::config::Platform::Deezer,
             active: vec![crate::config::Platform::Deezer],
+            spotify_app: false,
             bridge_error: None,
         };
         let s = snapshot(&v, Some([1, 2, 3]));

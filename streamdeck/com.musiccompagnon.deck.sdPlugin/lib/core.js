@@ -19,7 +19,7 @@ const FEATURES = {
 };
 
 // Plateformes (une seule touche « Plateforme », au choix dans ses options).
-const PLATFORMS = { deezer: 'Deezer', spotify: 'Spotify', youtube: 'YouTube', twitch: 'Twitch' };
+const PLATFORMS = { deezer: 'Deezer', spotify: 'Spotify web', spotify_app: 'Spotify appli', youtube: 'YouTube', twitch: 'Twitch' };
 
 // Options à interrupteur de l'overlay (une seule touche « Option de l'overlay », au choix dans ses options).
 const OVERLAY_OPTIONS = {

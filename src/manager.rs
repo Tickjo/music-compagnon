@@ -1,6 +1,6 @@
 //! Gestionnaire de services : démarre / arrête RÉELLEMENT chaque fonctionnalité selon les interrupteurs.
 //!
-//! - Deezer (communication avec l'extension Brave) : les connexions d'extension sont refusées / fermées si OFF.
+//! - Deezer (communication avec l'extension) : les connexions d'extension sont refusées / fermées si OFF.
 //! - Minecraft : les connexions du mod sont refusées / fermées si OFF.
 //! - Le serveur local (port du bridge) n'est ouvert que si Deezer OU Minecraft est actif.
 //! - Discord : la tâche Rich Presence n'existe que si Discord est actif (OFF = statut vidé, plus aucune tentative de connexion).
@@ -262,8 +262,8 @@ impl Manager {
             m.insert(k.to_string(), serde_json::Value::Bool(v));
         }
         // Plateformes, options et réglages de l'overlay : l'état affiché par les touches du Stream Deck.
-        for p in crate::config::Platform::ALL {
-            m.insert(format!("platform_{}", p.id()), serde_json::Value::Bool(s.platform_allowed(p)));
+        for c in crate::config::Choice::ALL {
+            m.insert(format!("platform_{}", c.id()), serde_json::Value::Bool(c.is_on(&s)));
         }
         for (k, v) in overlay_options(&s.overlay) {
             m.insert(format!("opt_{k}"), serde_json::Value::Bool(v));
@@ -296,9 +296,9 @@ impl Manager {
         }?;
         match str_of("op") {
             "platform" => {
-                let p = crate::config::Platform::ALL.into_iter().find(|p| p.id() == str_of("platform")).ok_or_else(bad)?;
-                let on = value.unwrap_or(!self.platform_enabled(p));
-                if self.set_platform_enabled(p, on) { Ok(()) } else { Err("last_platform".into()) }
+                let c = crate::config::Choice::from_id(str_of("platform")).ok_or_else(bad)?;
+                let on = value.unwrap_or(!c.is_on(&self.settings()));
+                if self.set_choice(c, on) { Ok(()) } else { Err("last_platform".into()) }
             }
             "option" => {
                 let key = str_of("option").to_string();
@@ -486,6 +486,28 @@ impl Manager {
             }
         });
         true
+    }
+
+    /// Coche / décoche un choix de « Plateformes musicales ». Cocher une version de Spotify remplace l'autre. Refusé (`false`) si
+    /// c'était la dernière plateforme active.
+    pub fn set_choice(self: &Arc<Self>, c: crate::config::Choice, on: bool) -> bool {
+        use crate::config::{Choice, Platform};
+        if matches!(c, Choice::SpotifyWeb | Choice::SpotifyApp) {
+            let now = c.is_on(&self.settings());
+            if on {
+                self.update(|s| s.spotify_official = c == Choice::SpotifyApp);
+                return self.set_platform_enabled(Platform::Spotify, true);
+            }
+            if !now {
+                return true; // déjà décoché : l'autre version n'est pas touchée
+            }
+            if !self.set_platform_enabled(Platform::Spotify, false) {
+                return false;
+            }
+            self.update(|s| s.spotify_official = false);
+            return true;
+        }
+        self.set_platform_enabled(c.platform(), on)
     }
 
     /// Une plateforme est-elle activée dans « Fonctionnalités » / le tableau de bord ?

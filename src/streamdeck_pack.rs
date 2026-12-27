@@ -1,4 +1,4 @@
-//! Le plugin Stream Deck est embarqué dans l'exécutable (comme l'extension Brave) : le tuto le copie dans le dossier des
+//! Le plugin Stream Deck est embarqué dans l'exécutable (comme l'extension) : le tuto le copie dans le dossier des
 //! plugins du logiciel Elgato (`%APPDATA%\\Elgato\\StreamDeck\\Plugins\\com.musiccompagnon.deck.sdPlugin`).
 
 use std::path::{Path, PathBuf};

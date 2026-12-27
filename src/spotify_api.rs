@@ -814,7 +814,7 @@ pub fn play_context_body(playlist: &str, track: Option<&str>) -> Option<String> 
 /// Explication d'un refus pour les playlists : les anciens jetons n'ont pas l'autorisation de lire les playlists.
 fn describe_library_failure(status: u16, body: &str) -> String {
     match status {
-        401 | 403 if !body.contains("PREMIUM_REQUIRED") => "Spotify refuse l'accès aux playlists : reconnecte ton compte Spotify dans les Paramètres pour donner l'autorisation".into(),
+        401 | 403 if !body.contains("PREMIUM_REQUIRED") => "Spotify refuse l'accès aux playlists : reconnecte ton compte Spotify (Tuto d'installation → Spotify appli) pour donner l'autorisation".into(),
         404 => "Playlist introuvable".into(),
         _ => describe_failure(status, body),
     }

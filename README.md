@@ -13,7 +13,7 @@ Application Windows qui affiche ta musique partout : **statut Discord**, **overl
 - **Minecraft** : overlay et menu de contrôle dans le jeu, avec les playlists Deezer.
 - **Stream Deck** : touches de lecture, volume, interrupteurs, réglages de l'overlay.
 - **Overlay de stream** : une page web locale (titre, pochette, paroles) à ajouter comme source navigateur dans OBS.
-- **Spotify officiel** (optionnel) : lecture par ton compte Spotify, sans la page web.
+- **Spotify appli** (Premium) : lecture par ton compte Spotify, sans la page web.
 - **Raccourcis clavier globaux** pour presque tout.
 - **Mises à jour automatiques** : une bannière te propose la nouvelle version, un clic suffit.
 
@@ -21,9 +21,11 @@ Application Windows qui affiche ta musique partout : **statut Discord**, **overl
 
 1. Télécharge **`Music-Compagnon-Setup.exe`** sur la page [Releases](https://github.com/Tickjo/music-compagnon/releases/latest) et lance-le : l'installation se fait pour ton compte Windows seulement (aucun droit administrateur), ajoute Music Compagnon au menu Démarrer (raccourci Bureau et lancement avec Windows en option), et il se désinstalle depuis *Paramètres → Applications*. L'application se met ensuite à jour toute seule.
 2. Lance Music Compagnon. Au premier lancement, un assistant te guide pas à pas :
-   1. **Extension du navigateur** : clique sur « Télécharger l'extension », ouvre la page des extensions de ton navigateur (`brave://extensions`, `chrome://extensions`, `edge://extensions`…), active le mode développeur, puis « Charger l'extension non empaquetée » et choisis le dossier.
-   2. **Connexion** : copie ton jeton dans l'application et colle-le une fois dans la fenêtre de l'extension.
-   3. **Options** : mod Minecraft et plugin Stream Deck, si tu en as besoin.
+   1. **Tes choix** : les plateformes que tu utilises (« Spotify web » ou « Spotify appli ») et ton navigateur.
+   2. **Extension du navigateur** : clique sur « Télécharger l'extension », ouvre la page des extensions de ton navigateur (l'assistant affiche l'adresse), active le mode développeur, puis « Charger l'extension non empaquetée » et choisis le dossier.
+   3. **Connexion** : copie ton jeton dans l'application et colle-le une fois dans la fenêtre de l'extension.
+   4. **Spotify appli** (si tu l'as coché) : relie ton compte.
+   5. **Options** : mod Minecraft et plugin Stream Deck, si tu en as besoin.
 3. Ouvre Deezer, Spotify, YouTube ou Twitch dans ce navigateur et lance une musique.
 
 L'assistant reste disponible dans l'onglet **Tuto d'installation**.
@@ -69,9 +71,9 @@ Les paroles synchronisées sont demandées à [LRCLIB](https://lrclib.net) (serv
 
 *Fonctionnalités → Streaming*, active l'interrupteur et copie l'adresse. Dans OBS : Sources → + → Navigateur, colle l'adresse (largeur 520, hauteur 220). Le fond est transparent. Options à ajouter à l'adresse (`?cover=0&lyrics=0`…) : `cover=0` (sans pochette), `lyrics=0` (sans paroles), `bar=0` (sans barre), `accent=0` (sans couleur de pochette), `color=ff8800` (couleur fixe), `size=1.5` (taille), `bg=0.3` (opacité du fond), `align=right`, `always=1` (visible même sans musique). La page n'est accessible que depuis ton PC. L'interrupteur existe aussi dans le Stream Deck et les raccourcis clavier.
 
-### Spotify officiel (optionnel)
+### Spotify appli (Premium)
 
-*Paramètres → Spotify (compte)*. Pour lire Spotify sans la page web (application Spotify sur PC ou téléphone) : crée gratuitement une application sur [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) avec l'adresse de retour affichée dans l'application, colle son Client ID, puis « Se connecter ». Les commandes (pause, suivant, volume) demandent un compte Spotify Premium ; la lecture seule fonctionne sans. Seul un jeton révocable est enregistré (pas de mot de passe). Les playlists restent propres à Deezer.
+Coche « Spotify appli » (assistant ou tableau de bord) à la place de « Spotify web » pour suivre l'application Spotify du PC ou du téléphone. Il faut un compte Spotify Premium. Dans *Tuto d'installation → Spotify appli* : crée gratuitement une application sur [developer.spotify.com/dashboard](https://developer.spotify.com/dashboard) avec l'adresse de retour affichée, colle son Client ID, puis « Se connecter ». Seul un jeton révocable est enregistré (pas de mot de passe). Les playlists restent propres à Deezer.
 
 ### Raccourcis clavier
 

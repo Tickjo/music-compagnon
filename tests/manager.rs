@@ -951,3 +951,27 @@ async fn stream_overlay_reports_a_busy_port_and_refuses_the_extension_port() {
     assert!(e.mgr.bound_port().is_some());
 }
 
+
+/// « Spotify web » et « Spotify appli » : une seule des deux à la fois, visibles séparément par le Stream Deck et les raccourcis.
+#[tokio::test]
+async fn spotify_web_and_spotify_app_are_two_exclusive_choices() {
+    use music_compagnon::config::Choice;
+    let e = env().await;
+    let on = |c: Choice| c.is_on(&e.mgr.settings());
+    assert!(e.mgr.set_choice(Choice::SpotifyApp, true));
+    assert!(on(Choice::SpotifyApp) && !on(Choice::SpotifyWeb) && e.mgr.settings().spotify_official);
+    let state = e.mgr.features_snapshot();
+    assert_eq!((&state["platform_spotify_app"], &state["platform_spotify"]), (&json!(true), &json!(false)));
+    // le Stream Deck : « spotify » désigne la version web, « spotify_app » l'application
+    e.mgr.deck_op(&json!({"op": "platform", "platform": "spotify"})).unwrap();
+    assert!(on(Choice::SpotifyWeb) && !on(Choice::SpotifyApp) && !e.mgr.settings().spotify_official);
+    // décocher la version qui ne l'est pas ne touche pas à l'autre
+    assert!(e.mgr.set_choice(Choice::SpotifyApp, false));
+    assert!(on(Choice::SpotifyWeb));
+    // la dernière plateforme ne se décoche pas
+    for c in [Choice::Deezer, Choice::Youtube, Choice::Twitch, Choice::Local] {
+        e.mgr.set_choice(c, false);
+    }
+    assert!(!e.mgr.set_choice(Choice::SpotifyWeb, false));
+    assert!(on(Choice::SpotifyWeb));
+}

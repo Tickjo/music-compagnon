@@ -103,14 +103,15 @@ pub fn now_playing(v: &View) -> Option<NowPlaying> {
 pub fn status_of(v: &View) -> Status {
     if !v.flags.running {
         Status { text: crate::i18n::ts("Services arrêtés").into(), ok: false }
-    } else if v.status.extensions == 0 {
-        Status { text: crate::i18n::ts("Extension Brave non connectée").into(), ok: false }
+    } else if v.needs_extension() && v.status.extensions == 0 {
+        Status { text: crate::i18n::ts("Extension non connectée").into(), ok: false }
     } else if v.state.is_none() {
         let names: Vec<&str> = v.active.iter().map(|p| p.label()).collect();
         let text = match names.as_slice() {
+            [_, ..] if !v.needs_extension() => crate::i18n::tr(&format!("Lance une musique sur {}", names.join(" / "))),
             [] => crate::i18n::ts("Aucune plateforme activée").to_string(),
-            [one] => crate::i18n::tr(&format!("Ouvre {one} dans Brave")),
-            many => crate::i18n::tr(&format!("Ouvre {} dans Brave", many.join(" ou "))),
+            [one] => crate::i18n::tr(&format!("Ouvre {one} dans ton navigateur")),
+            many => crate::i18n::tr(&format!("Ouvre {} dans ton navigateur", many.join(" ou "))),
         };
         Status { text, ok: false }
     } else {
@@ -661,7 +662,7 @@ mod tests {
     use serde_json::json;
 
     fn view(state: Option<serde_json::Value>, age_ms: u128) -> View {
-        View { flags: Flags::ALL_ON, status: HubStatus::default(), state, state_age_ms: age_ms, lyrics: None, platform: crate::config::Platform::Deezer, active: vec![crate::config::Platform::Deezer], bridge_error: None }
+        View { flags: Flags::ALL_ON, status: HubStatus::default(), state, state_age_ms: age_ms, lyrics: None, platform: crate::config::Platform::Deezer, active: vec![crate::config::Platform::Deezer], spotify_app: false, bridge_error: None }
     }
 
     #[test]
@@ -689,18 +690,18 @@ mod tests {
         v.flags.running = false;
         assert_eq!(status_of(&v).text, "Services arrêtés");
         v.flags.running = true;
-        assert_eq!(status_of(&v).text, "Extension Brave non connectée");
+        assert_eq!(status_of(&v).text, "Extension non connectée");
         v.status.extensions = 1;
-        assert_eq!(status_of(&v).text, "Ouvre Deezer dans Brave");
+        assert_eq!(status_of(&v).text, "Ouvre Deezer dans ton navigateur");
         v.state = Some(json!({"title":"T"}));
         assert!(status_of(&v).ok);
         // Spotify : le texte et l'étiquette de source suivent la plateforme, sans « Deezer » nulle part
         v.state = None;
         v.platform = crate::config::Platform::Spotify;
         v.active = vec![crate::config::Platform::Spotify];
-        assert_eq!(status_of(&v).text, "Ouvre Spotify dans Brave");
+        assert_eq!(status_of(&v).text, "Ouvre Spotify dans ton navigateur");
         v.active = vec![crate::config::Platform::Deezer, crate::config::Platform::Spotify];
-        assert_eq!(status_of(&v).text, "Ouvre Deezer ou Spotify dans Brave", "plusieurs plateformes actives");
+        assert_eq!(status_of(&v).text, "Ouvre Deezer ou Spotify dans ton navigateur", "plusieurs plateformes actives");
         v.state = Some(json!({"provider":"spotify","title":"T","artist":"A","playing":true,"position":1.0,"duration":100.0}));
         assert_eq!(now_playing(&v).unwrap().service, "Spotify");
         v.state = Some(json!({"title":"T","artist":"A","playing":true,"position":1.0,"duration":100.0}));
@@ -799,7 +800,7 @@ mod tests {
         fn frame(&mut self, events: Vec<egui::Event>, cover: bool) -> Frame {
             let size = self.size();
             let tex = cover.then(|| self.ctx.load_texture("t", egui::ColorImage::filled([4, 4], Color32::RED), Default::default()));
-            let status = Status { text: "Extension Brave non connectée".into(), ok: false };
+            let status = Status { text: "Extension non connectée".into(), ok: false };
             let mut acts = vec![];
             self.fx.track(self.np.as_ref(), self.now);
             self.fx.visible.step(1.0, 9.0, true, 0.0);
@@ -1010,7 +1011,7 @@ mod tests {
             let mut h = Harness::new(st);
             h.np = None;
             let f = h.frame(vec![], false);
-            assert!(f.texts.iter().any(|t| t.contains("Extension Brave")), "{st:?} : {:?}", f.texts);
+            assert!(f.texts.iter().any(|t| t.contains("Extension")), "{st:?} : {:?}", f.texts);
             if !matches!(st, OverlayStyle::Compact | OverlayStyle::Minimal) {
                 assert!(has(&f.texts, "Music Compagnon"), "{st:?}");
             }

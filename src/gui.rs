@@ -1,6 +1,6 @@
 //! Interface graphique (egui / eframe). Aucune logique métier ici : elle lit l'état du `Hub` et appelle le `Manager`.
 
-use crate::config::Platform;
+use crate::config::{Choice, Platform};
 use crate::logbuf::LogBuf;
 use crate::manager::{Feature, Manager, StreamStatus};
 use crate::media::MediaStatus;
@@ -129,6 +129,8 @@ pub struct GuiApp {
     hk_seen: bool,
     /// Assistant de première installation : sous-écran ouvert (mod / Stream Deck), dossier de l'extension téléchargée, mod téléchargé.
     wiz_sub: Option<wizard::Sub>,
+    /// Cases du premier écran de l'assistant, avant « Suivant ».
+    wiz_choices: Option<wizard::Choices>,
     wiz_ext_path: Option<std::path::PathBuf>,
     wiz_mod_dl: bool,
     /// Onglet « Tuto d'installation » : mêmes écrans, avancement local.
@@ -216,6 +218,7 @@ impl GuiApp {
             hk_capture: None,
             hk_seen: false,
             wiz_sub: None,
+            wiz_choices: None,
             wiz_ext_path: None,
             wiz_mod_dl: false,
             tuto_page: None,
@@ -368,10 +371,12 @@ struct Chip {
 fn brave_chip(v: &View) -> Chip {
     if !v.flags.deezer_on() {
         off_chip(v)
+    } else if !v.needs_extension() {
+        Chip { color: GREY, label: crate::i18n::ts("Non nécessaire"), detail: crate::i18n::ts("Aucune plateforme cochée ne passe par le navigateur") }
     } else if v.status.extensions > 0 {
-        Chip { color: GREEN, label: crate::i18n::ts("Connecté"), detail: crate::i18n::ts("Extension Brave active") }
+        Chip { color: GREEN, label: crate::i18n::ts("Connecté"), detail: crate::i18n::ts("Extension active") }
     } else {
-        Chip { color: ORANGE, label: crate::i18n::ts("En attente"), detail: crate::i18n::ts("Ouvre Brave avec l'extension installée") }
+        Chip { color: ORANGE, label: crate::i18n::ts("En attente"), detail: crate::i18n::ts("Ouvre ton navigateur avec l'extension installée") }
     }
 }
 
@@ -387,12 +392,18 @@ fn player_chip(v: &View) -> Chip {
     }
     if !v.flags.deezer_on() {
         off_chip(v)
+    } else if v.platform == Platform::Spotify && v.spotify_app {
+        if v.state.is_some() {
+            Chip { color: GREEN, label: crate::i18n::ts("Lecteur détecté"), detail: crate::i18n::ts("Lu depuis ton compte Spotify") }
+        } else {
+            Chip { color: ORANGE, label: crate::i18n::ts("Aucun lecteur"), detail: crate::i18n::ts("Lance une musique dans l'application Spotify") }
+        }
     } else if v.state.is_some() {
         Chip { color: GREEN, label: crate::i18n::ts("Lecteur détecté"), detail: match v.platform { Platform::Deezer => crate::i18n::ts("Deezer Web est ouvert"), Platform::Spotify => crate::i18n::ts("Spotify Web est ouvert"), Platform::Youtube => crate::i18n::ts("YouTube est ouvert"), Platform::Twitch => crate::i18n::ts("Twitch est ouvert"), Platform::Local => crate::i18n::ts("Fichier local") } }
     } else if v.status.extensions > 0 {
-        Chip { color: ORANGE, label: crate::i18n::ts("Aucun lecteur"), detail: match v.platform { Platform::Deezer => crate::i18n::ts("Ouvre deezer.com dans Brave"), Platform::Spotify => crate::i18n::ts("Ouvre open.spotify.com dans Brave"), Platform::Youtube => crate::i18n::ts("Ouvre youtube.com dans Brave"), Platform::Twitch => crate::i18n::ts("Ouvre twitch.tv dans Brave"), Platform::Local => crate::i18n::ts("Fichier local") } }
+        Chip { color: ORANGE, label: crate::i18n::ts("Aucun lecteur"), detail: match v.platform { Platform::Deezer => crate::i18n::ts("Ouvre deezer.com dans ton navigateur"), Platform::Spotify => crate::i18n::ts("Ouvre open.spotify.com dans ton navigateur"), Platform::Youtube => crate::i18n::ts("Ouvre youtube.com dans ton navigateur"), Platform::Twitch => crate::i18n::ts("Ouvre twitch.tv dans ton navigateur"), Platform::Local => crate::i18n::ts("Fichier local") } }
     } else {
-        Chip { color: ORANGE, label: crate::i18n::ts("En attente"), detail: crate::i18n::ts("Pas de communication avec Brave") }
+        Chip { color: ORANGE, label: crate::i18n::ts("En attente"), detail: crate::i18n::ts("Pas de communication avec le navigateur") }
     }
 }
 
@@ -672,8 +683,8 @@ impl GuiApp {
         ui.add_space(6.0);
 
         let chips = [
-            (crate::i18n::ts("Brave (extension)"), brave_chip(view)),
-            (view.platform.label(), player_chip(view)),
+            (crate::i18n::ts("Navigateur (extension)"), brave_chip(view)),
+            (if view.platform == Platform::Spotify { if view.spotify_app { crate::i18n::ts("Spotify appli") } else { "Spotify web" } } else { view.platform.label() }, player_chip(view)),
             ("Discord", discord_chip(view)),
             ("Minecraft", minecraft_chip(view)),
         ];
@@ -712,15 +723,17 @@ impl GuiApp {
             ui.label(RichText::new(crate::i18n::tr("Plateformes musicales")).color(TEXT_DIM));
             let mut refused = false;
             ui.horizontal_wrapped(|ui| {
-                for p in Platform::ALL {
-                    let on = self.mgr.platform_enabled(p);
+                let settings = self.mgr.settings();
+                for c in Choice::ALL {
+                    let p = c.platform();
+                    let on = c.is_on(&settings);
                     let source = on && view.platform == p && view.active.len() > 1;
-                    let label = if source { crate::i18n::tr(&format!("{}  ·  source", p.label())) } else { p.label().to_string() };
+                    let label = if source { crate::i18n::tr(&format!("{}  ·  source", c.label())) } else { c.label().to_string() };
                     let text = RichText::new(label).size(16.0).strong().color(if on { Color32::WHITE } else { TEXT_DIM });
                     let btn = egui::Button::new(text)
                         .fill(if on { accent().gamma_multiply(0.7) } else { Color32::from_black_alpha(60) })
                         .min_size(Vec2::new(110.0, 34.0));
-                    if ui.add(btn).on_hover_text(if on { crate::i18n::ts("Cliquer pour désactiver") } else { crate::i18n::ts("Cliquer pour activer") }).clicked() && !self.mgr.set_platform_enabled(p, !on) {
+                    if ui.add(btn).on_hover_text(if on { crate::i18n::ts("Cliquer pour désactiver") } else { crate::i18n::ts("Cliquer pour activer") }).clicked() && !self.mgr.set_choice(c, !on) {
                         refused = true;
                     }
                 }
@@ -728,13 +741,24 @@ impl GuiApp {
             if refused {
                 ui.label(RichText::new(crate::i18n::tr("Au moins une plateforme doit rester activée.")).size(12.5).color(Color32::from_rgb(0xE8, 0x9A, 0x6A)));
             }
-            let sites: Vec<&str> = view.active.iter().map(|p| p.site()).filter(|s| !s.is_empty()).collect();
+            let settings = self.mgr.settings();
+            if Choice::SpotifyApp.is_on(&settings) && !self.mgr.spotify.has_account() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(crate::i18n::tr("Spotify appli : ton compte n'est pas encore relié.")).size(12.5).color(ORANGE));
+                    if ui.button(crate::i18n::tr("Le configurer")).clicked() {
+                        self.tab = Tab::Tuto;
+                        self.tuto_page = Some(tuto::TutoPage::Spotify);
+                    }
+                });
+            }
+            // les sites à ouvrir dans le navigateur (Spotify appli n'en a pas)
+            let sites: Vec<&str> = Choice::ALL.into_iter().filter(|c| c.needs_extension() && c.is_on(&settings)).map(|c| c.platform().site()).collect();
             if sites.is_empty() {
-                ui.label(RichText::new(crate::i18n::tr("« Fichier local » lit tes fichiers audio avec le lecteur de l'application : ni Brave ni extension n'est nécessaire.")).size(12.5).color(TEXT_DIM));
+                ui.label(RichText::new(crate::i18n::tr("Ni navigateur ni extension ne sont nécessaires avec tes plateformes actuelles.")).size(12.5).color(TEXT_DIM));
             } else {
                 ui.label(
                     RichText::new(crate::i18n::tr(&format!(
-                        "Plusieurs plateformes peuvent être actives ensemble : l'overlay, la barre des tâches, Discord et Minecraft suivent celle qui joue (la dernière lancée). Ouvre {} dans Brave (extension installée). Les changements sont immédiats.",
+                        "Plusieurs plateformes peuvent être actives ensemble : l'overlay, la barre des tâches, Discord et Minecraft suivent celle qui joue (la dernière lancée). Ouvre {} dans ton navigateur (extension installée). Les changements sont immédiats.",
                         sites.join(" / ")
                     )))
                     .size(12.5)
@@ -751,8 +775,10 @@ impl GuiApp {
             ui.label(RichText::new(crate::i18n::tr("Aucune musique détectée")).size(18.0));
             if view.platform == Platform::Local {
                 ui.label(RichText::new(crate::i18n::tr("Lance une playlist de « Fichier local » pour commencer.")).color(TEXT_DIM));
+            } else if view.platform == Platform::Spotify && view.spotify_app {
+                ui.label(RichText::new(crate::i18n::tr("Lance une musique dans l'application Spotify.")).color(TEXT_DIM));
             } else {
-                ui.label(RichText::new(crate::i18n::tr(&format!("Lance une musique sur {} dans Brave.", view.platform.label()))).color(TEXT_DIM));
+                ui.label(RichText::new(crate::i18n::tr(&format!("Lance une musique sur {} dans ton navigateur.", view.platform.label()))).color(TEXT_DIM));
             }
             if view.active.contains(&Platform::Local) {
                 ui.add_space(6.0);
@@ -1165,69 +1191,6 @@ impl GuiApp {
         });
     }
 
-    /// Spotify « officiel » : connexion par compte, sans la page web (pour ceux qui écoutent dans l'application).
-    fn spotify_settings(&mut self, ui: &mut egui::Ui) {
-        use crate::spotify_api::{LinkStatus, redirect_uri, valid_client_id};
-        let s = self.mgr.settings();
-        let status = self.mgr.spotify.status();
-        let linked = self.mgr.spotify.has_account();
-        let mut official = s.spotify_official;
-        card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Spotify (compte)")).size(16.0).strong());
-            ui.label(
-                RichText::new(crate::i18n::tr("Optionnel. Lit ta musique directement depuis ton compte Spotify, sans la page web : pour ceux qui écoutent avec l'application Spotify. Les commandes (pause, suivant, volume…) demandent un compte Premium. Aucun mot de passe n'est vu ni gardé : seul un jeton révocable est enregistré sur ce PC."))
-                    .size(12.5)
-                    .color(TEXT_DIM),
-            );
-            ui.horizontal(|ui| {
-                if toggle(ui, &mut official).changed() {
-                    self.mgr.set_spotify_official(official);
-                }
-                ui.label(crate::i18n::tr("Utiliser mon compte Spotify à la place de la page web"));
-            });
-            ui.add_space(4.0);
-            ui.label(RichText::new(crate::i18n::tr("1. Sur developer.spotify.com/dashboard, crée une application (gratuit) avec cette adresse de retour exacte :")).size(12.5).color(TEXT_DIM));
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(redirect_uri()).monospace());
-                if ui.button(crate::i18n::tr("Copier")).clicked() {
-                    ui.ctx().copy_text(redirect_uri());
-                    self.notice = Some((crate::i18n::ts("Adresse de retour copiée.").into(), false));
-                }
-            });
-            ui.label(RichText::new(crate::i18n::tr("2. Colle ici son « Client ID » (32 caractères), puis connecte-toi :")).size(12.5).color(TEXT_DIM));
-            ui.horizontal(|ui| {
-                let r = ui.add(egui::TextEdit::singleline(&mut self.spotify_id_edit).desired_width(300.0).hint_text(crate::i18n::tr("Client ID")));
-                if r.lost_focus() && self.spotify_id_edit.trim() != s.spotify_client_id {
-                    self.mgr.set_spotify_client_id(&self.spotify_id_edit);
-                }
-                let ok = valid_client_id(self.spotify_id_edit.trim());
-                if ui.add_enabled(ok, egui::Button::new(if linked { crate::i18n::ts("Se reconnecter") } else { crate::i18n::ts("Se connecter à Spotify") })).clicked() {
-                    self.mgr.set_spotify_client_id(&self.spotify_id_edit);
-                    self.mgr.spotify_connect();
-                    self.notice = Some((crate::i18n::ts("La page de connexion Spotify s'ouvre dans ton navigateur…").into(), false));
-                }
-                if linked && ui.button(crate::i18n::tr("Se déconnecter")).clicked() {
-                    self.mgr.spotify_disconnect();
-                    self.notice = Some((crate::i18n::ts("Compte Spotify oublié ; la page web redevient la source de Spotify.").into(), false));
-                }
-            });
-            let (color, text) = match status {
-                LinkStatus::Off => (GREY, crate::i18n::ts("Aucun compte relié").to_string()),
-                LinkStatus::Waiting => (ORANGE, crate::i18n::ts("En attente de ta réponse dans le navigateur…").to_string()),
-                LinkStatus::Linked(s) if official && s != "arrêté" => (GREEN, crate::i18n::tr(&format!("Compte relié : {s}"))),
-                LinkStatus::Linked(_) => (GREY, if official { crate::i18n::ts("Compte relié").to_string() } else { crate::i18n::ts("Compte relié, mais non utilisé (interrupteur éteint)").to_string() }),
-                LinkStatus::Failed(e) => (RED, e),
-            };
-            ui.horizontal_wrapped(|ui| {
-                dot(ui, color);
-                ui.label(RichText::new(text).color(TEXT_DIM));
-            });
-            if official && !s.spotify_enabled {
-                ui.label(RichText::new(crate::i18n::tr("La plateforme Spotify est désactivée dans le tableau de bord : active-la pour l'utiliser.")).size(12.5).color(ORANGE));
-            }
-        });
-    }
-
     /// « Votre avis », « Signaler un bug », « Suggestions » : envoyés directement à l'auteur sur Discord.
     fn feedback_card(&mut self, ui: &mut egui::Ui) {
         use crate::feedback::{self, Kind};
@@ -1339,17 +1302,16 @@ impl GuiApp {
 
         self.startup_settings(ui);
         ui.add_space(8.0);
-        self.spotify_settings(ui);
         ui.add_space(8.0);
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Communication avec Brave et Minecraft")).size(16.0).strong());
-            ui.label(RichText::new(crate::i18n::tr("Serveur local (127.0.0.1 uniquement), utilisé par l'extension Brave et par le mod.")).size(12.5).color(TEXT_DIM));
+            ui.label(RichText::new(crate::i18n::tr("Communication avec le navigateur et Minecraft")).size(16.0).strong());
+            ui.label(RichText::new(crate::i18n::tr("Serveur local (127.0.0.1 uniquement), utilisé par l'extension et par le mod.")).size(12.5).color(TEXT_DIM));
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::tr("Port :"));
                 ui.add(egui::TextEdit::singleline(&mut self.port_edit).desired_width(80.0));
                 if ui.button(crate::i18n::tr("Appliquer")).clicked() {
                     self.notice = Some(match self.port_edit.trim().parse::<u16>().map_err(|_| "port invalide".to_string()).and_then(|p| self.mgr.set_bridge_port(p)) {
-                        Ok(()) => (crate::i18n::ts("Port enregistré. Le mod le relit seul ; l'extension Brave utilise le même port par défaut.").into(), false),
+                        Ok(()) => (crate::i18n::ts("Port enregistré. Le mod le relit seul ; l'extension utilise le même port par défaut.").into(), false),
                         Err(e) => (crate::i18n::tr(&format!("Port : {e}")), true),
                     });
                 }
@@ -1367,7 +1329,7 @@ impl GuiApp {
                 }
                 if ui.button(crate::i18n::tr("Copier")).clicked() {
                     ui.ctx().copy_text(token.clone());
-                    self.notice = Some((crate::i18n::ts("Jeton copié : colle-le dans le popup de l'extension Brave (une seule fois).").into(), false));
+                    self.notice = Some((crate::i18n::ts("Jeton copié : colle-le dans le popup de l'extension (une seule fois).").into(), false));
                 }
                 if ui.button(crate::i18n::tr("Régénérer")).clicked() {
                     self.notice = Some(match self.mgr.regenerate_token() {

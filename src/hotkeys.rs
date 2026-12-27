@@ -153,8 +153,8 @@ pub fn actions() -> Vec<ActionDef> {
     ] {
         add(&format!("feature_{id}"), label, GROUP_SERVICES);
     }
-    for p in crate::config::Platform::ALL {
-        add(&format!("platform_{}", p.id()), p.label(), GROUP_SERVICES);
+    for c in crate::config::Choice::ALL {
+        add(&format!("platform_{}", c.id()), c.label(), GROUP_SERVICES);
     }
     for (k, _) in crate::manager::overlay_options(&crate::config::OverlayConfig::default()) {
         add(&format!("option_{k}"), option_label(k), GROUP_OPTIONS);

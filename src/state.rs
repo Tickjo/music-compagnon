@@ -82,11 +82,24 @@ pub struct View {
     pub platform: Platform,
     /// Plateformes activées (plusieurs possibles).
     pub active: Vec<Platform>,
+    /// Spotify est suivi par le compte (« Spotify appli ») : sa page web n'est pas utilisée.
+    pub spotify_app: bool,
     /// Âge (ms) du dernier état reçu, pour faire avancer la barre de progression entre deux mises à jour.
     pub state_age_ms: u128,
     /// Paroles synchronisées du morceau en cours : (clé du morceau, lignes), si on les a trouvées.
     pub lyrics: Option<(String, std::sync::Arc<crate::lyrics::Lines>)>,
     pub bridge_error: Option<String>,
+}
+
+impl View {
+    /// Au moins une plateforme activée se sert-elle de l'extension du navigateur ?
+    pub fn needs_extension(&self) -> bool {
+        self.active.iter().any(|p| match p {
+            Platform::Local => false,
+            Platform::Spotify => !self.spotify_app,
+            _ => true,
+        })
+    }
 }
 
 /// Interrupteurs pilotables depuis le Stream Deck (mêmes noms que dans « Fonctionnalités »).
@@ -868,6 +881,7 @@ impl Hub {
             state: g.last_state.clone(),
             platform: g.platform,
             active: g.active.clone(),
+            spotify_app: g.spotify_api,
             state_age_ms: g.last_state_at.map(|t| t.elapsed().as_millis()).unwrap_or(0),
             lyrics: g.lyrics.clone(),
             bridge_error: g.bridge_error.clone(),
@@ -957,7 +971,7 @@ impl Hub {
         }
         match Self::route(&g, &mut msg) {
             Ok(()) => {}
-            Err("extension_offline") => return Err(crate::i18n::ts("Brave non connecté")),
+            Err("extension_offline") => return Err(crate::i18n::ts("Navigateur non connecté")),
             Err("unsupported_platform") if msg.get("action").and_then(Value::as_str) == Some("openTrack") => {
                 return Err(crate::i18n::ts("Lancement du titre impossible sur cette plateforme (extension ou compte Spotify requis)"));
             }

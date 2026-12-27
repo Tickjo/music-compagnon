@@ -34,7 +34,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "Music Compagnon\n\n  (sans option)  ouvre l'interface graphique\n  --minimized    démarre masqué dans la zone de notification (Windows)\n  --headless     sans interface (console, Ctrl+C pour quitter)\n  --show-token   affiche le jeton de l'extension Brave\n\nConfiguration : {}",
+            "Music Compagnon\n\n  (sans option)  ouvre l'interface graphique\n  --minimized    démarre masqué dans la zone de notification (Windows)\n  --headless     sans interface (console, Ctrl+C pour quitter)\n  --show-token   affiche le jeton de l'extension\n\nConfiguration : {}",
             dir.display()
         );
         return;

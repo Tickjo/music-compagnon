@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 
 pub const DEFAULT_BRIDGE_PORT: u16 = 47653;
 /// Valeur de `setup_step` quand l'assistant de première installation est terminé.
-pub const SETUP_DONE: u8 = 4;
+pub const SETUP_DONE: u8 = 100;
+/// Navigateurs proposés (identifiants de `Settings::browser`, qui sont aussi le schéma de leur page des extensions) et leur nom.
+pub const BROWSERS: [(&str, &str); 4] = [("brave", "Brave"), ("chrome", "Chrome"), ("edge", "Edge"), ("opera", "Opera")];
 /// Application Discord de l'ancien projet (identifiant public, pas un secret).
 pub const DEFAULT_DISCORD_CLIENT_ID: &str = "1504423968210161734";
 /// Applications Discord (identifiants publics) des autres plateformes : leur NOM est celui qu'affiche Discord (« Écoute Spotify »…).
@@ -50,6 +52,66 @@ pub fn safe_eq(a: &str, b: &str) -> bool {
 pub struct BridgeConfig {
     pub port: u16,
     pub token: String,
+}
+
+/// Ce que l'on coche dans « Plateformes musicales » : les plateformes, avec Spotify en deux versions qui s'excluent (la page web lue
+/// par l'extension, ou l'application Spotify suivie par le compte, qui demande Premium). Les deux sont la même source `Platform::Spotify`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Deezer,
+    SpotifyWeb,
+    SpotifyApp,
+    Youtube,
+    Twitch,
+    Local,
+}
+
+impl Choice {
+    pub const ALL: [Choice; 6] = [Choice::Deezer, Choice::SpotifyWeb, Choice::SpotifyApp, Choice::Youtube, Choice::Twitch, Choice::Local];
+
+    /// Identifiant échangé avec le Stream Deck et les raccourcis (« spotify » désigne la version web, comme avant).
+    pub fn id(self) -> &'static str {
+        match self {
+            Choice::SpotifyApp => "spotify_app",
+            other => other.platform().id(),
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Choice> {
+        Choice::ALL.into_iter().find(|c| c.id() == id)
+    }
+
+    pub fn platform(self) -> Platform {
+        match self {
+            Choice::Deezer => Platform::Deezer,
+            Choice::SpotifyWeb | Choice::SpotifyApp => Platform::Spotify,
+            Choice::Youtube => Platform::Youtube,
+            Choice::Twitch => Platform::Twitch,
+            Choice::Local => Platform::Local,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Choice::SpotifyWeb => "Spotify web",
+            Choice::SpotifyApp => crate::i18n::ts("Spotify appli"),
+            other => other.platform().label(),
+        }
+    }
+
+    /// Se sert-il de l'extension du navigateur ?
+    pub fn needs_extension(self) -> bool {
+        !matches!(self, Choice::SpotifyApp | Choice::Local)
+    }
+
+    pub fn is_on(self, s: &Settings) -> bool {
+        s.platform_allowed(self.platform())
+            && match self {
+                Choice::SpotifyWeb => !s.spotify_official,
+                Choice::SpotifyApp => s.spotify_official,
+                _ => true,
+            }
+    }
 }
 
 /// Plateforme musicale utilisée comme source par TOUTES les intégrations (overlay, barre des tâches, Discord, Minecraft).
@@ -104,7 +166,7 @@ impl Platform {
         }
     }
 
-    /// Site à ouvrir dans Brave.
+    /// Site à ouvrir dans ton navigateur.
     pub fn site(self) -> &'static str {
         match self {
             Platform::Deezer => "deezer.com",
@@ -212,8 +274,10 @@ pub struct Settings {
     pub spotify_official: bool,
     /// Client ID de l'application Spotify créée par l'utilisateur (public, pas un secret).
     pub spotify_client_id: String,
-    /// Assistant de première installation : 0, 1, 2 = étape en cours, 3 = terminé (ou installation déjà existante).
+    /// Assistant de première installation : écran en cours, ou `SETUP_DONE`.
     pub setup_step: u8,
+    /// Navigateur où se trouve l'extension (voir `BROWSERS`) ; vide : pas encore indiqué.
+    pub browser: String,
 }
 
 impl Settings {
@@ -247,6 +311,9 @@ impl Settings {
             if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
                 *id = p.default_discord_id().to_string();
             }
+        }
+        if !BROWSERS.iter().any(|(id, _)| *id == self.browser) {
+            self.browser.clear();
         }
         // Au moins une plateforme active ; la préférée est toujours l'une d'elles.
         if !Platform::ALL.iter().any(|p| self.platform_allowed(*p)) {
@@ -763,6 +830,7 @@ impl Default for Settings {
             spotify_official: false,
             spotify_client_id: String::new(),
             setup_step: 0,
+            browser: String::new(),
         }
     }
 }
@@ -852,8 +920,18 @@ pub fn load_settings(dir: &Path) -> std::io::Result<Settings> {
         s.twitch_enabled = s.platform == Platform::Twitch;
         s = s.sanitized();
     }
+    // Fichier d'avant le choix du navigateur et la distinction « Spotify web » / « Spotify appli ».
+    let before_choices = raw.as_deref().is_some_and(|t| !t.contains("\"browser\""));
+    if before_choices {
+        // assistant terminé (ancienne valeur 4) : il le reste ; en cours de route : il reprend au premier écran
+        s.setup_step = if legacy || s.setup_step >= 4 { SETUP_DONE } else { 0 };
+        // le raccourci « Spotify » de quelqu'un qui écoutait par son compte désigne maintenant « Spotify appli »
+        if s.spotify_official && let Some(combo) = s.hotkeys.remove("platform_spotify") {
+            s.hotkeys.insert("platform_spotify_app".into(), combo);
+        }
+    }
     let stale = raw.as_deref().is_some_and(|t| t.contains("phone") || t.contains("mobile_"));
-    if raw.is_none() || stale || legacy || single_platform {
+    if raw.is_none() || stale || legacy || single_platform || before_choices {
         save_settings(dir, &s)?;
     }
     Ok(s)
@@ -1052,6 +1130,25 @@ mod tests {
             let mode = std::fs::metadata(dir.join("compagnon.json")).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_from_before_the_browser_and_spotify_app_choices_are_migrated() {
+        let dir = std::env::temp_dir().join(format!("mc-cfg-choices-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = |step: u8| format!(r#"{{"setup_step":{step},"deezer_enabled":true,"spotify_enabled":true,"spotify_official":true,"hotkeys":{{"platform_spotify":"Ctrl+Alt+S"}}}}"#);
+        std::fs::write(dir.join("compagnon.json"), old(4)).unwrap();
+        let s = load_settings(&dir).unwrap();
+        assert_eq!(s.setup_step, SETUP_DONE, "assistant déjà terminé : il ne revient pas");
+        assert!(Choice::SpotifyApp.is_on(&s) && !Choice::SpotifyWeb.is_on(&s));
+        assert_eq!(s.hotkeys.get("platform_spotify_app").map(String::as_str), Some("Ctrl+Alt+S"));
+        assert!(!s.hotkeys.contains_key("platform_spotify"));
+        assert_eq!(load_settings(&dir).unwrap().setup_step, SETUP_DONE, "persisté");
+        // assistant interrompu avec une ancienne version : il reprend aux choix
+        std::fs::write(dir.join("compagnon.json"), old(2)).unwrap();
+        assert_eq!(load_settings(&dir).unwrap().setup_step, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
