@@ -50,6 +50,8 @@ pub struct Extras {
     crash_result: Arc<Mutex<Option<Result<(), String>>>>,
     /// « Quoi de neuf » affiché (après une mise à jour) ou demandé depuis Paramètres.
     pub whats_new: bool,
+    /// Versions de retard, quand il y en a assez pour le signaler par une fenêtre (voir `watch_age`).
+    outdated: Arc<Mutex<Option<usize>>>,
     /// Contrôles réseau du diagnostic (None = jamais lancé, Some(None) = en cours).
     /// Historique chargé (rechargé à l'ouverture de l'onglet).
     pub(super) hist: Option<(Vec<crate::history::Entry>, crate::history::Stats)>,
@@ -205,6 +207,53 @@ impl GuiApp {
     /// Entrées à afficher selon la plateforme choisie.
     fn history_view(entries: &[crate::history::Entry], filter: &Option<String>) -> Vec<crate::history::Entry> {
         entries.iter().filter(|e| filter.as_ref().is_none_or(|f| &e.service == f)).cloned().collect()
+    }
+
+    /// Au démarrage (y compris masqué, avec Windows) : si l'application a plus de dix versions de retard, la fenêtre se montre.
+    /// Rien n'est demandé sur Internet quand la recherche des mises à jour est décochée.
+    pub(super) fn watch_age(&self, ctx: &egui::Context) {
+        let (mgr, ctx, slot) = (self.mgr.clone(), ctx.clone(), self.extras.outdated.clone());
+        self.rt.spawn(async move {
+            // le réseau n'est pas toujours prêt juste après l'allumage du PC
+            for wait in [15, 60, 300] {
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                if !mgr.settings().check_updates || !mgr.updater.configured() {
+                    return;
+                }
+                let Some(n) = mgr.updater.releases_behind().await else { continue };
+                if n > crate::update::TOO_FAR_BEHIND {
+                    if let Ok(mut g) = slot.lock() {
+                        *g = Some(n);
+                    }
+                    super::tray::show_main_window(&ctx, mgr.window_handle());
+                }
+                return;
+            }
+        });
+    }
+
+    pub(super) fn outdated_popup(&mut self, ctx: &egui::Context) {
+        let Some(n) = self.extras.outdated.lock().ok().and_then(|g| *g) else { return };
+        let (mut update, mut close) = (false, false);
+        egui::Modal::new(egui::Id::unique("outdated")).show(ctx, |ui| {
+            ui.set_max_width(380.0);
+            ui.label(RichText::new(crate::i18n::tr("Music Compagnon n'est plus à jour")).size(18.0).strong());
+            ui.add_space(6.0);
+            ui.label(crate::i18n::tr(&format!("Ta version a {n} mises à jour de retard. Mets-la à jour pour profiter des corrections et des nouveautés.")));
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                update = ui.button(crate::i18n::tr("Mettre à jour")).clicked();
+                close = ui.button(crate::i18n::tr("Plus tard")).clicked();
+            });
+        });
+        if update {
+            self.mgr.update_now();
+        }
+        if (update || close)
+            && let Ok(mut g) = self.extras.outdated.lock()
+        {
+            *g = None;
+        }
     }
 
     pub(super) fn extra_banners(&mut self, ui: &mut egui::Ui) {

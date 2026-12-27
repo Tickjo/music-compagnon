@@ -204,6 +204,8 @@ pub struct LocalView {
     pub single_files: usize,
     /// Les prochains titres de la file (titre, artiste), dans l'ordre de lecture.
     pub upcoming: Vec<(String, String)>,
+    /// Fichiers de ces prochains titres (pour leurs pochettes), dans le même ordre.
+    pub upcoming_paths: Vec<std::path::PathBuf>,
 }
 
 enum Cmd {
@@ -490,6 +492,7 @@ fn run(rx: Receiver<Cmd>, sh: Arc<Shared>, mut out: Box<dyn Output>) {
             v.queue_len = queue.as_ref().map_or(0, |q| q.len());
             v.queue_number = queue.as_ref().map_or(0, |q| q.number());
             v.upcoming = queue.as_ref().map_or_else(Vec::new, |q| q.upcoming(UPCOMING).into_iter().map(|e| (e.title.clone(), e.artist.clone())).collect());
+            v.upcoming_paths = queue.as_ref().map_or_else(Vec::new, |q| q.upcoming(UPCOMING).into_iter().map(|e| e.path.clone()).collect());
             if let Some(n) = name {
                 v.playlist = n.to_string();
             }

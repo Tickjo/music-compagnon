@@ -881,4 +881,12 @@ pub const EN: &[(&str, &str)] = &[
     ("🎤 Statut du salon : les paroles.", "🎤 Channel status: the lyrics."),
     ("🎵 Statut du salon : le titre et l'artiste.", "🎵 Channel status: title and artist."),
     ("Statut du salon : rien.", "Channel status: nothing."),
+    ("Music Compagnon n'est plus à jour", "Music Compagnon is out of date"),
+    ("Ta version a {} mises à jour de retard. Mets-la à jour pour profiter des corrections et des nouveautés.", "Your version is {} updates behind. Update it to get the fixes and new features."),
+    ("Mettre à jour", "Update"),
+    ("Plus tard", "Later"),
+    ("Confirmer", "Confirm"),
+    ("La musique viendra de ses fichiers : son Music Compagnon doit être ouvert", "The music will come from their files: their Music Compagnon has to be open"),
+    ("Cette personne doit d'abord ouvrir Music Compagnon et se connecter avec Discord", "That person has to open Music Compagnon and sign in with Discord first"),
+    ("Tu as passé l'hôte à quelqu'un d'autre : tu peux toujours commander le bot", "You made someone else the host: you can still control the bot"),
 ];

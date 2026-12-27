@@ -264,6 +264,10 @@ pub(crate) struct Inner {
     server_status: AtomicBool,
     /// Ami : pages reçues des playlists et de la file de l'hôte.
     library_cache: Mutex<HashMap<(browse::Browse, usize), browse::Cached>>,
+    /// Hôte : pochettes annoncées à un ami (identifiant → fichier).
+    shared_art: Mutex<HashMap<String, PathBuf>>,
+    /// Ami : pochettes demandées, et quand.
+    art_asked: Mutex<HashMap<String, Instant>>,
 }
 
 #[derive(Clone)]
@@ -297,6 +301,8 @@ impl GlobalBot {
             upload: Default::default(),
             server_status: AtomicBool::new(false),
             library_cache: Mutex::default(),
+            shared_art: Mutex::default(),
+            art_asked: Mutex::default(),
         });
         if oauth::load(&inner.store).is_some() {
             lock(&inner.view).account = AccountStatus::In(String::new()); // nom connu à la première connexion
@@ -442,6 +448,11 @@ impl GlobalBot {
         self.inner.send(json!({"t": "deny", "user": user}));
     }
 
+    /// Hôte : passe la main à une personne du salon (son application doit être connectée).
+    pub fn transfer_host(&self, user: &str) {
+        self.inner.send(json!({"t": "transfer", "user": user}));
+    }
+
     pub fn refresh_members(&self) {
         self.inner.send(json!({"t": "members"}));
     }
@@ -539,6 +550,7 @@ pub fn describe_error(code: &str, msg: &str) -> String {
         "too_many" | "bad_upload" | "no_track" => "Envoi d'une piste refusé par le serveur".into(),
         "rate_limited" => "Trop de commandes à la suite : un instant".into(),
         "owner_away" => "L'hôte n'est plus connecté".into(),
+        "no_app" => "Cette personne doit d'abord ouvrir Music Compagnon et se connecter avec Discord".into(),
         "replaced" => "Connecté depuis un autre appareil : cette connexion est fermée".into(),
         _ => "Réponse inattendue du serveur du bot".into(),
     }
@@ -554,6 +566,7 @@ pub fn describe_closed(reason: &str) -> Option<&'static str> {
         "kicked" => "Le bot a été retiré du salon vocal",
         "expired" => "Session arrêtée : durée maximale atteinte",
         "denied" => "L'hôte ne t'autorise plus à contrôler le bot",
+        "transferred" => "Tu as passé l'hôte à quelqu'un d'autre : tu peux toujours commander le bot",
         "server_stopping" => "Le serveur du bot redémarre : relance la session dans un instant",
         _ => "Session terminée",
     })

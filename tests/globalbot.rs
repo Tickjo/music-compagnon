@@ -104,7 +104,7 @@ fn user(rig: &Rig, name: &str, id: u64, in_voice: bool) -> User {
 }
 
 impl User {
-    fn add_album(&self, titles: &[&str], secs: u32) {
+    fn add_album(&self, titles: &[&str], secs: u32) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("mc-gb-album-{}-{}-{}", std::process::id(), unique(), titles.join("")));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -112,6 +112,7 @@ impl User {
             write_wav(&dir.join(format!("{t}.wav")), secs);
         }
         self.lib.add_path(dir.to_str().unwrap()).unwrap();
+        dir
     }
 
     async fn online(&self) {
@@ -119,6 +120,18 @@ impl User {
         let what = format!("connexion au serveur (état : {:?})", self.bot.view().link);
         wait(&what, || self.bot.view().link == Link::Online).await;
     }
+}
+
+/// Met une pochette (image ID3 « APIC ») devant le fichier, comme dans un fichier de musique ordinaire.
+fn add_picture(path: &std::path::Path) {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(64, 64, image::Rgb([200, 30, 90])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let body = [b"\0image/png\0\x03\0".as_slice(), png.get_ref()].concat();
+    let frame = [b"APIC".as_slice(), &(body.len() as u32).to_be_bytes(), &[0, 0], &body].concat();
+    let n = frame.len();
+    let size = [(n >> 21) as u8 & 0x7f, (n >> 14) as u8 & 0x7f, (n >> 7) as u8 & 0x7f, n as u8 & 0x7f];
+    let audio = std::fs::read(path).unwrap();
+    std::fs::write(path, [b"ID3\x03\0\0".as_slice(), &size, &frame, &audio].concat()).unwrap();
 }
 
 async fn wait(what: &str, mut cond: impl FnMut() -> bool) {
@@ -248,7 +261,12 @@ async fn an_authorized_friend_browses_the_hosts_playlists_and_queue() {
     let r = rig(|_| {}).await;
     let host = user(&r, "Tickjo", HOST, true);
     let friend = user(&r, "Ami", FRIEND, true);
-    host.add_album(&["a", "b", "c"], 3);
+    let album = host.add_album(&["a", "b", "c"], 3);
+    add_picture(&album.join("b.wav"));
+    // les pochettes de l'hôte sont préparées sur son disque dès l'ajout du dossier
+    let covers = music_compagnon::coverstore::CoverStore::new(&album.join("donnees"));
+    covers.watch(&tokio::runtime::Handle::current(), host.lib.clone(), std::sync::Arc::new(|_, _| Box::pin(async { None })));
+    wait("pochette préparée", || covers.url(&album.join("b.wav")).is_some()).await;
     host.online().await;
     friend.online().await;
     host.bot.start_session(&GUILD.to_string());
@@ -265,9 +283,50 @@ async fn an_authorized_friend_browses_the_hosts_playlists_and_queue() {
     wait("lecture lancée par l'ami", || host.bot.view().now.title == "b").await;
     wait("file vue par l'ami", || friend.bot.browse(Browse::Queue, 0).is_some_and(|p| p.items.iter().map(|x| x.name.as_str()).eq(["b", "c"]))).await;
     assert_eq!(host.bot.queue().len(), 2);
+    // l'ami reçoit la vignette du titre qui en a une, et seulement celle-là
+    let rows = friend.bot.browse(Browse::Queue, 0).unwrap().items;
+    assert!(!rows[0].cover.is_empty() && rows[1].cover.is_empty(), "{rows:?}");
+    let mut url = None;
+    wait("pochette chez l'ami", || {
+        url = friend.bot.friend_cover(&rows[0].cover);
+        url.is_some()
+    })
+    .await;
+    let cover = music_compagnon::cover::fetch(&url.unwrap()).await.unwrap();
+    assert!(cover.rgba[0] > 150 && cover.rgba[1] < 90, "la pochette rose de l'hôte : {:?}", &cover.rgba[..4]);
     tokio::time::sleep(Duration::from_millis(100)).await;
     friend.bot.remote_jump(1);
     wait("saut dans la file", || host.bot.view().now.title == "c").await;
+}
+
+#[tokio::test]
+async fn the_host_role_can_be_handed_over() {
+    let r = rig(|_| {}).await;
+    let host = user(&r, "Tickjo", HOST, true);
+    let friend = user(&r, "Ami", FRIEND, true);
+    host.add_album(&["a", "b"], 3);
+    friend.add_album(&["z"], 3);
+    host.online().await;
+    host.bot.start_session(&GUILD.to_string());
+    wait("session", || host.bot.view().session.is_some()).await;
+    host.bot.play_playlist(0, 0);
+    wait("lecture", || r.discord.playing(GUILD).is_some()).await;
+    // à quelqu'un qui n'a pas l'application ouverte : rien ne change
+    r.discord.set_voice(GUILD, 910_000_000_000_000_009, "SansAppli", Some(CHAN));
+    host.bot.transfer_host("910000000000000009");
+    wait("refus", || host.bot.view().message.is_some_and(|m| m.contains("ouvrir Music Compagnon"))).await;
+    assert!(host.bot.view().session.is_some_and(|s| s.mine));
+    friend.online().await;
+    host.bot.transfer_host(&FRIEND.to_string());
+    wait("nouvel hôte", || friend.bot.view().session.is_some_and(|s| s.mine && s.allowed.iter().any(|p| p.id == HOST.to_string()))).await;
+    wait("ancien hôte devenu ami", || host.bot.view().session.is_some_and(|s| !s.mine && s.owner == "Ami")).await;
+    assert_eq!(host.bot.view().now.state, PlayState::Stopped);
+    wait("musique de l'ancien hôte arrêtée", || r.discord.playing(GUILD).is_none()).await;
+    assert_eq!(r.discord.joined(GUILD), Some(CHAN), "le bot reste dans le salon");
+    friend.bot.play_playlist(0, 0);
+    wait("fichiers du nouvel hôte", || friend.bot.view().now.title == "z" && r.discord.playing(GUILD).is_some()).await;
+    // l'ancien hôte commande toujours
+    wait("file vue par l'ancien hôte", || host.bot.browse(music_compagnon::globalbot::Browse::Queue, 0).is_some_and(|p| p.items.first().is_some_and(|x| x.name == "z"))).await;
 }
 
 #[tokio::test]

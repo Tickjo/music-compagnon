@@ -385,6 +385,13 @@ async fn host_of_friend(sh: &Shared, cx: &Ctx) -> Result<Tx, &'static str> {
 
 /// Un ami demande à voir les playlists ou la file de l'hôte.
 async fn browse(sh: &Shared, cx: &Ctx, msg: &Value) {
+    if msg["kind"] == "art" {
+        let Some(art) = msg["art"].as_str().filter(|a| valid_art_id(a)) else { return err(&cx.tx, "bad_message") };
+        return match host_of_friend(sh, cx).await {
+            Ok(o) => send(&o, &json!({"t": "browse", "from": {"id": cx.id.to_string()}, "kind": "art", "art": art})),
+            Err(code) => err(&cx.tx, code),
+        };
+    }
     let Some(kind) = msg["kind"].as_str().filter(|k| matches!(*k, "lists" | "tracks" | "queue")) else { return err(&cx.tx, "bad_message") };
     let n = |k: &str| msg[k].as_u64().unwrap_or(0).min(100_000);
     match host_of_friend(sh, cx).await {
@@ -400,18 +407,34 @@ fn library_page(sh: &Shared, cx: &Ctx, msg: &Value) {
     let kind = msg["kind"].as_str().filter(|k| matches!(*k, "lists" | "tracks" | "queue")).unwrap_or("");
     let items: Vec<Value> = msg["items"]
         .as_array()
-        .map(|a| a.iter().take(BROWSE_PAGE).map(|x| json!({"n": clean_text(x["n"].as_str().unwrap_or(""), 70), "s": clean_text(x["s"].as_str().unwrap_or(""), 40), "i": n(&x["i"])})).collect())
+        .map(|a| a.iter().take(BROWSE_PAGE).map(|x| json!({"n": clean_text(x["n"].as_str().unwrap_or(""), 70), "s": clean_text(x["s"].as_str().unwrap_or(""), 40), "i": n(&x["i"]), "c": x["c"].as_str().filter(|c| valid_art_id(c)).unwrap_or("")})).collect())
         .unwrap_or_default();
-    let target = {
-        let reg = sh.lock();
-        let Some(s) = reg.sessions.values().find(|s| s.owner == cx.id) else { return };
-        if !s.joined.contains(&to) || !s.allowed.contains_key(&to) {
-            return;
-        }
-        reg.conns.get(&to).map(|m| m.tx.clone())
-    };
-    if let Some(t) = target {
+    if let Some(t) = friend_of_host(sh, cx, to) {
         send(&t, &json!({"t": "library", "kind": kind, "list": n(&msg["list"]), "offset": n(&msg["offset"]), "total": n(&msg["total"]), "items": items}));
+    }
+}
+
+/// La connexion de `to`, s'il est un ami autorisé qui suit la session de cet hôte.
+fn friend_of_host(sh: &Shared, cx: &Ctx, to: u64) -> Option<Tx> {
+    let reg = sh.lock();
+    let s = reg.sessions.values().find(|s| s.owner == cx.id)?;
+    if !s.joined.contains(&to) || !s.allowed.contains_key(&to) {
+        return None;
+    }
+    reg.conns.get(&to).map(|m| m.tx.clone())
+}
+
+/// Vignette d'une pochette envoyée par l'hôte à un ami : identifiant et données (base64) vérifiés.
+fn art_page(sh: &Shared, cx: &Ctx, msg: &Value) {
+    let (Some(to), Some(art), Some(data)) = (
+        parse_id(&msg["to"]),
+        msg["art"].as_str().filter(|a| valid_art_id(a)),
+        msg["d"].as_str().filter(|d| d.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))),
+    ) else {
+        return err(&cx.tx, "bad_message");
+    };
+    if let Some(t) = friend_of_host(sh, cx, to) {
+        send(&t, &json!({"t": "art", "art": art, "d": data}));
     }
 }
 
@@ -625,6 +648,12 @@ async fn owner_cmd(sh: &Shared, cx: &Ctx, t: &str, msg: &Value) {
             };
             send(tx, &members_json(sh, guild, channel, cx.id, &allowed).await);
         }
+        "transfer" => {
+            let Some(target) = parse_id(&msg["user"]) else { return err(tx, "bad_message") };
+            if let Err(code) = transfer_host(sh, guild, cx.id, target).await {
+                err(tx, code);
+            }
+        }
         "allow" | "deny" => {
             let Some(target) = parse_id(&msg["user"]) else { return err(tx, "bad_message") };
             if let Err(code) = set_allowed(sh, guild, cx.id, target, t == "allow").await {
@@ -680,6 +709,63 @@ async fn set_allowed(sh: &Shared, guild: u64, owner: u64, target: u64, allow: bo
         }
     }
     Ok(shown)
+}
+
+/// Passe la main : `target` (dans le salon, avec son application connectée) devient l'hôte, et la musique vient désormais de ses
+/// fichiers. L'ancien hôte reste autorisé à commander. Rend le nom du nouvel hôte.
+async fn transfer_host(sh: &Shared, guild: u64, owner: u64, target: u64) -> Result<String, &'static str> {
+    if target == owner {
+        return Err("bad_message");
+    }
+    let Some(channel) = sh.lock().sessions.get(&guild).map(|s| s.channel) else { return Err("no_session") };
+    let Some(person) = sh.discord.voice_members(guild, channel).await.into_iter().find(|p| p.id == target) else { return Err("not_in_voice") };
+    let name = clean_text(&person.name, 40);
+    let (messages, written) = {
+        let mut reg = sh.lock();
+        let Some(new_tx) = reg.conns.get(&target).map(|m| m.tx.clone()) else { return Err("no_app") };
+        if owned(&reg, target).is_some() {
+            return Err("busy");
+        }
+        let old_tx = reg.conns.get(&owner).map(|m| m.tx.clone());
+        let friends: Vec<(u64, Tx)> = reg.sessions.get(&guild).map_or_else(Vec::new, |s| s.joined.iter().filter(|u| **u != target).filter_map(|u| reg.conns.get(u).map(|m| (*u, m.tx.clone()))).collect());
+        let Some(s) = reg.sessions.get_mut(&guild).filter(|s| s.owner == owner) else { return Err("no_session") };
+        let written = (!s.status.is_empty()).then_some(s.channel);
+        let old_name = std::mem::replace(&mut s.owner_name, name.clone());
+        s.owner = target;
+        s.owner_gone = None;
+        s.allowed.remove(&target);
+        s.joined.remove(&target);
+        s.allowed.insert(owner, old_name);
+        if old_tx.is_some() {
+            s.joined.insert(owner);
+        }
+        // les pistes de l'ancien hôte partent avec lui
+        s.tracks.clear();
+        s.current = None;
+        s.generation += 1;
+        s.paused = false;
+        s.last_state = None;
+        s.status.clear();
+        s.status_at = None;
+        s.last_active = Instant::now();
+        let mut messages = Vec::new();
+        if let Some(t) = old_tx {
+            // « closed » d'abord : même une application plus ancienne abandonne alors sa lecture
+            messages.push((t.clone(), json!({"t": "closed", "guild": guild.to_string(), "reason": "transferred"})));
+            messages.push((t, session_json(s, owner)));
+        }
+        messages.push((new_tx, session_json(s, target)));
+        messages.extend(friends.into_iter().filter(|(u, _)| *u != owner).map(|(u, t)| (t, session_json(s, u))));
+        (messages, written)
+    };
+    sh.discord.stop(guild).await;
+    if let Some(channel) = written {
+        let _ = sh.discord.status(channel, String::new()).await;
+    }
+    for (tx, m) in messages {
+        send(&tx, &m);
+    }
+    Ok(name)
 }
 
 /// Texte d'une réponse Discord dans la langue de la personne.
@@ -750,7 +836,7 @@ async fn answer(sh: &Shared, c: &Command) -> Reply {
     let is_owner = c.user == owner;
     // « ce qui joue » et « la suite » sont ouverts à tous ceux qui écoutent
     let listening = matches!(spec.name, "nowplaying" | "queue");
-    let host_only = matches!(spec.name, "leave" | "allow" | "deny");
+    let host_only = matches!(spec.name, "leave" | "allow" | "deny" | "transfer");
     if !is_owner {
         if host_only {
             return private("Seul l'hôte peut faire ça.", "Only the host can do that.");
@@ -779,6 +865,19 @@ async fn answer(sh: &Shared, c: &Command) -> Reply {
                 Err("not_in_voice") => private("Cette personne doit être dans le salon vocal.", "That person has to be in the voice channel."),
                 Err("too_many") => private("Trop de personnes autorisées.", "Too many people allowed."),
                 Err(_) => private("Impossible (l'hôte a déjà tous les droits).", "Not possible (the host already has every right)."),
+            }
+        }
+        "transfer" => {
+            let Some(target) = c.arg.as_ref().and_then(|a| parse_id(&json!(a))) else { return private("Choisis une personne.", "Pick someone.") };
+            match transfer_host(sh, c.guild, owner, target).await {
+                Ok(name) => {
+                    let n = plain(&name);
+                    public(&format!("👑 **{n}** est maintenant l'hôte : la musique vient de ses fichiers (`/jouer`, `/playlist`)."), &format!("👑 **{n}** is now the host: the music comes from their files (`/play`, `/playlist`)."))
+                }
+                Err("not_in_voice") => private("Cette personne doit être dans le salon vocal.", "That person has to be in the voice channel."),
+                Err("no_app") => private("Cette personne doit d'abord ouvrir Music Compagnon et se connecter avec Discord.", "That person has to open Music Compagnon and sign in with Discord first."),
+                Err("busy") => private("Cette personne utilise déjà le bot sur un autre serveur.", "That person is already using the bot on another server."),
+                Err(_) => private("Impossible (tu es déjà l'hôte).", "Not possible (you are already the host)."),
             }
         }
         _ => {
@@ -855,6 +954,7 @@ async fn handle(sh: &Arc<Shared>, cx: &mut Ctx, msg: &Value, up: &mut Option<Inc
         Some("ctl") => ctl(sh, cx, msg).await,
         Some("browse") => browse(sh, cx, msg).await,
         Some("library") => library_page(sh, cx, msg),
+        Some("art") => art_page(sh, cx, msg),
         Some("drop") if up.as_ref().is_some_and(|i| msg["id"].as_u64() == Some(u64::from(i.id))) => {
             if let Some(i) = up.as_mut() {
                 i.track.close();
@@ -865,7 +965,7 @@ async fn handle(sh: &Arc<Shared>, cx: &mut Ctx, msg: &Value, up: &mut Option<Inc
         Some("track") => announce(sh, cx, msg, up),
         Some("track_end") => track_end(sh, cx, msg, up),
         Some("reply") => app_reply(sh, cx, msg),
-        Some(t @ ("play" | "pause" | "resume" | "volume" | "stop" | "drop" | "leave" | "state" | "status" | "members" | "allow" | "deny")) => owner_cmd(sh, cx, t, msg).await,
+        Some(t @ ("play" | "pause" | "resume" | "volume" | "stop" | "drop" | "leave" | "state" | "status" | "members" | "allow" | "deny" | "transfer")) => owner_cmd(sh, cx, t, msg).await,
         _ => err(&cx.tx, "bad_message"),
     }
 }

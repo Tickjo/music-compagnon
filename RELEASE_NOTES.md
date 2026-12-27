@@ -1,1 +1,1 @@
-Nouvelle installation guidée (plateformes et navigateur), « Spotify web » et « Spotify appli » séparés. Bot Discord : playlists pour les amis autorisés et file d'attente dans le menu.
+Pochettes dans les files d'attente et chez les amis du bot Discord, passage de l'hôte du bot, alerte quand l'application est trop ancienne.

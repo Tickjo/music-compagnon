@@ -14,6 +14,8 @@ pub struct GlobalForm {
     settings_error: Option<String>,
     /// Volume en cours de glissement d'un ami : envoyé seulement au relâchement, pour ne pas saturer le serveur.
     remote_volume: Option<f32>,
+    /// Personne à qui passer l'hôte, en attente de confirmation.
+    transfer_to: Option<String>,
 }
 
 pub(super) fn clock(secs: f64) -> String {
@@ -223,6 +225,17 @@ impl GuiApp {
                             }
                         } else if ui.small_button(crate::i18n::tr("Autoriser")).on_hover_text(crate::i18n::tr("Cette personne pourra mettre en pause, passer, changer le volume")).clicked() {
                             self.mgr.global.allow(&p.id);
+                        }
+                        // un second clic confirme : le geste arrête la musique
+                        let asked = self.extras.global.transfer_to.as_deref() == Some(p.id.as_str());
+                        let label = if asked { crate::i18n::tr("Confirmer") } else { crate::i18n::tr("Passer l'hôte") };
+                        if ui.small_button(label).on_hover_text(crate::i18n::tr("La musique viendra de ses fichiers : son Music Compagnon doit être ouvert")).clicked() {
+                            if asked {
+                                self.mgr.global.transfer_host(&p.id);
+                                self.extras.global.transfer_to = None;
+                            } else {
+                                self.extras.global.transfer_to = Some(p.id.clone());
+                            }
                         }
                     });
                 }

@@ -133,8 +133,27 @@ pub fn register_local(bytes: Vec<u8>) -> String {
     format!("{LOCAL_SCHEME}{id}")
 }
 
+/// Vignettes reçues de l'hôte par un ami (en mémoire seulement, même règle que `mc-local`).
+const FRIEND_SCHEME: &str = "mc-friend://";
+const FRIEND_MAX: usize = 500;
+static FRIEND: std::sync::Mutex<Vec<(String, std::sync::Arc<Vec<u8>>)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn register_friend(id: &str, bytes: Vec<u8>) {
+    let mut g = FRIEND.lock().unwrap_or_else(|e| e.into_inner());
+    g.retain(|(i, _)| i != id);
+    g.push((id.to_string(), std::sync::Arc::new(bytes)));
+    if g.len() > FRIEND_MAX {
+        g.remove(0);
+    }
+}
+
+/// Adresse interne d'une vignette déjà reçue.
+pub fn friend_url(id: &str) -> Option<String> {
+    FRIEND.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(i, _)| i == id).then(|| format!("{FRIEND_SCHEME}{id}"))
+}
+
 pub fn is_local(url: &str) -> bool {
-    url.starts_with(LOCAL_SCHEME) || url.starts_with(CACHE_SCHEME)
+    url.starts_with(LOCAL_SCHEME) || url.starts_with(CACHE_SCHEME) || url.starts_with(FRIEND_SCHEME)
 }
 
 /// Pochettes préparées sur le disque (`crate::coverstore`) : `mc-cache://empreinte`, refusée partout ailleurs comme `mc-local`.
@@ -161,6 +180,9 @@ pub fn cache_read(key: &str) -> Option<Vec<u8>> {
 fn local_get(url: &str) -> Option<std::sync::Arc<Vec<u8>>> {
     if let Some(key) = url.strip_prefix(CACHE_SCHEME) {
         return cache_read(key).map(std::sync::Arc::new);
+    }
+    if let Some(id) = url.strip_prefix(FRIEND_SCHEME) {
+        return FRIEND.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(i, _)| i == id).map(|(_, b)| b.clone());
     }
     let id: u64 = url.strip_prefix(LOCAL_SCHEME)?.parse().ok()?;
     local_store().lock().unwrap_or_else(|e| e.into_inner()).1.iter().find(|(i, _)| *i == id).map(|(_, b)| b.clone())

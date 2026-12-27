@@ -20,6 +20,11 @@ pub const BROWSE_PAGE: usize = 30;
 /// Taille maximale d'une telle page (seul message texte qui peut dépasser `MAX_TEXT`).
 pub const MAX_LIBRARY_TEXT: usize = 16 * 1024;
 
+/// Identifiant d'une pochette montrée à un ami : 16 chiffres hexadécimaux, jamais un chemin.
+pub fn valid_art_id(s: &str) -> bool {
+    s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Propositions de saisie (limite de Discord : 25, de 100 caractères).
 pub const MAX_CHOICES: usize = 25;
 /// Longueur maximale d'une réponse à une commande Discord.
@@ -60,7 +65,7 @@ const fn cmd_with(name: &'static str, fr: &'static str, help_en: &'static str, h
 }
 
 /// Toutes les commandes Discord du bot.
-pub const COMMANDS: [CommandSpec; 22] = [
+pub const COMMANDS: [CommandSpec; 23] = [
     cmd("help", "aide", "List the commands", "Liste des commandes"),
     cmd("join", "rejoindre", "Bring the bot into your voice channel", "Faire venir le bot dans ton salon vocal"),
     cmd("leave", "quitter", "Stop the music and make the bot leave", "Arrêter la musique et faire partir le bot"),
@@ -83,6 +88,7 @@ pub const COMMANDS: [CommandSpec; 22] = [
     cmd_with("status", "statut", "What to show under the channel name", "Ce qui s'affiche sous le nom du salon", Opt::Status, ("mode", "mode")),
     cmd_with("allow", "autoriser", "Let someone use the commands (host only)", "Laisser quelqu'un utiliser les commandes (hôte)", Opt::User, ("user", "personne")),
     cmd_with("deny", "retirer", "Take that right back (host only)", "Retirer ce droit (hôte)", Opt::User, ("user", "personne")),
+    cmd_with("transfer", "transferer", "Make someone else the host (host only)", "Passer l'hôte à quelqu'un d'autre (hôte)", Opt::User, ("user", "personne")),
 ];
 
 /// Identifiant Discord (« snowflake ») : chiffres seulement, non nul, tient dans 64 bits.

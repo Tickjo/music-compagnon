@@ -1,7 +1,8 @@
 //! Assistant de première installation (plein écran) et onglet « Tuto d'installation » : mêmes écrans.
 //!   0 : mes plateformes et mon navigateur      1 : installer l'extension      2 : la relier à Music Compagnon
 //!   3 : Spotify appli                          4 : options facultatives (mod Minecraft, Stream Deck, sous-écrans)      5 : terminé
-//! Les écrans 1 et 2 n'apparaissent que si une plateforme passe par le navigateur, le 3 que si « Spotify appli » est coché.
+//! Les écrans 1 et 2 apparaissent sauf avec les fichiers locaux seuls (« Spotify appli » demande aussi l'extension), le 3 que si
+//! « Spotify appli » est coché.
 //! L'écran atteint est enregistré (`setup_step`) : fermer l'application ne fait pas tout recommencer.
 
 use super::{GREEN, GREY, GuiApp, ORANGE, RED, TEXT_DIM, accent, card, dot};
@@ -32,8 +33,13 @@ pub fn screens(extension: bool, spotify_app: bool) -> Vec<u8> {
     v
 }
 
+/// L'installation demande l'extension pour toute plateforme en ligne, « Spotify appli » comprise.
+fn installs_extension(c: Choice) -> bool {
+    c != Choice::Local
+}
+
 fn screens_for(s: &Settings) -> Vec<u8> {
-    screens(Choice::ALL.into_iter().any(|c| c.needs_extension() && c.is_on(s)), Choice::SpotifyApp.is_on(s))
+    screens(Choice::ALL.into_iter().any(|c| installs_extension(c) && c.is_on(s)), Choice::SpotifyApp.is_on(s))
 }
 
 /// Ce qui est coché au premier écran avant « Suivant ».
@@ -51,7 +57,7 @@ impl Choices {
     }
 
     pub fn needs_browser(&self) -> bool {
-        self.platforms.iter().any(|c| c.needs_extension())
+        self.platforms.iter().any(|c| installs_extension(*c))
     }
 
     pub fn complete(&self) -> bool {
@@ -678,7 +684,6 @@ mod tests {
         }
         assert_eq!(screens(true, true), [0, 1, 2, 3, 4, 5]);
         assert_eq!(screens(true, false), [0, 1, 2, 4, 5]);
-        assert_eq!(screens(false, true), [0, 3, 4, 5], "Spotify appli seul : pas d'extension à installer");
         assert_eq!(screens(false, false), [0, 4, 5], "fichiers locaux seuls");
         assert_eq!((pill_state(0, 1), pill_state(1, 1), pill_state(2, 1)), (2, 1, 0));
         assert_eq!(pill_state(3, 3), 1);
@@ -688,8 +693,11 @@ mod tests {
     fn first_screen_requires_a_platform_and_a_browser_only_when_needed() {
         let mut c = Choices::default();
         assert!(!c.complete());
+        c.toggle(Choice::Local);
+        assert!(c.complete() && !c.needs_browser(), "fichiers locaux seuls : pas d'extension");
+        c.toggle(Choice::Local);
         c.toggle(Choice::SpotifyApp);
-        assert!(c.complete() && !c.needs_browser());
+        assert!(c.needs_browser() && !c.complete(), "Spotify appli seul : l'extension est installée aussi");
         c.toggle(Choice::SpotifyWeb);
         assert_eq!(c.platforms, [Choice::SpotifyWeb], "une seule version de Spotify");
         assert!(!c.complete(), "le navigateur manque");

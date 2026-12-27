@@ -79,6 +79,23 @@ pub fn is_newer(remote: &str, local: &str) -> bool {
     matches!((parse_version(remote), parse_version(local)), (Some(r), Some(l)) if r > l)
 }
 
+/// Au-delà de ce nombre de versions de retard, l'application le signale par une fenêtre au démarrage.
+pub const TOO_FAR_BEHIND: usize = 10;
+
+/// Liste des versions publiées (API GitHub), déduite de l'adresse de l'annonce ; `None` si elle n'est pas sur GitHub.
+fn releases_url(manifest_url: &str) -> Option<String> {
+    let mut parts = manifest_url.strip_prefix("https://github.com/")?.split('/');
+    let (owner, repo) = (parts.next()?, parts.next()?);
+    Some(format!("https://api.github.com/repos/{owner}/{repo}/releases?per_page=50"))
+}
+
+/// Nombre de versions publiées (hors brouillons et préversions) plus récentes que `current`.
+fn count_newer(releases: &serde_json::Value, current: &str) -> usize {
+    releases.as_array().map_or(0, |a| {
+        a.iter().filter(|r| r["draft"] != true && r["prerelease"] != true && r["tag_name"].as_str().is_some_and(|t| is_newer(t, current))).count()
+    })
+}
+
 /// Vérifie la signature de l'annonce avec la clé publique de l'éditeur.
 pub fn verify_manifest(m: &Manifest, key: &[u8; 32]) -> Result<(), String> {
     let key = VerifyingKey::from_bytes(key).map_err(|_| "clé publique invalide".to_string())?;
@@ -288,6 +305,18 @@ impl Updater {
         Ok(m)
     }
 
+    /// Combien de versions ont été publiées depuis celle-ci ; `None` si la liste est injoignable. Sert seulement à prévenir :
+    /// l'installation passe toujours par l'annonce signée.
+    pub async fn releases_behind(&self) -> Option<usize> {
+        let resp = self.http.get(releases_url(&self.url)?).header("Accept", "application/vnd.github+json").send().await.ok()?;
+        if !resp.status().is_success() || resp.content_length().is_some_and(|n| n > 4 * 1024 * 1024) {
+            return None;
+        }
+        let bytes = resp.bytes().await.ok()?;
+        let list: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        Some(count_newer(&list, &self.version))
+    }
+
     /// Télécharge et vérifie la version annoncée, puis la prépare. Réussi → l'appelant appelle `relaunch`, qui la met en place.
     pub async fn install(&self, m: &Manifest) -> Result<PathBuf, String> {
         let exe = self.exe.clone().ok_or("chemin de l'exécutable inconnu")?;
@@ -397,6 +426,17 @@ mod tests {
         let sha = sha256_hex(payload);
         let sig = sk.sign(&signed_message(version, url, &sha));
         Manifest { version: version.into(), url: url.into(), sha256: sha, notes: "n".into(), signature: hex(&sig.to_bytes()) }
+    }
+
+    #[test]
+    fn releases_behind_counts_only_published_newer_versions() {
+        let list = serde_json::json!([
+            {"tag_name": "v1.18.3"}, {"tag_name": "v1.18.2", "prerelease": true}, {"tag_name": "v1.19.0", "draft": true},
+            {"tag_name": "v1.18.1"}, {"tag_name": "v1.18.0"}, {"tag_name": "v1.9.0"}, {"tag_name": "nimporte"}
+        ]);
+        assert_eq!(count_newer(&list, "1.18.0"), 2);
+        assert_eq!(count_newer(&serde_json::json!({"message": "rate limit"}), "1.0.0"), 0);
+        assert_eq!(releases_url(URL_FILE.trim()).as_deref(), Some("https://api.github.com/repos/Tickjo/music-compagnon/releases?per_page=50"));
     }
 
     #[test]

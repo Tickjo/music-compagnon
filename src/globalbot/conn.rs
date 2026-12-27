@@ -96,6 +96,13 @@ fn on_message(i: &Arc<Inner>, v: &Value) {
                 lock(&i.pacer).reset(); // nouveau salon : rien n'y est encore écrit
             }
             let mine = s.mine;
+            // l'hôte a changé : ses playlists et sa file ne sont plus les mêmes
+            if lock(&i.view).session.as_ref().is_some_and(|old| old.mine != mine || old.owner != s.owner) {
+                i.forget_library();
+                let mut view = lock(&i.view);
+                view.remote = None;
+                view.members.clear();
+            }
             let current = v["current"].as_u64().and_then(|c| u32::try_from(c).ok());
             lock(&i.view).session = Some(s);
             i.notify();
@@ -148,9 +155,14 @@ fn on_message(i: &Arc<Inner>, v: &Value) {
         }
         Some("browse") => {
             let n = |k: &str| v[k].as_u64().and_then(|x| usize::try_from(x).ok()).unwrap_or(0);
-            i.on_browse(v["from"]["id"].as_str().unwrap_or(""), v["kind"].as_str().unwrap_or(""), n("list"), n("offset"));
+            let from = v["from"]["id"].as_str().unwrap_or("");
+            match v["kind"].as_str().unwrap_or("") {
+                "art" => i.on_art_request(from, v["art"].as_str().unwrap_or("")),
+                kind => i.on_browse(from, kind, n("list"), n("offset")),
+            }
         }
         Some("library") => i.on_library(v),
+        Some("art") => i.on_art(v),
         Some("state") => {
             lock(&i.view).remote = Some(remote_from(v));
             i.notify();

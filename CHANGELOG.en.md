@@ -1,5 +1,12 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.18.8
+- **Playlists**: covers are shown in the queue (local player and Discord bot).
+- **Discord bot**: an authorised friend sees covers in the playlist menu (the host has to be up to date too).
+- **Discord bot**: the host role can be handed to someone else in the channel ("Make host" button or `/transfer`).
+- **Setup**: the extension is installed even when only "Spotify app" is ticked.
+- **Updates**: a window warns at startup when the app is more than 10 versions behind.
+
 ## 1.18.7
 - **Discord bot**: an authorised friend has the "Playlists" button and can start the host's playlists.
 - **Discord bot**: the voice channel queue is shown in the playlist menu; click a track to jump to it.

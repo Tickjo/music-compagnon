@@ -904,17 +904,17 @@ impl Playlists {
             None => g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, crate::i18n::ts("Choisis une playlist"), a(MUTED, 1.0)),
             Some(LOCAL_QUEUE) => {
                 // le titre en cours, puis les suivants ; un clic sur un titre à venir y saute
-                let mut items: Vec<(String, String)> = Vec::new();
+                let mut items: Vec<(String, String, Option<std::path::PathBuf>)> = Vec::new();
                 let head;
                 if bot {
-                    items = self.mgr.global.queue();
+                    items = self.mgr.global.queue().into_iter().map(|(t, a, p)| (t, a, Some(p))).collect();
                     head = items.len().min(1);
                 } else {
                     if !lv.title.is_empty() {
-                        items.push((lv.title.clone(), lv.artist.clone()));
+                        items.push((lv.title.clone(), lv.artist.clone(), lv.path.clone()));
                     }
                     head = items.len();
-                    items.extend(lv.upcoming.iter().cloned());
+                    items.extend(lv.upcoming.iter().enumerate().map(|(n, (t, a))| (t.clone(), a.clone(), lv.upcoming_paths.get(n).cloned())));
                 }
                 if items.is_empty() {
                     g.text_c(rx + rw / 2.0, (list_top + list_bot) / 2.0 - 4.0, crate::i18n::ts("La file d'attente est vide"), a(MUTED, 1.0));
@@ -926,7 +926,7 @@ impl Playlists {
                     st.tr_scroll = st.tr_scroll.clamp(0.0, items.len().saturating_sub(rows) as f32);
                     let first = st.tr_scroll.floor() as usize;
                     for i in 0..rows {
-                        let Some((title, artist)) = items.get(first + i) else { break };
+                        let Some((title, artist, path)) = items.get(first + i) else { break };
                         let ry = list_top + 2.0 + i as f32 * ROW_TR;
                         let r = hit(ui, &format!("tr{i}"), rx + 2.0, ry, rw - 10.0, ROW_TR - 2.0);
                         let current = first + i < head;
@@ -936,7 +936,10 @@ impl Playlists {
                             g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, Color32::from_white_alpha(0x30));
                         }
                         g.rrect(rx + 5.0, ry + 1.0, 20.0, 20.0, 3.0, a(pal.panel_hi, 1.0));
-                        g.note(rx + 15.0, ry + 11.0, 8.0, a(if current { pal.accent_hi } else { MUTED }, 1.0));
+                        match path.as_ref().and_then(|p| self.mgr.covers.url(p)) {
+                            Some(url) => draw_cover(g, &ctx, &self.covers, Some(&url), rx + 5.0, ry + 1.0, 20.0),
+                            None => g.note(rx + 15.0, ry + 11.0, 8.0, a(if current { pal.accent_hi } else { MUTED }, 1.0)),
+                        }
                         g.text(rx + 30.0, ry + 2.0, &g.fit(title, rw - 44.0), if current { a(pal.accent_hi, 1.0) } else { a(TEXT, 1.0) });
                         g.text(rx + 30.0, ry + 12.0, &g.fit(artist, rw - 44.0), a(MUTED, 1.0));
                         if r.clicked() && !current {
@@ -1120,7 +1123,10 @@ impl Playlists {
                 g.rrect(rx + 2.0, ry, rw - 8.0, ROW_TR - 2.0, 4.0, Color32::from_white_alpha(0x30));
             }
             g.rrect(rx + 5.0, ry + 1.0, 20.0, 20.0, 3.0, a(pal.panel_hi, 1.0));
-            g.note(rx + 15.0, ry + 11.0, 8.0, a(if current { pal.accent_hi } else { MUTED }, 1.0));
+            match item.as_ref().and_then(|t| bot.friend_cover(&t.cover)) {
+                Some(url) => draw_cover(g, ui.ctx(), &self.covers, Some(&url), rx + 5.0, ry + 1.0, 20.0),
+                None => g.note(rx + 15.0, ry + 11.0, 8.0, a(if current { pal.accent_hi } else { MUTED }, 1.0)),
+            }
             let name = item.as_ref().map_or("…", |t| t.name.as_str());
             g.text(rx + 30.0, ry + if queue { 2.0 } else { 7.0 }, &g.fit(name, rw - 44.0), if current { a(pal.accent_hi, 1.0) } else { a(TEXT, 1.0) });
             if queue && let Some(t) = &item {

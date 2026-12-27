@@ -188,7 +188,7 @@ impl GuiApp {
         let s = mgr.settings();
         let b = mgr.bridge_cfg();
         let client_id_edits = [Platform::Spotify, Platform::Youtube, Platform::Twitch, Platform::Local].into_iter().map(|p| (p, s.discord_override(p).to_string())).collect();
-        Self {
+        let app = Self {
             spotify_id_edit: mgr.settings().spotify_client_id,
             mgr,
             logs,
@@ -223,7 +223,9 @@ impl GuiApp {
             wiz_mod_dl: false,
             tuto_page: None,
             tuto_imgs: wizard::TutoImages::load(&cc.egui_ctx),
-        }
+        };
+        app.watch_age(&cc.egui_ctx);
+        app
     }
 }
 
@@ -491,6 +493,7 @@ impl eframe::App for GuiApp {
         let st = self.mgr.settings();
         self.frames += 1;
         self.background(&ctx, st.run_in_background);
+        self.outdated_popup(&ctx);
         let resolved = theme::resolve(&st, self.covers.accent());
         let key = (resolved.0, resolved.1, st.theme_blur);
         if self.theme_key != Some(key) {

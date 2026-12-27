@@ -1,5 +1,12 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.18.8
+- **Playlists** : les pochettes s'affichent dans la file d'attente (lecteur local et bot Discord).
+- **Bot Discord** : un ami autorisé voit les pochettes dans le menu des playlists (l'hôte doit aussi être à jour).
+- **Bot Discord** : on peut passer l'hôte à une autre personne du salon (bouton « Passer l'hôte » ou `/transferer`).
+- **Installation** : l'extension est installée aussi quand seul « Spotify appli » est coché.
+- **Mises à jour** : une fenêtre prévient au démarrage quand l'application a plus de 10 versions de retard.
+
 ## 1.18.7
 - **Bot Discord** : un ami autorisé a le bouton « Playlists » et peut lancer les playlists de l'hôte.
 - **Bot Discord** : la file d'attente du salon est affichée dans le menu des playlists ; un clic sur un titre y saute.

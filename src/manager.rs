@@ -574,6 +574,18 @@ impl Manager {
         });
     }
 
+    /// Recherche l'annonce puis installe la version publiée (bouton de la fenêtre « version trop ancienne »).
+    pub fn update_now(self: &Arc<Self>) {
+        let me = self.clone();
+        self.rt.spawn(async move {
+            if let crate::update::Status::Available(m) = me.updater.check().await
+                && let Err(e) = me.updater.install(&m).await
+            {
+                tracing::warn!("mise à jour : {e}");
+            }
+        });
+    }
+
     /// Recherche immédiate d'une mise à jour.
     pub fn check_update_now(self: &Arc<Self>) {
         let me = self.clone();

@@ -28,6 +28,23 @@ fn key(path: &Path) -> Option<String> {
     Some(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Identifiant court de la pochette préparée d'un fichier, à donner à un ami (il ne révèle rien du chemin).
+pub fn share_id(path: &Path) -> Option<String> {
+    let k = key(path)?;
+    crate::cover::cache_read(&k)?;
+    Some(k[..16].to_string())
+}
+
+/// Vignette JPEG de la pochette d'un fichier, assez petite pour tenir dans un message du bot.
+pub fn thumbnail(path: &Path) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(&cached(path)?).ok()?.thumbnail(40, 40).to_rgb8();
+    [70, 40].into_iter().find_map(|quality| {
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).encode_image(&img).ok()?;
+        (out.len() <= 2600).then_some(out)
+    })
+}
+
 /// Image en cache du fichier, si elle a déjà été préparée.
 pub fn cached(path: &Path) -> Option<Vec<u8>> {
     crate::cover::cache_read(&key(path)?)

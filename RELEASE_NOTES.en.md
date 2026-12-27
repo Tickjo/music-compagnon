@@ -1,1 +1,1 @@
-New guided setup (platforms and browser), separate "Spotify web" and "Spotify app" choices. Discord bot: playlists for authorised friends and the queue in the menu.
+Covers in queues and for Discord bot friends, hand over the bot host, warning when the app is very out of date.
