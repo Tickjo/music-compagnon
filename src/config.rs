@@ -253,6 +253,9 @@ pub struct Settings {
     pub twitch_enabled: bool,
     /// Plateforme « Fichier local » : le lecteur intégré joue les dossiers choisis.
     pub local_enabled: bool,
+    /// Téléphone PhoneBox : publie la musique à Windows (comme le panneau de la barre des tâches) pour qu'il la lise.
+    #[serde(default)]
+    pub phonebox_enabled: bool,
     /// Overlay pour les streams : page web locale utilisable comme source navigateur dans OBS.
     pub stream_enabled: bool,
     /// Port de cette page (127.0.0.1 uniquement).
@@ -823,6 +826,7 @@ impl Default for Settings {
             theme_gradient_dir: GradientDir::Vertical,
             run_in_background: true,
             taskbar_enabled: false,
+            phonebox_enabled: false,
             taskbar: TaskbarConfig::default(),
             youtube_enabled: false,
             twitch_enabled: false,
@@ -1038,7 +1042,7 @@ mod tests {
         assert!(!s.discord_enabled, "l'ancien interrupteur Discord est conservé");
         assert!(s.minecraft_enabled, "les nouveaux ont leur défaut");
         let raw = std::fs::read_to_string(dir.join("compagnon.json")).unwrap();
-        assert!(!raw.contains("phone") && !raw.contains("mobile"), "plus aucune trace du téléphone : {raw}");
+        assert!(!raw.contains("phone_") && !raw.contains("mobile"), "plus aucune trace de l'ancien téléphone : {raw}");
         let mut s2 = s.clone();
         s2.discord_enabled = false;
         s2.launch_with_windows = true;

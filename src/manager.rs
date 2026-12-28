@@ -639,6 +639,10 @@ impl Manager {
         self.reapply();
     }
 
+    pub fn set_phonebox(self: &Arc<Self>, on: bool) {
+        self.update(|s| s.phonebox_enabled = on);
+    }
+
     pub fn set_stream_port(self: &Arc<Self>, port: u16) {
         self.update(|s| s.stream_port = port);
     }
@@ -894,7 +898,7 @@ impl Manager {
 
         // Intégration multimédia du système : le thread/la session n'existent que si la fonctionnalité est active.
         let hwnd = *self.hwnd.relock();
-        let want_media = flags.running && s.taskbar_enabled && (!cfg!(windows) || hwnd.is_some());
+        let want_media = flags.running && (s.taskbar_enabled || s.phonebox_enabled) && (!cfg!(windows) || hwnd.is_some());
         if svc.media.as_ref().is_some_and(|(k, _)| !want_media || *k != hwnd) {
             let (_, h) = svc.media.take().unwrap();
             let _ = tokio::task::spawn_blocking(move || h.stop()).await;

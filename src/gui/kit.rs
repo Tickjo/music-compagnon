@@ -39,6 +39,7 @@ pub mod lc {
     pub const CAST: char = '\u{e066}';
     pub const SERVER: char = '\u{e142}';
     pub const LOGIN: char = '\u{e10d}';
+    pub const PHONE: char = '\u{e163}';
 }
 
 const BOLD: &str = "bold";

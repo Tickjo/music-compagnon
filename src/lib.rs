@@ -23,6 +23,7 @@ pub mod lyrics;
 pub mod media;
 pub mod manager;
 pub mod notify;
+pub mod phonebox;
 pub mod party;
 pub mod report;
 pub mod single;

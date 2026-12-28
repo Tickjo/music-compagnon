@@ -79,6 +79,15 @@ pub enum Tab {
     Log,
 }
 
+/// Où en est l'ajout de la page dans PhoneBox.
+#[derive(Clone, Default, PartialEq)]
+enum PhoneboxState {
+    #[default]
+    Idle,
+    Working,
+    Done(crate::phonebox::Outcome),
+}
+
 /// Formulaire d'envoi d'un retour à l'auteur (voir `feedback`).
 struct FeedbackForm {
     kind: crate::feedback::Kind,
@@ -109,6 +118,7 @@ pub struct GuiApp {
     rt: tokio::runtime::Handle,
     /// Formulaire « avis / bug / suggestion » (None = fermé).
     fb: Option<FeedbackForm>,
+    phonebox: Arc<std::sync::Mutex<PhoneboxState>>,
     /// Rapport de plantage, « Quoi de neuf » et diagnostic (voir `extras`).
     extras: extras::Extras,
     big_lyrics: Arc<bigtext::BigLyrics>,
@@ -206,6 +216,7 @@ impl GuiApp {
             lines_focus: 0,
             rt: rt_handle,
             fb: None,
+            phonebox: Default::default(),
             client_id_edits,
             show_token: false,
             logo,
@@ -775,6 +786,30 @@ impl GuiApp {
             |this, ui| this.taskbar_settings(ui),
         );
         ui.add_space(8.0);
+        kit::section(ui, kit::lc::PHONE, &crate::i18n::tr("Téléphone"));
+        let phone_chip = if !s.phonebox_enabled {
+            Chip { color: GREY, label: crate::i18n::ts("Désactivé"), detail: "" }
+        } else if !view.flags.running {
+            Chip { color: GREY, label: crate::i18n::ts("Services arrêtés"), detail: "" }
+        } else if matches!(self.mgr.media_status(), MediaStatus::Failed(_)) {
+            Chip { color: RED, label: crate::i18n::ts("Erreur touches média (voir Journal)"), detail: "" }
+        } else {
+            Chip { color: GREEN, label: crate::i18n::ts("Activé"), detail: "" }
+        };
+        self.feature_card(
+            ui,
+            "PhoneBox",
+            crate::i18n::ts("Un vieux téléphone Android devient un écran musique : pochette, commandes et paroles."),
+            s.phonebox_enabled,
+            Some(phone_chip),
+            |m, on| m.set_phonebox(on),
+            |this, ui| this.phonebox_settings(ui),
+        );
+        // à l'activation, la page est ajoutée toute seule
+        if !s.phonebox_enabled && self.mgr.settings().phonebox_enabled {
+            self.phonebox_connect(ui.ctx());
+        }
+        ui.add_space(8.0);
         kit::section(ui, kit::lc::CAST, &crate::i18n::tr("Streaming"));
         let stream_chip = match self.mgr.stream_status() {
             StreamStatus::On(_) => Chip { color: GREEN, label: crate::i18n::ts("Page disponible"), detail: "" },
@@ -791,6 +826,47 @@ impl GuiApp {
             |m, on| m.set_feature(Feature::Stream, on),
             |this, ui| this.stream_settings(ui),
         );
+    }
+
+    /// Ajoute la page « Music Compagnon » dans PhoneBox, sans bloquer l'interface.
+    fn phonebox_connect(&mut self, ctx: &egui::Context) {
+        let result = self.phonebox.clone();
+        if let Ok(mut r) = result.lock() {
+            *r = PhoneboxState::Working;
+        }
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let outcome = crate::phonebox::connect(crate::phonebox::DEFAULT_URL).await;
+            if let Ok(mut r) = result.lock() {
+                *r = PhoneboxState::Done(outcome);
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    fn phonebox_settings(&mut self, ui: &mut egui::Ui) {
+        use crate::phonebox::Outcome;
+        let state = self.phonebox.lock().map(|s| s.clone()).unwrap_or_default();
+        let message = match &state {
+            PhoneboxState::Idle => None,
+            PhoneboxState::Working => Some((crate::i18n::tr("Connexion à PhoneBox…"), TEXT_DIM)),
+            PhoneboxState::Done(Outcome::Added) => Some((crate::i18n::tr("C'est fait : sur le téléphone, glisse jusqu'à la page « Music Compagnon »."), GREEN)),
+            PhoneboxState::Done(Outcome::AlreadyThere) => Some((crate::i18n::tr("La page « Music Compagnon » est déjà sur le téléphone."), GREEN)),
+            PhoneboxState::Done(Outcome::NotRunning) => Some((crate::i18n::tr("PhoneBox ne répond pas. Installe-le et lance-le sur ce PC, puis réessaie."), ORANGE)),
+            PhoneboxState::Done(Outcome::Failed(why)) => Some((crate::i18n::tr(&format!("PhoneBox : {why}")), RED)),
+        };
+        if let Some((text, color)) = message {
+            ui.label(RichText::new(text).color(color));
+        }
+        ui.horizontal(|ui| {
+            let busy = state == PhoneboxState::Working;
+            if ui.add_enabled(!busy, egui::Button::new(crate::i18n::tr("Ajouter la page sur le téléphone"))).clicked() {
+                self.phonebox_connect(ui.ctx());
+            }
+            if ui.button(crate::i18n::tr("Télécharger PhoneBox")).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(crate::phonebox::DOWNLOAD_URL));
+            }
+        });
     }
 
     /// Adresse à copier dans OBS, port et options d'affichage de la page.
