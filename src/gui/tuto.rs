@@ -7,8 +7,8 @@ use eframe::egui::{self, Color32, RichText};
 
 fn step_head(ui: &mut egui::Ui, n: &str, text: &str, done: Option<bool>) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(n).size(18.0).strong().color(accent()));
-        ui.label(RichText::new(text).size(17.0).strong().color(Color32::WHITE));
+        ui.label(RichText::new(n).font(super::kit::bold(18.0)).color(accent()));
+        ui.label(RichText::new(text).font(super::kit::bold(17.0)).color(Color32::WHITE));
         match done {
             Some(true) => super::icons::label(ui, super::icons::Icon::Check, RichText::new(crate::i18n::tr("fait")).strong(), GREEN),
             Some(false) => {
@@ -99,7 +99,7 @@ impl GuiApp {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.label(RichText::new(name).size(16.0).strong().color(Color32::WHITE));
+                            ui.label(RichText::new(name).font(super::kit::bold(16.0)).color(Color32::WHITE));
                             if !desc.is_empty() {
                                 ui.label(RichText::new(desc).size(13.0).color(TEXT_DIM));
                             }

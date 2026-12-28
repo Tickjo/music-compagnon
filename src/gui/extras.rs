@@ -1,5 +1,6 @@
 //! Bandeaux et cartes ajoutés autour de l'interface : rapport de plantage et « Quoi de neuf ».
 
+use super::kit::{self, lc};
 use super::*;
 use crate::update::CURRENT_VERSION;
 use std::sync::Mutex;
@@ -120,7 +121,7 @@ impl GuiApp {
         }
         let (plays, secs) = (stats.plays, stats.seconds);
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr(&format!("{plays} morceaux écoutés · environ {} h {:02} min", secs / 3600, secs % 3600 / 60))).size(16.0).strong());
+            ui.label(RichText::new(crate::i18n::tr(&format!("{plays} morceaux écoutés · environ {} h {:02} min", secs / 3600, secs % 3600 / 60))).font(super::kit::bold(16.0)).strong());
             ui.add_space(4.0);
             ui.label(RichText::new(crate::i18n::tr("Morceaux les plus écoutés")).strong());
             for (i, (t, a, n)) in stats.top_tracks.iter().enumerate() {
@@ -185,7 +186,7 @@ impl GuiApp {
         for (version, items) in changelog() {
             card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(crate::i18n::tr(&format!("Version {version}"))).size(16.0).strong());
+                    ui.label(RichText::new(crate::i18n::tr(&format!("Version {version}"))).font(super::kit::bold(16.0)).strong());
                     if version == CURRENT_VERSION {
                         ui.label(RichText::new(crate::i18n::tr("installée")).color(GREEN));
                     }
@@ -232,7 +233,7 @@ impl GuiApp {
         let (mut update, mut close) = (false, false);
         egui::Modal::new(egui::Id::unique("outdated")).show(ctx, |ui| {
             ui.set_max_width(380.0);
-            ui.label(RichText::new(crate::i18n::tr("Music Compagnon n'est plus à jour")).size(18.0).strong());
+            ui.label(RichText::new(crate::i18n::tr("Music Compagnon n'est plus à jour")).font(super::kit::bold(18.0)).strong());
             ui.add_space(6.0);
             ui.label(crate::i18n::tr(&format!("Ta version a {n} mises à jour de retard. Mets-la à jour pour profiter des corrections et des nouveautés.")));
             ui.add_space(10.0);
@@ -345,43 +346,37 @@ impl GuiApp {
         let Some((key, _)) = crate::lyrics::track_key(st) else { return };
         let info = self.mgr.lyrics_store.info(&key);
         ui.horizontal(|ui| {
-            match info {
-                Some((n, cur)) => {
-                    ui.label(RichText::new(if n > 1 { crate::i18n::tr(&format!("Paroles : version {}/{n}", cur + 1)) } else { "Paroles trouvées".to_string() }).color(TEXT_DIM));
-                    if n > 1 {
-                        // Menu des versions trouvées (originale, romaji, etc.) ; le choix est mémorisé pour ce morceau.
-                        let previews = self.mgr.lyrics_store.previews(&key);
-                        ui.menu_button(crate::i18n::tr("Autre version"), |ui| {
-                            for (i, label) in previews.iter().enumerate() {
-                                if ui.selectable_label(i == cur, label.replace(" lignes", &format!(" {}", crate::i18n::tr("lignes")))).clicked() {
-                                    self.mgr.lyrics_store.select(&key, i);
-                                    ui.close();
-                                }
-                            }
-                        })
-                        .response
-                        .on_hover_text(crate::i18n::tr("Choisis la version des paroles (originale, romaji…) ; ton choix est mémorisé pour ce morceau."));
-                    }
-                }
-                None => {
-                    ui.label(RichText::new(crate::i18n::tr("Paroles : aucune trouvée")).color(TEXT_DIM));
-                }
-            }
-            if info.is_some() {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let small = |ui: &mut egui::Ui, icon: char, tip: &str| kit::icon_button(ui, icon, 16.0, 30.0, TEXT_DIM, None, tip).clicked();
+            if let Some((n, cur)) = info {
                 // Réglage fin quand la version trouvée n'est pas calée sur le morceau (live, remaster…) ; mémorisé pour ce morceau.
                 let off = self.mgr.lyrics_store.offset(&key);
-                if ui.small_button("−").on_hover_text(crate::i18n::tr("Paroles plus tôt (0,10 s par clic)")).clicked() {
+                if small(ui, lc::MINUS, &crate::i18n::tr("Paroles plus tôt (0,10 s par clic)")) {
                     self.mgr.lyrics_store.set_offset(&key, off - 0.10);
                 }
                 let shown = if off == 0.0 { crate::i18n::tr("Calage") } else { format!("{off:+.2} s") };
-                if ui.add(egui::Label::new(RichText::new(shown).color(TEXT_DIM)).sense(egui::Sense::click())).on_hover_text(crate::i18n::tr("Calage des paroles sur la musique, mémorisé pour ce morceau. Clique pour remettre à zéro.")).clicked() {
+                if ui.add(egui::Label::new(RichText::new(shown).size(12.0).color(TEXT_DIM)).sense(egui::Sense::click())).on_hover_text(crate::i18n::tr("Calage des paroles sur la musique, mémorisé pour ce morceau. Clique pour remettre à zéro.")).clicked() {
                     self.mgr.lyrics_store.set_offset(&key, 0.0);
                 }
-                if ui.small_button("+").on_hover_text(crate::i18n::tr("Paroles plus tard (0,10 s par clic)")).clicked() {
+                if small(ui, lc::PLUS, &crate::i18n::tr("Paroles plus tard (0,10 s par clic)")) {
                     self.mgr.lyrics_store.set_offset(&key, off + 0.10);
                 }
+                if n > 1 {
+                    // Menu des versions trouvées (originale, romaji, etc.) ; le choix est mémorisé pour ce morceau.
+                    let previews = self.mgr.lyrics_store.previews(&key);
+                    ui.menu_button(RichText::new(crate::i18n::tr(&format!("Paroles : version {}/{n}", cur + 1))).size(12.0), |ui| {
+                        for (i, label) in previews.iter().enumerate() {
+                            if ui.selectable_label(i == cur, label.replace(" lignes", &format!(" {}", crate::i18n::tr("lignes")))).clicked() {
+                                self.mgr.lyrics_store.select(&key, i);
+                                ui.close();
+                            }
+                        }
+                    })
+                    .response
+                    .on_hover_text(crate::i18n::tr("Choisis la version des paroles (originale, romaji…) ; ton choix est mémorisé pour ce morceau."));
+                }
             }
-            if ui.button(crate::i18n::tr("Paroles en grand")).clicked() {
+            if small(ui, lc::EXPAND, &crate::i18n::tr("Paroles en grand")) {
                 self.big_lyrics.open(ui.ctx());
             }
         });

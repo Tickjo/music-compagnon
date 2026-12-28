@@ -60,20 +60,19 @@ impl GuiApp {
     pub(super) fn party_dashboard_card(&mut self, ui: &mut egui::Ui) {
         let v = self.mgr.party.view();
         card(ui, |ui| {
-            let btn = egui::Button::new(RichText::new(crate::i18n::tr("Écouter avec des amis")).size(16.0).strong().color(Color32::WHITE))
-                .fill(accent().gamma_multiply(0.7))
-                .min_size(Vec2::new(ui.available_width(), 38.0));
-            if ui.add(btn).on_hover_text(crate::i18n::tr("Crée une session ou rejoins celle d'un ami avec un code : vous écoutez la même chose, en même temps.")).clicked() {
-                self.tab = Tab::Party;
-            }
-            ui.add_space(8.0);
             let (color, label) = status_chip(&v.status);
-            ui.horizontal_wrapped(|ui| {
+            ui.horizontal(|ui| {
+                super::kit::section(ui, super::kit::lc::USERS, &crate::i18n::tr("Écouter avec des amis"));
                 dot(ui, color);
-                ui.label(RichText::new(label).strong());
+                ui.label(RichText::new(label).color(TEXT_DIM));
                 if let Some(code) = &v.code {
                     ui.label(RichText::new(crate::i18n::tr(&format!("Code : {}", mc_relay::proto::format_code(code)))).monospace().color(accent()));
                 }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button(crate::i18n::tr("Ouvrir")).on_hover_text(crate::i18n::tr("Crée une session ou rejoins celle d'un ami avec un code : vous écoutez la même chose, en même temps.")).clicked() {
+                        self.tab = Tab::Party;
+                    }
+                });
             });
             if let Status::Failed(e) = &v.status {
                 ui.label(RichText::new(crate::i18n::tr(error_text(e))).size(12.5).color(Color32::from_rgb(0xE8, 0x9A, 0x6A)));
@@ -174,26 +173,18 @@ impl GuiApp {
 
     /// Page dédiée.
     pub(super) fn party_tab(&mut self, ui: &mut egui::Ui) {
-        if super::icons::button(ui, super::icons::Icon::Left, &crate::i18n::tr("Retour"), false).clicked() {
-            self.tab = Tab::Dashboard;
-        }
-        ui.add_space(6.0);
         title(ui, crate::i18n::ts("Écouter avec des amis"));
-        ui.label(RichText::new(crate::i18n::tr("Crée une session et partage le code, ou rejoins celle d'un ami : l'hôte lance, les autres suivent (titre, pause / lecture, position).")).color(TEXT_DIM));
-        ui.add_space(8.0);
         let v = self.mgr.party.view();
         let idle = !v.active();
 
         // 1. Pseudonyme (demandé au premier usage, ensuite conservé)
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Ton pseudonyme")).color(TEXT_DIM));
+            super::kit::section(ui, super::kit::lc::USERS, &crate::i18n::tr("Ton pseudonyme"));
             let first = v.identity.name.is_empty();
-            if first {
-                ui.label(RichText::new(crate::i18n::tr("Premier usage : choisis le pseudonyme que les autres verront. Il sera conservé pour tes prochaines sessions.")).size(12.5));
-            }
             let name = self.extras.party.name.get_or_insert_with(|| v.identity.name.clone());
             ui.horizontal(|ui| {
                 let resp = ui.add_enabled(idle, egui::TextEdit::singleline(name).hint_text(crate::i18n::tr("2 à 24 caractères")).desired_width(220.0).char_limit(40));
+                let resp = resp.on_hover_text(crate::i18n::tr("Premier usage : choisis le pseudonyme que les autres verront. Il sera conservé pour tes prochaines sessions."));
                 let submit = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if (ui.add_enabled(idle, egui::Button::new(crate::i18n::tr(if first { "Valider" } else { "Enregistrer" }))).clicked() || submit) && idle {
                     self.extras.party.form_error = self.mgr.party.set_name(name).err();
@@ -210,7 +201,7 @@ impl GuiApp {
 
         // 2. Plateforme
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Ta plateforme musicale")).color(TEXT_DIM));
+            super::kit::section(ui, super::kit::lc::MUSIC, &crate::i18n::tr("Ta plateforme musicale"));
             ui.horizontal_wrapped(|ui| {
                 // le lecteur de fichiers locaux n'a pas de morceau à partager avec des amis
                 let settings = self.mgr.settings();
@@ -233,10 +224,11 @@ impl GuiApp {
 
         // 3. Serveur relais
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Serveur relais")).color(TEXT_DIM));
+            super::kit::section(ui, super::kit::lc::SERVER, &crate::i18n::tr("Serveur relais"));
             let relay = self.extras.party.relay.get_or_insert_with(|| v.identity.relay.clone());
             ui.horizontal(|ui| {
-                ui.add_enabled(idle, egui::TextEdit::singleline(relay).hint_text("wss://mon-relais.onrender.com").desired_width(300.0).char_limit(200));
+                ui.add_enabled(idle, egui::TextEdit::singleline(relay).hint_text("wss://mon-relais.onrender.com").desired_width(300.0).char_limit(200))
+                    .on_hover_text(crate::i18n::tr("Seuls ton pseudonyme, ta plateforme et ce que tu écoutes transitent par le relais ; rien n'est conservé après la session."));
                 if ui.add_enabled(idle, egui::Button::new(crate::i18n::tr("Enregistrer"))).clicked() {
                     self.extras.party.form_error = self.mgr.party.set_relay(relay).err();
                     if self.extras.party.form_error.is_none() {
@@ -252,16 +244,14 @@ impl GuiApp {
                 None if v.identity.relay.is_empty() => {
                     ui.label(RichText::new(crate::i18n::tr("Aucun serveur renseigné : héberge le relais fourni (dossier « relay » du projet, guide DEPLOY.md) puis colle son adresse ici. Tous les amis doivent utiliser la même adresse.")).size(12.5).color(ORANGE));
                 }
-                None => {
-                    ui.label(RichText::new(crate::i18n::tr("Seuls ton pseudonyme, ta plateforme et ce que tu écoutes transitent par le relais ; rien n'est conservé après la session.")).size(12.5).color(TEXT_DIM));
-                }
+                None => {}
             }
         });
         ui.add_space(6.0);
 
         // 4. Session
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Session")).color(TEXT_DIM));
+            super::kit::section(ui, super::kit::lc::PLAY, &crate::i18n::tr("Session"));
             let (color, label) = status_chip(&v.status);
             ui.horizontal_wrapped(|ui| {
                 dot(ui, color);

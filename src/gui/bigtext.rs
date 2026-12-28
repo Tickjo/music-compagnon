@@ -148,7 +148,7 @@ impl BigLyrics {
         let title = st.and_then(|s| s.get("title")).and_then(|v| v.as_str()).unwrap_or("");
         let artist = st.and_then(|s| s.get("artist")).and_then(|v| v.as_str()).unwrap_or("");
         let h = rect.height();
-        painter.text(Pos2::new(rect.center().x, rect.top() + h * 0.07), Align2::CENTER_CENTER, if artist.is_empty() { title.to_string() } else { format!("{title} — {artist}") }, FontId::proportional((h * 0.045).clamp(14.0, 34.0)), Color32::from_white_alpha(170));
+        painter.text(Pos2::new(rect.center().x, rect.top() + h * 0.07), Align2::CENTER_CENTER, if artist.is_empty() { title.to_string() } else { format!("{title} — {artist}") }, super::kit::bold((h * 0.045).clamp(14.0, 34.0)), Color32::from_white_alpha(170));
 
         let lines = st.and_then(|s| {
             let (k, _) = crate::lyrics::track_key(s)?;

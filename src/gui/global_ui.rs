@@ -40,13 +40,7 @@ fn problem(ui: &mut egui::Ui, text: &str) {
 
 impl GuiApp {
     pub(super) fn bot_tab(&mut self, ui: &mut egui::Ui) {
-        if icons::button(ui, Icon::Left, &crate::i18n::tr("Retour"), false).clicked() {
-            self.tab = Tab::Dashboard;
-        }
-        ui.add_space(6.0);
         title(ui, crate::i18n::ts("Bot Discord"));
-        ui.label(RichText::new(crate::i18n::tr("Fais jouer tes propres fichiers audio dans un salon vocal Discord : connecte ton compte, entre dans un salon vocal, lance le bot.")).color(TEXT_DIM));
-        ui.add_space(8.0);
         let v = self.mgr.global.view();
         self.global_account_card(ui, &v);
         ui.add_space(6.0);
@@ -80,7 +74,7 @@ impl GuiApp {
     /// 1. Compte Discord + état de la connexion au serveur du bot.
     fn global_account_card(&mut self, ui: &mut egui::Ui, v: &GlobalView) {
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("1. Ton compte Discord")).color(TEXT_DIM));
+            super::kit::section(ui, super::kit::lc::LOGIN, &crate::i18n::tr("1. Ton compte Discord"));
             match &v.account {
                 AccountStatus::Out => chip(ui, GREY, crate::i18n::tr("Non connecté")),
                 AccountStatus::LoggingIn => chip(ui, ORANGE, crate::i18n::tr("Connexion en cours : termine dans ton navigateur…")),
@@ -135,7 +129,7 @@ impl GuiApp {
     /// 2. Serveurs où le bot est présent : lancer le bot dans son salon vocal, ou rejoindre la commande d'un ami.
     fn global_servers_card(&mut self, ui: &mut egui::Ui, v: &GlobalView) {
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("2. Serveur et salon vocal")).color(TEXT_DIM));
+            super::kit::section(ui, super::kit::lc::VOLUME, &crate::i18n::tr("2. Serveur et salon vocal"));
             ui.horizontal(|ui| {
                 if ui.button(crate::i18n::tr("Actualiser les serveurs")).clicked() {
                     self.mgr.global.refresh();
@@ -165,7 +159,8 @@ impl GuiApp {
                             }
                         }
                         (Some(c), None) => {
-                            ui.label(RichText::new(format!("🔊 {c}")).size(12.5).color(TEXT_DIM));
+                            ui.label(super::kit::glyph(super::kit::lc::VOLUME, 13.0).color(TEXT_DIM));
+                            ui.label(RichText::new(c).size(12.5).color(TEXT_DIM));
                         }
                         (None, None) => {
                             ui.label(RichText::new(crate::i18n::tr("pas dans un salon vocal")).size(12.5).color(TEXT_DIM));
@@ -195,7 +190,7 @@ impl GuiApp {
     /// Session en cours : hôte, salon, personnes présentes et autorisations.
     fn global_session_card(&mut self, ui: &mut egui::Ui, v: &GlobalView, s: &crate::globalbot::SessionInfo) {
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Session")).color(TEXT_DIM));
+            super::kit::section(ui, super::kit::lc::USERS, &crate::i18n::tr("Session"));
             chip(ui, GREEN, format!("{} · {}", s.guild_name, s.channel_name));
             if s.mine {
                 note(ui, "Tu es l'hôte : toi seul et les personnes autorisées ci-dessous commandent la lecture.");
@@ -248,7 +243,7 @@ impl GuiApp {
     /// Lecteur de l'hôte.
     pub(super) fn global_player_card(&mut self, ui: &mut egui::Ui, v: &GlobalView) {
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Bot Discord")).color(TEXT_DIM));
+            super::kit::section(ui, super::kit::lc::BOT, &crate::i18n::tr("Bot Discord"));
             let n = &v.now;
             if v.preparing {
                 ui.horizontal(|ui| {
@@ -257,13 +252,13 @@ impl GuiApp {
                 });
             }
             if v.session.is_none() {
-                note(ui, "Le bot n'est dans aucun salon : entre dans un salon vocal, puis clique sur « Lancer le bot ici » dans la page « Bot Discord ».");
+                note(ui, "Entre dans un salon vocal, puis lance le bot.");
             } else if n.state == PlayState::Stopped {
                 if !v.preparing {
                     note(ui, "Rien en lecture : lance une playlist.");
                 }
             } else {
-                ui.label(RichText::new(&n.title).size(17.0).strong());
+                ui.label(RichText::new(&n.title).font(super::kit::bold(17.0)).strong());
                 if !n.artist.is_empty() {
                     ui.label(RichText::new(&n.artist).color(TEXT_DIM));
                 }
@@ -346,7 +341,7 @@ impl GuiApp {
                 note(ui, "L'hôte ne joue rien pour l'instant.");
                 return;
             };
-            ui.label(RichText::new(&r.title).size(17.0).strong());
+            ui.label(RichText::new(&r.title).font(super::kit::bold(17.0)).strong());
             if !r.artist.is_empty() {
                 ui.label(RichText::new(&r.artist).color(TEXT_DIM));
             }

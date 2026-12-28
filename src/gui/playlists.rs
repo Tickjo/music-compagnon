@@ -859,7 +859,7 @@ impl Playlists {
                 // retirer ce dossier de la bibliothèque (les fichiers ne sont pas touchés)
                 let rm = hit(ui, &format!("rm{i}"), lx + LEFT_W - 22.0, ry + 4.0, 16.0, 16.0);
                 if r.hovered() || rm.hovered() {
-                    g.text_c(lx + LEFT_W - 14.0, ry + 11.0, "✕", if rm.hovered() { ERROR } else { a(MUTED, 1.0) });
+                    g.close(lx + LEFT_W - 14.0, ry + 12.0, 7.0, if rm.hovered() { ERROR } else { a(MUTED, 1.0) });
                 }
                 if rm.clicked() {
                     let lib = self.mgr.library.clone();

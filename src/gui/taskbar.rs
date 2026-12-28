@@ -13,7 +13,7 @@ use crate::config::{Settings, TaskbarSide};
 use crate::manager::Manager;
 use crate::state::View;
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Sense, Stroke, Vec2, ViewportBuilder, ViewportId,
+    self, Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Sense, Stroke, Vec2, ViewportBuilder, ViewportId,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -460,7 +460,7 @@ fn draw(ui: &mut egui::Ui, area: Rect, k: f32, np: &super::overlay::NowPlaying, 
         }
         None => {
             ui.painter().rect_filled(cover_rect, CornerRadius::same((4.0 * k) as u8), hover_fill);
-            ui.painter().text(cover_rect.center(), Align2::CENTER_CENTER, "♪", FontId::new(16.0 * k, FontFamily::Proportional), dim);
+            super::kit::paint_icon(ui.painter(), cover_rect.center(), super::kit::lc::MUSIC, 16.0 * k, dim);
         }
     }
 
@@ -573,7 +573,7 @@ fn draw_announce(ui: &mut egui::Ui, card: Rect, k: f32, np: &super::overlay::Now
         }
         None => {
             ui.painter().rect_filled(cr, CornerRadius::same((4.0 * k) as u8), edge);
-            ui.painter().text(cr.center(), Align2::CENTER_CENTER, "♪", FontId::new(14.0 * k, FontFamily::Proportional), dim);
+            super::kit::paint_icon(ui.painter(), cr.center(), super::kit::lc::MUSIC, 14.0 * k, dim);
         }
     }
     let tx = cr.right() + 9.0 * k;

@@ -104,6 +104,7 @@ pub fn family(active: bool) -> FontFamily {
 /// Définitions de polices : celles par défaut d'egui, plus (si `bytes`) la famille « overlay ».
 pub fn definitions(bytes: Option<Vec<u8>>) -> FontDefinitions {
     let mut defs = FontDefinitions::default();
+    super::kit::add_fonts(&mut defs);
     let fallback = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let mut chain = Vec::new();
     if let Some(b) = bytes {

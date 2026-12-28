@@ -157,7 +157,7 @@ impl GuiApp {
     pub(super) fn update_settings(&mut self, ui: &mut egui::Ui) {
         let status = self.mgr.updater.status();
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Mises à jour")).size(16.0).strong());
+            super::kit::section(ui, super::kit::lc::DOWNLOAD, &crate::i18n::tr("Mises à jour"));
             ui.horizontal(|ui| {
                 ui.label(RichText::new(crate::i18n::tr(&format!("Version installée : {CURRENT_VERSION}"))).color(TEXT_DIM));
                 if ui.small_button(crate::i18n::tr("Notes de la version")).clicked() {

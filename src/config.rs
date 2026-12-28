@@ -267,7 +267,13 @@ pub struct Settings {
     pub setup_step: u8,
     /// Navigateur où se trouve l'extension (voir `BROWSERS`) ; vide : pas encore indiqué.
     pub browser: String,
+    /// Version de l'apparence appliquée aux réglages (voir `DESIGN`) ; 0 dans les fichiers d'avant.
+    #[serde(default)]
+    pub design: u8,
 }
+
+/// Apparence « Studio ».
+const DESIGN: u8 = 2;
 
 impl Settings {
     /// Ramène les valeurs numériques dans leurs plages (fichier édité à la main, ancienne version…).
@@ -275,6 +281,13 @@ impl Settings {
         self.overlay = self.overlay.sanitized();
         self.taskbar = self.taskbar.sanitized();
         self.theme_hue = clamp_unit(self.theme_hue, 0.75);
+        // Nouvelle apparence : le violet d'origine, jamais modifié, devient bleu (une seule fois).
+        if self.design < DESIGN {
+            if self.theme_color == ColorPreset::Violet && self.theme_mode == ColorMode::Solid {
+                self.theme_color = ColorPreset::Blue;
+            }
+            self.design = DESIGN;
+        }
         self.theme_hue2 = clamp_unit(self.theme_hue2, 0.9);
         if self.theme_mode == ColorMode::Rainbow {
             self.theme_mode = ColorMode::Solid; // pas d'arc-en-ciel pour la fenêtre de l'application
@@ -797,7 +810,8 @@ impl Default for Settings {
             hotkey_volume_step: 5,
             overlay_enabled: false,
             overlay: OverlayConfig::default(),
-            theme_color: ColorPreset::Violet,
+            theme_color: ColorPreset::Blue,
+            design: DESIGN,
             theme_hue: 0.75,
             last_seen_version: String::new(),
             theme_blur: false,
@@ -1034,6 +1048,14 @@ mod tests {
     }
 
     #[test]
+    fn the_new_look_turns_the_untouched_violet_blue_only_once() {
+        let migrate = |json: &str| serde_json::from_str::<Settings>(json).unwrap().sanitized().theme_color;
+        assert_eq!(migrate(r#"{"theme_color":"violet"}"#), ColorPreset::Blue);
+        assert_eq!(migrate(r#"{"theme_color":"pink"}"#), ColorPreset::Pink, "une couleur choisie est gardée");
+        assert_eq!(migrate(r#"{"theme_color":"violet","design":2}"#), ColorPreset::Violet, "violet rechoisi ensuite : gardé");
+    }
+
+    #[test]
     fn new_features_default_off_and_old_files_still_load() {
         let dir = std::env::temp_dir().join(format!("dc-test-{}", random_token(6)));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1043,7 +1065,7 @@ mod tests {
         assert!(!s.overlay_enabled && !s.taskbar_enabled, "nouveautés désactivées par défaut");
         assert!(!s.discord_enabled, "anciens réglages conservés (les clés inconnues sont ignorées)");
         assert_eq!(s.overlay, OverlayConfig::default(), "réglages d'overlay par défaut = ceux du mod Minecraft");
-        assert_eq!((s.theme_color, s.theme_hue), (ColorPreset::Violet, 0.75));
+        assert_eq!((s.theme_color, s.theme_hue), (ColorPreset::Blue, 0.75), "nouvelle apparence : bleu par défaut");
         assert!(s.run_in_background);
         let _ = std::fs::remove_dir_all(dir);
     }

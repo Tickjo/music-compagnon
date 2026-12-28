@@ -759,7 +759,6 @@ pub const EN: &[(&str, &str)] = &[
     ("Bot : déconnecté", "Bot: disconnected"),
     ("Bot : injoignable", "Bot: unreachable"),
     ("Bot : le serveur gratuit se réveille…", "Bot: the free server is waking up…"),
-    ("Le bot n'est dans aucun salon : entre dans un salon vocal, puis clique sur « Lancer le bot ici » dans la page « Bot Discord ».", "The bot is in no channel: join a voice channel, then click “Start the bot here” on the “Discord bot” page."),
     ("Bot Discord", "Discord bot"),
     ("Fais jouer tes propres fichiers audio dans un salon vocal Discord : connecte ton compte, entre dans un salon vocal, lance le bot.", "Play your own audio files in a Discord voice channel: connect your account, join a voice channel, start the bot."),
     ("Bot global", "Global bot"),
@@ -849,4 +848,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Une page web locale à ajouter comme « Source navigateur » dans OBS ou un autre logiciel de stream.", "A local web page to add as a \"Browser source\" in OBS or other streaming software."),
     ("Facultatif.", "Optional."),
     ("Relier ton compte Spotify Premium.", "Link your Spotify Premium account."),
+    ("Entre dans un salon vocal, puis lance le bot.", "Join a voice channel, then start the bot."),
+    ("Pas de paroles", "No lyrics"),
+    ("Barre", "Taskbar"),
+    ("Position", "Position"),
 ];

@@ -13,8 +13,10 @@ use std::time::Duration;
 
 mod covers;
 mod icons;
+mod kit;
 mod party_ui;
 mod global_ui;
+mod home;
 mod local_ui;
 mod fonts;
 pub(crate) mod overlay;
@@ -167,6 +169,7 @@ impl GuiApp {
             })
         });
         let (pal, grad) = theme::resolve(&st, None);
+        cc.egui_ctx.set_fonts(fonts::definitions(None)); // avant la première image : les familles nommées doivent exister
         theme::set(pal);
         theme::set_gradient(grad);
         theme::set_blur(st.theme_blur);
@@ -233,19 +236,32 @@ fn apply_style(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = bg();
     v.window_fill = card_bg();
+    v.window_corner_radius = CornerRadius::same(16);
+    v.menu_corner_radius = CornerRadius::same(12);
     let pal = theme::get();
+    let border = theme::c32(pal.border);
     v.extreme_bg_color = theme::c32(theme::lerp(pal.bg, [0, 0, 0], 0.35));
     v.selection.bg_fill = accent();
-    v.widgets.noninteractive.corner_radius = CornerRadius::same(8);
-    v.widgets.inactive.corner_radius = CornerRadius::same(8);
-    v.widgets.hovered.corner_radius = CornerRadius::same(8);
-    v.widgets.active.corner_radius = CornerRadius::same(8);
-    v.widgets.inactive.weak_bg_fill = theme::c32(theme::lerp(pal.panel_hi, [255, 255, 255], 0.08));
-    v.widgets.hovered.weak_bg_fill = theme::c32(theme::lerp(pal.panel_hi, pal.accent, 0.3));
+    v.selection.stroke = Stroke::new(1.0, theme::c32(pal.on_accent));
+    v.slider_trailing_fill = true;
+    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.corner_radius = CornerRadius::same(10);
+    }
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_white_alpha(14));
+    v.widgets.inactive.weak_bg_fill = border;
+    v.widgets.inactive.bg_fill = border;
+    v.widgets.hovered.weak_bg_fill = theme::c32(theme::lerp(pal.border, pal.accent, 0.35));
+    v.widgets.hovered.bg_stroke = Stroke::NONE;
     ctx.set_visuals(v);
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = Vec2::new(10.0, 10.0);
-        s.spacing.button_padding = Vec2::new(14.0, 7.0);
+        s.spacing.button_padding = Vec2::new(14.0, 8.0);
+        s.spacing.interact_size.y = 28.0;
+        use egui::{FontFamily::Proportional, TextStyle};
+        s.text_styles.insert(TextStyle::Body, FontId::new(14.0, Proportional));
+        s.text_styles.insert(TextStyle::Button, FontId::new(14.0, Proportional));
+        s.text_styles.insert(TextStyle::Small, FontId::new(11.5, Proportional));
+        s.text_styles.insert(TextStyle::Heading, kit::bold(20.0));
     });
 }
 
@@ -312,25 +328,38 @@ fn commit_slider(ui: &mut egui::Ui, label: &str, id: &str, cur: f32, range: std:
 
 /// Interrupteur ON/OFF animé.
 fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
-    let size = Vec2::new(46.0, 26.0);
+    let size = Vec2::new(38.0, 22.0);
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
     }
+    let (enabled, state) = (ui.is_enabled(), *on);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, state, ""));
     let t = ui.ctx().animate_bool_responsive(resp.id, *on);
-    let bg = GREY.lerp_to_gamma(accent(), t);
-    ui.painter().rect(rect, CornerRadius::same(13), bg, Stroke::NONE, StrokeKind::Inside);
-    let x = egui::lerp((rect.left() + 13.0)..=(rect.right() - 13.0), t);
-    ui.painter().circle_filled(egui::pos2(x, rect.center().y), 10.0, Color32::WHITE);
-    resp
+    let bg = theme::c32(theme::get().border).lerp_to_gamma(accent(), t);
+    ui.painter().rect(rect, CornerRadius::same(11), bg, Stroke::NONE, StrokeKind::Inside);
+    let x = egui::lerp((rect.left() + 11.0)..=(rect.right() - 11.0), t);
+    ui.painter().circle_filled(egui::pos2(x, rect.center().y), 8.0, Color32::WHITE);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Ligne « libellé … interrupteur », l'explication au survol. Vrai quand l'interrupteur vient de changer.
+fn switch_row(ui: &mut egui::Ui, on: &mut bool, label: &str, tip: &str) -> bool {
+    ui.horizontal(|ui| {
+        let l = ui.label(label);
+        if !tip.is_empty() {
+            l.on_hover_text(tip);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| toggle(ui, on).changed()).inner
+    })
+    .inner
 }
 
 fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     Frame::new()
         .fill(card_bg())
-        .stroke(Stroke::new(1.0, Color32::from_white_alpha(10)))
-        .corner_radius(CornerRadius::same(12))
+        .corner_radius(CornerRadius::same(14))
         .inner_margin(Margin::same(16))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -340,10 +369,8 @@ fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 }
 
 fn title(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).size(26.0).strong().color(Color32::WHITE));
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(40.0, 4.0), Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(2), accent());
-    ui.add_space(6.0);
+    ui.label(kit::heading(text, 28.0));
+    ui.add_space(8.0);
 }
 
 fn dot(ui: &mut egui::Ui, color: Color32) {
@@ -542,8 +569,10 @@ impl eframe::App for GuiApp {
         }
 
         egui::Panel::left("nav")
-            .exact_size(210.0)
-            .frame(Frame::new().fill(sidebar()).inner_margin(Margin::same(16)))
+            .exact_size(70.0)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(sidebar()).inner_margin(Margin::symmetric(12, 18)))
             .show(ui, |ui| self.sidebar(ui, &view));
 
         // Changement de page : fondu + léger glissement vers le haut (0,25 s).
@@ -557,7 +586,7 @@ impl eframe::App for GuiApp {
         if p < 1.0 {
             ui.ctx().request_repaint();
         }
-        egui::CentralPanel::default().frame(Frame::new().fill(bg()).inner_margin(Margin::same(24))).show(ui, |ui| {
+        egui::CentralPanel::default().frame(Frame::new().fill(bg()).inner_margin(Margin { left: 32, right: 22, top: 20, bottom: 16 })).show(ui, |ui| {
             self.show_notice(ui);
             self.extra_banners(ui);
             self.update_banner(ui);
@@ -566,7 +595,7 @@ impl eframe::App for GuiApp {
             self.cover_banner(ui);
             ui.set_opacity(ease);
             ui.add_space((1.0 - ease) * 14.0);
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.tab {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| Frame::new().inner_margin(Margin { right: 12, ..Margin::ZERO }).show(ui, |ui| match self.tab {
                 Tab::Dashboard => self.dashboard(ui, &view),
                 Tab::Features => self.features(ui, &view),
                 Tab::History => self.history_tab(ui),
@@ -576,7 +605,7 @@ impl eframe::App for GuiApp {
                 Tab::Settings => self.settings(ui),
                 Tab::Tuto => self.tuto(ui, &view),
                 Tab::Log => self.log(ui),
-            });
+            }));
         });
     }
 }
@@ -604,272 +633,6 @@ impl GuiApp {
                 self.notice = None;
             }
         }
-    }
-
-    fn sidebar(&mut self, ui: &mut egui::Ui, view: &View) {
-        ui.horizontal(|ui| {
-            ui.add(egui::Image::new(&self.logo).fit_to_exact_size(Vec2::splat(46.0)));
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new(crate::i18n::tr("Music")).size(20.0).strong().color(Color32::WHITE));
-                ui.label(RichText::new(crate::i18n::tr("Compagnon")).size(20.0).strong().color(accent()));
-            });
-        });
-        ui.add_space(14.0);
-        let mut tabs = vec![
-            (Tab::Dashboard, crate::i18n::ts("Tableau de bord")),
-            (Tab::Features, crate::i18n::ts("Fonctionnalités")),
-            (Tab::Party, crate::i18n::ts("Écouter avec des amis")),
-            (Tab::Voice, crate::i18n::ts("Bot Discord")),
-        ];
-        tabs.extend([
-            (Tab::History, crate::i18n::ts("Historique")),
-            (Tab::Settings, crate::i18n::ts("Paramètres")),
-            (Tab::Tuto, crate::i18n::ts("Tuto d'installation")),
-            (Tab::Log, crate::i18n::ts("Journal")),
-        ]);
-        for (tab, label) in tabs {
-            let selected = self.tab == tab;
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
-            // Fond et barre d'accent animés : survol (fondu) et sélection (la barre grandit).
-            let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered() && !selected, 0.12);
-            let sel = ui.ctx().animate_bool_with_time(resp.id.with("sel"), selected, 0.2);
-            let fill = Color32::TRANSPARENT.lerp_to_gamma(Color32::from_white_alpha(14), hover).lerp_to_gamma(accent().gamma_multiply(0.45), sel);
-            ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
-            if sel > 0.0 {
-                let h = 18.0 * sel;
-                let bar = egui::Rect::from_center_size(egui::pos2(rect.left() + 3.0, rect.center().y), Vec2::new(3.0, h));
-                ui.painter().rect_filled(bar, CornerRadius::same(2), accent());
-            }
-            let color = TEXT_DIM.lerp_to_gamma(Color32::WHITE, sel.max(hover * 0.6));
-            ui.painter().text(egui::pos2(rect.left() + 14.0 + 3.0 * hover, rect.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(15.0), color);
-            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                self.tab = tab;
-            }
-        }
-        ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-            let running = view.flags.running;
-            let (label, color) = if running { (crate::i18n::ts("Arrêter les services"), RED) } else { (crate::i18n::ts("Démarrer les services"), GREEN) };
-            let btn = egui::Button::new(RichText::new(label).color(Color32::WHITE).strong())
-                .fill(color.gamma_multiply(0.7))
-                .min_size(Vec2::new(ui.available_width(), 38.0));
-            if ui.add(btn).clicked() {
-                self.mgr.set_running(!running);
-            }
-            ui.horizontal(|ui| {
-                dot(ui, if running { GREEN } else { GREY });
-                ui.label(RichText::new(if running { crate::i18n::ts("Services en marche") } else { crate::i18n::ts("Services arrêtés") }).color(TEXT_DIM));
-            });
-        });
-    }
-
-    fn dashboard(&mut self, ui: &mut egui::Ui, view: &View) {
-        title(ui, crate::i18n::ts("Tableau de bord"));
-
-        if let Some(err) = &view.bridge_error {
-            let err = err.clone();
-            Frame::new()
-                .fill(Color32::from_rgb(70, 28, 32))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::same(12))
-                .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(err).color(Color32::WHITE));
-                        if ui.button(crate::i18n::tr("Réessayer")).clicked() {
-                            self.mgr.reapply();
-                        }
-                    });
-                });
-        }
-
-        self.platform_card(ui, view);
-        ui.add_space(6.0);
-
-        let chips = [
-            (crate::i18n::ts("Navigateur (extension)"), brave_chip(view)),
-            (if view.platform == Platform::Spotify { if view.spotify_app { crate::i18n::ts("Spotify appli") } else { "Spotify web" } } else { view.platform.label() }, player_chip(view)),
-            ("Discord", discord_chip(view)),
-            ("Minecraft", minecraft_chip(view)),
-        ];
-        ui.columns(4, |cols| {
-            for (col, (name, chip)) in cols.iter_mut().zip(chips) {
-                card(col, |ui| {
-                    ui.label(RichText::new(name).color(TEXT_DIM)).on_hover_text(chip.detail);
-                    ui.horizontal_wrapped(|ui| {
-                        dot(ui, chip.color);
-                        ui.label(RichText::new(chip.label).strong().size(15.0));
-                    });
-                });
-            }
-        });
-
-        ui.add_space(6.0);
-        card(ui, |ui| self.now_playing(ui, view));
-        ui.add_space(6.0);
-        // Bot Discord : son lecteur (ou la télécommande d'un ami) est aussi sur le tableau de bord.
-        if self.global_dash_card(ui) {
-            ui.add_space(6.0);
-        }
-        // « Fichier local » : dossiers de musique (demandés tant qu'il n'y en a pas, puis mémorisés) et réglages du lecteur
-        if view.active.contains(&Platform::Local) {
-            self.local_dashboard_card(ui);
-        }
-        self.party_dashboard_card(ui);
-    }
-
-    /// Plateformes musicales : on peut en activer plusieurs en même temps (au moins une). Chaque pastille s'active / se désactive
-    /// tout de suite, sans redémarrage. La SOURCE affichée partout (overlay, barre des tâches, Discord, Minecraft) est la
-    /// plateforme qui a démarré une lecture en dernier ; elle est marquée « source ».
-    fn platform_card(&mut self, ui: &mut egui::Ui, view: &View) {
-        card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Plateformes musicales")).color(TEXT_DIM));
-            let mut refused = false;
-            ui.horizontal_wrapped(|ui| {
-                let settings = self.mgr.settings();
-                for c in Choice::ALL {
-                    let p = c.platform();
-                    let on = c.is_on(&settings);
-                    let source = on && view.platform == p && view.active.len() > 1;
-                    let label = if source { crate::i18n::tr(&format!("{}  ·  source", c.label())) } else { c.label().to_string() };
-                    let text = RichText::new(label).size(16.0).strong().color(if on { Color32::WHITE } else { TEXT_DIM });
-                    let btn = egui::Button::new(text)
-                        .fill(if on { accent().gamma_multiply(0.7) } else { Color32::from_black_alpha(60) })
-                        .min_size(Vec2::new(110.0, 34.0));
-                    if ui.add(btn).on_hover_text(if on { crate::i18n::ts("Cliquer pour désactiver") } else { crate::i18n::ts("Cliquer pour activer") }).clicked() && !self.mgr.set_choice(c, !on) {
-                        refused = true;
-                    }
-                }
-            });
-            if refused {
-                ui.label(RichText::new(crate::i18n::tr("Au moins une plateforme doit rester activée.")).size(12.5).color(Color32::from_rgb(0xE8, 0x9A, 0x6A)));
-            }
-            let settings = self.mgr.settings();
-            if Choice::SpotifyApp.is_on(&settings) && !self.mgr.spotify.has_account() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(crate::i18n::tr("Spotify appli : ton compte n'est pas encore relié.")).size(12.5).color(ORANGE));
-                    if ui.button(crate::i18n::tr("Le configurer")).clicked() {
-                        self.tab = Tab::Tuto;
-                        self.tuto_page = Some(tuto::TutoPage::Spotify);
-                    }
-                });
-            }
-            if !Choice::ALL.into_iter().any(|c| c.needs_extension() && c.is_on(&settings)) {
-                ui.label(RichText::new(crate::i18n::tr("Ni navigateur ni extension ne sont nécessaires avec tes plateformes actuelles.")).size(12.5).color(TEXT_DIM));
-            }
-        });
-    }
-
-    fn now_playing(&mut self, ui: &mut egui::Ui, view: &View) {
-        ui.label(RichText::new(crate::i18n::tr("En cours de lecture")).color(TEXT_DIM));
-        let Some(st) = view.state.as_ref() else {
-            ui.add_space(8.0);
-            ui.label(RichText::new(crate::i18n::tr("Aucune musique détectée")).size(18.0));
-            if view.platform == Platform::Local {
-                ui.label(RichText::new(crate::i18n::tr("Lance une playlist de « Fichier local » pour commencer.")).color(TEXT_DIM));
-            } else if view.platform == Platform::Spotify && view.spotify_app {
-                ui.label(RichText::new(crate::i18n::tr("Lance une musique dans l'application Spotify.")).color(TEXT_DIM));
-            }
-            if view.active.contains(&Platform::Local) {
-                ui.add_space(6.0);
-                if ui.button(crate::i18n::tr("Playlists")).on_hover_text(crate::i18n::tr("Playlists locales : choisis un dossier à lancer")).clicked() {
-                    self.overlay.playlists().open(ui.ctx());
-                }
-            }
-            return;
-        };
-        let title = st.get("title").and_then(|v| v.as_str()).unwrap_or("—").to_string();
-        let artist = st.get("artist").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let album = st.get("album").and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let playing = st.get("playing").and_then(|v| v.as_bool()).unwrap_or(false);
-        let duration = st.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let pos = crate::state::live_position(st, view.state_age_ms); // la barre avance entre deux mises à jour
-        let volume = st.get("volume").and_then(|v| v.as_f64());
-
-        ui.horizontal(|ui| {
-            let side = 150.0;
-            match &self.cover_tex {
-                Some(t) => {
-                    ui.add(egui::Image::new(t).fit_to_exact_size(Vec2::splat(side)).corner_radius(CornerRadius::same(10)));
-                }
-                None => {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
-                    ui.painter().rect(rect, CornerRadius::same(10), Color32::from_rgb(44, 44, 62), Stroke::NONE, StrokeKind::Inside);
-                    icons::image(ui.ctx(), icons::Icon::Music, 44.0, TEXT_DIM).paint_at(ui, egui::Rect::from_center_size(rect.center(), Vec2::splat(44.0)));
-                }
-            }
-            ui.vertical(|ui| {
-                ui.label(RichText::new(title).size(24.0).strong());
-                if !artist.is_empty() {
-                    ui.label(RichText::new(artist).size(16.0).color(accent()));
-                }
-                if !album.is_empty() {
-                    ui.label(RichText::new(album).color(TEXT_DIM));
-                }
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(fmt_time(pos)).monospace().color(TEXT_DIM));
-                    let frac = if duration > 0.0 { (pos / duration) as f32 } else { 0.0 };
-                    ui.add(egui::ProgressBar::new(frac).desired_width((ui.available_width() - 70.0).max(80.0)).fill(accent()));
-                    ui.label(RichText::new(fmt_time(duration)).monospace().color(TEXT_DIM));
-                });
-                ui.label(RichText::new(if playing { crate::i18n::ts("En lecture") } else { crate::i18n::ts("En pause") }).color(if playing { GREEN } else { ORANGE }));
-                let mut result: Option<Result<(), &'static str>> = None;
-                ui.horizontal(|ui| {
-                    let hub = &self.mgr.hub;
-                    if icons::tool(ui, icons::Icon::SkipBack, &crate::i18n::tr("Précédent")).clicked() {
-                        result = Some(hub.command_from_gui(serde_json::json!({ "action": "prev" })));
-                    }
-                    let (play_icon, play_tip) = if playing { (icons::Icon::Pause, "Pause") } else { (icons::Icon::Play, "Lecture") };
-                    if icons::tool(ui, play_icon, &crate::i18n::tr(play_tip)).clicked() {
-                        // ordre explicite (play / pause) selon l'état affiché : jamais « inverser » (voir Hub::toggle_from_gui)
-                        result = Some(hub.toggle_from_gui());
-                    }
-                    if icons::tool(ui, icons::Icon::SkipForward, &crate::i18n::tr("Suivant")).clicked() {
-                        result = Some(hub.command_from_gui(serde_json::json!({ "action": "next" })));
-                    }
-                    if ui.button(crate::i18n::tr("Playlists")).on_hover_text(crate::i18n::tr("Playlists (Deezer ou fichiers locaux) : lire une playlist ou un titre")).clicked() {
-                        self.overlay.playlists().open(ui.ctx());
-                    }
-                    // fichiers locaux : aléatoire et répétition, directement dans le lecteur
-                    if st.get("provider").and_then(|v| v.as_str()) == Some("local") {
-                        let lv = self.mgr.local.view();
-                        if icons::toggle(ui, icons::Icon::Shuffle, lv.settings.shuffle, &crate::i18n::tr("Aléatoire")).clicked() {
-                            self.mgr.local.set_shuffle(!lv.settings.shuffle);
-                        }
-                        let (rep_icon, rep) = match lv.settings.repeat {
-                            crate::voice::queue::Repeat::Off => (icons::Icon::Repeat, "Répétition : non"),
-                            crate::voice::queue::Repeat::All => (icons::Icon::Repeat, "Répétition : la file"),
-                            crate::voice::queue::Repeat::One => (icons::Icon::RepeatOne, "Répétition : le titre"),
-                        };
-                        if icons::toggle(ui, rep_icon, lv.settings.repeat != crate::voice::queue::Repeat::Off, &crate::i18n::tr(rep)).clicked() {
-                            self.mgr.local.set_repeat(lv.settings.repeat.cycle());
-                        }
-                    }
-                });
-                self.lyrics_row(ui, st);
-                if let Some(Err(e)) = result {
-                    self.notice = Some((crate::i18n::tr(&format!("Commande impossible : {e}")), true));
-                }
-                if let Some(vol) = volume {
-                    let mut v = vol as f32;
-                    let is_local = st.get("provider").and_then(|v| v.as_str()) == Some("local");
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(crate::i18n::tr("Volume")).color(TEXT_DIM));
-                        if ui.add(egui::Slider::new(&mut v, 0.0..=1.0).show_value(false)).drag_stopped()
-                            && let Err(e) = self.mgr.hub.command_from_gui(serde_json::json!({ "action": "volume", "value": v })) {
-                                self.notice = Some((crate::i18n::tr(&format!("Commande impossible : {e}")), true));
-                            }
-                        // fichiers locaux : tous les morceaux au même niveau sonore, comme sur les plateformes de streaming
-                        if is_local {
-                            let mut on = self.mgr.local.view().settings.normalize;
-                            if ui.checkbox(&mut on, crate::i18n::tr("Volume égalisé")).on_hover_text(crate::i18n::tr("Met tous les morceaux au même niveau : aucun n'est beaucoup plus fort qu'un autre")).changed() {
-                                self.mgr.local.set_normalize(on);
-                            }
-                        }
-                    });
-                }
-            });
-        });
     }
 
     fn feature_row(
@@ -922,9 +685,9 @@ impl GuiApp {
                 let w = if chip.is_some() { (ui.available_width() - chip_w - 16.0).max(160.0) } else { ui.available_width() };
                 ui.vertical(|ui| {
                     ui.set_max_width(w);
-                    ui.label(RichText::new(title).size(16.0).strong());
+                    let t = ui.label(RichText::new(title).font(kit::bold(16.0)).strong());
                     if !desc.is_empty() {
-                        ui.label(RichText::new(desc).size(12.5).color(TEXT_DIM));
+                        t.on_hover_text(desc);
                     }
                 });
                 if let Some(c) = chip {
@@ -964,7 +727,7 @@ impl GuiApp {
             |m, on| m.set_feature(Feature::Minecraft, on),
         );
         ui.add_space(8.0);
-        ui.label(RichText::new(crate::i18n::tr("Affichage sur Windows")).size(17.0).strong());
+        kit::section(ui, kit::lc::MONITOR, &crate::i18n::tr("Affichage sur Windows"));
         let np = overlay::now_playing(view);
         let overlay_chip = if !s.overlay_enabled {
             Chip { color: GREY, label: crate::i18n::ts("Désactivé"), detail: "" }
@@ -1012,7 +775,7 @@ impl GuiApp {
             |this, ui| this.taskbar_settings(ui),
         );
         ui.add_space(8.0);
-        ui.label(RichText::new(crate::i18n::tr("Streaming")).size(17.0).strong());
+        kit::section(ui, kit::lc::CAST, &crate::i18n::tr("Streaming"));
         let stream_chip = match self.mgr.stream_status() {
             StreamStatus::On(_) => Chip { color: GREEN, label: crate::i18n::ts("Page disponible"), detail: "" },
             StreamStatus::Failed(_) => Chip { color: RED, label: crate::i18n::ts("Erreur (voir ci-dessous)"), detail: "" },
@@ -1128,53 +891,31 @@ impl GuiApp {
 
     fn startup_settings(&mut self, ui: &mut egui::Ui) {
         let s = self.mgr.settings();
-        ui.add_space(8.0);
-        ui.label(RichText::new(crate::i18n::tr("Langue")).size(17.0).strong());
-        self.language_picker(ui);
-        ui.add_space(8.0);
-        ui.label(RichText::new(crate::i18n::tr("Démarrage")).size(17.0).strong());
-        self.feature_row(
-            ui,
-            crate::i18n::ts("Démarrer automatiquement les services"),
-            "",
-            s.autostart_services,
-            None,
-            |m, on| m.set_autostart_services(on),
-        );
-        let mut bg = s.run_in_background;
         card(ui, |ui| {
-            ui.horizontal(|ui| {
-                if toggle(ui, &mut bg).changed() {
-                    self.mgr.update_overlay(|s| s.run_in_background = bg);
-                }
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(crate::i18n::tr("Rester en arrière-plan")).size(16.0).strong());
-                    ui.label(
-                        RichText::new(if cfg!(windows) {
-                            crate::i18n::ts("Fermer la fenêtre ne quitte pas l'application : elle continue dans la zone de notification (à droite de la barre des tâches). Clic sur l'icône pour la rouvrir, clic droit › Quitter pour l'arrêter.")
-                        } else {
-                            crate::i18n::ts("Disponible sous Windows uniquement : ailleurs, fermer la fenêtre quitte l'application.")
-                        })
-                        .size(12.5)
-                        .color(TEXT_DIM),
-                    );
-                });
-            });
+            kit::section(ui, kit::lc::GLOBE, &crate::i18n::tr("Langue"));
+            self.language_picker(ui);
         });
-        let mut win = s.launch_with_windows;
         card(ui, |ui| {
-            ui.horizontal(|ui| {
-                if toggle(ui, &mut win).changed() {
-                    match self.mgr.set_launch_with_windows(win) {
-                        Ok(()) => {}
-                        Err(e) => self.notice = Some((crate::i18n::tr(&format!("Lancement avec Windows : {e}")), true)),
-                    }
-                }
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(crate::i18n::tr("Lancer avec Windows")).size(16.0).strong());
-                    ui.label(RichText::new(crate::i18n::tr("Ouvre Music Compagnon à l'ouverture de ta session, directement dans la zone de notification si « Rester en arrière-plan » est actif.")).size(12.5).color(TEXT_DIM));
-                });
-            });
+            kit::section(ui, kit::lc::POWER, &crate::i18n::tr("Démarrage"));
+            let mut auto = s.autostart_services;
+            if switch_row(ui, &mut auto, &crate::i18n::tr("Démarrer automatiquement les services"), "") {
+                self.mgr.set_autostart_services(auto);
+            }
+            let mut bg = s.run_in_background;
+            let tip = if cfg!(windows) {
+                crate::i18n::ts("Fermer la fenêtre ne quitte pas l'application : elle continue dans la zone de notification (à droite de la barre des tâches). Clic sur l'icône pour la rouvrir, clic droit › Quitter pour l'arrêter.")
+            } else {
+                crate::i18n::ts("Disponible sous Windows uniquement : ailleurs, fermer la fenêtre quitte l'application.")
+            };
+            if switch_row(ui, &mut bg, &crate::i18n::tr("Rester en arrière-plan"), tip) {
+                self.mgr.update_overlay(|s| s.run_in_background = bg);
+            }
+            let mut win = s.launch_with_windows;
+            if switch_row(ui, &mut win, &crate::i18n::tr("Lancer avec Windows"), &crate::i18n::tr("Ouvre Music Compagnon à l'ouverture de ta session, directement dans la zone de notification si « Rester en arrière-plan » est actif."))
+                && let Err(e) = self.mgr.set_launch_with_windows(win)
+            {
+                self.notice = Some((crate::i18n::tr(&format!("Lancement avec Windows : {e}")), true));
+            }
         });
     }
 
@@ -1202,7 +943,7 @@ impl GuiApp {
         ui.separator();
         ui.add_space(6.0);
         (|ui: &mut egui::Ui| {
-            ui.label(RichText::new(crate::i18n::tr("Aide et retours")).size(15.0).strong());
+            ui.label(RichText::new(crate::i18n::tr("Aide et retours")).font(kit::bold(15.0)).strong());
             let url = feedback::webhook_url();
             if url.is_none() {
                 ui.label(RichText::new(crate::i18n::tr("L'envoi n'est pas disponible dans cette version (compilation sans canal de retours).")).size(12.5).color(ORANGE));
@@ -1286,10 +1027,8 @@ impl GuiApp {
         title(ui, crate::i18n::ts("Paramètres"));
 
         self.startup_settings(ui);
-        ui.add_space(8.0);
-        ui.add_space(8.0);
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Communication avec le navigateur")).size(16.0).strong());
+            kit::section(ui, kit::lc::PLUG, &crate::i18n::tr("Communication avec le navigateur"));
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::tr("Port :"));
                 ui.add(egui::TextEdit::singleline(&mut self.port_edit).desired_width(80.0));
@@ -1332,7 +1071,7 @@ impl GuiApp {
 
         ui.add_space(8.0);
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("À propos")).size(16.0).strong());
+            kit::section(ui, kit::lc::INFO, &crate::i18n::tr("À propos"));
             ui.label(crate::i18n::tr(&format!("Music Compagnon {}", env!("CARGO_PKG_VERSION"))));
             ui.label(RichText::new(crate::i18n::tr(&format!("Dossier de configuration : {}", self.mgr.dir().display()))).color(TEXT_DIM));
             self.feedback_card(ui);
@@ -1539,7 +1278,7 @@ impl GuiApp {
         let st = self.mgr.settings();
         let status = self.mgr.hotkeys.status();
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Raccourcis clavier")).size(16.0).strong());
+            kit::section(ui, kit::lc::KEYBOARD, &crate::i18n::tr("Raccourcis clavier"));
             let mut step = st.hotkey_volume_step as i32;
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::tr("Pas du volume :"));
@@ -1609,7 +1348,7 @@ impl GuiApp {
     fn theme_settings(&mut self, ui: &mut egui::Ui) {
         let s = self.mgr.settings();
         card(ui, |ui| {
-            ui.label(RichText::new(crate::i18n::tr("Apparence de l'application")).size(16.0).strong());
+            kit::section(ui, kit::lc::PALETTE, &crate::i18n::tr("Apparence de l'application"));
             use crate::config::ColorMode;
             let mut n = (s.theme_mode, s.theme_color, s.theme_hue, s.theme_color2, s.theme_hue2, s.theme_gradient_dir);
             ui.horizontal(|ui| {

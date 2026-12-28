@@ -135,7 +135,7 @@ fn pill(ui: &mut egui::Ui, n: usize, label: &str, state: u8) {
         if state == 2 {
             super::icons::show(ui, super::icons::Icon::Check, 18.0, col);
         } else {
-            ui.label(RichText::new(txt).size(18.0).strong().color(col));
+            ui.label(RichText::new(txt).font(super::kit::bold(18.0)).strong().color(col));
         }
         ui.label(RichText::new(label).size(15.0).color(if state == 1 { Color32::WHITE } else { TEXT_DIM }));
     });
@@ -150,7 +150,7 @@ fn dim(ui: &mut egui::Ui, text: &str) {
 }
 
 fn heading(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).size(19.0).strong().color(Color32::WHITE));
+    ui.label(RichText::new(text).font(super::kit::bold(19.0)).color(Color32::WHITE));
 }
 
 fn status_row(ui: &mut egui::Ui, ok: bool, yes: &str, no: &str) {
@@ -218,7 +218,7 @@ impl GuiApp {
             ui.add(egui::Image::new(&self.logo).fit_to_exact_size(Vec2::splat(54.0)));
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                ui.label(RichText::new(crate::i18n::tr("Bienvenue dans Music Compagnon")).size(26.0).strong().color(Color32::WHITE));
+                ui.label(RichText::new(crate::i18n::tr("Bienvenue dans Music Compagnon")).font(super::kit::bold(26.0)).color(Color32::WHITE));
                 ui.label(RichText::new(crate::i18n::tr("Configuration de départ.")).color(TEXT_DIM));
             });
         });
@@ -403,7 +403,7 @@ impl GuiApp {
                 };
                 let mut on = c.platforms.contains(&p);
                 ui.horizontal_wrapped(|ui| {
-                    if ui.checkbox(&mut on, RichText::new(p.label()).size(16.0).strong()).changed() {
+                    if ui.checkbox(&mut on, RichText::new(p.label()).font(super::kit::bold(16.0)).strong()).changed() {
                         c.toggle(p);
                     }
                     ui.label(RichText::new(hint).color(TEXT_DIM).size(12.5));
@@ -585,7 +585,7 @@ impl GuiApp {
                             if *done {
                                 super::icons::show(ui, super::icons::Icon::Check, 19.0, GREEN);
                             }
-                            ui.label(RichText::new(*name).size(19.0).strong().color(if *done { GREEN } else { Color32::WHITE }));
+                            ui.label(RichText::new(*name).font(super::kit::bold(19.0)).color(if *done { GREEN } else { Color32::WHITE }));
                         });
                         ui.add_space(6.0);
                         ui.add(egui::Label::new(RichText::new(*text).color(Color32::from_gray(215))).wrap());

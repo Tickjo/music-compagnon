@@ -67,6 +67,19 @@ impl Palette {
         }
     }
 
+    /// Palette de la fenêtre (style « Studio ») : fonds presque neutres, l'accent ne colore que ce qui est actif.
+    /// L'overlay et le mod Minecraft gardent `derive`.
+    pub fn studio(accent: [u8; 3]) -> Self {
+        Self {
+            bg: lerp([0x11, 0x13, 0x1B], accent, 0.02),
+            panel: lerp([0x0C, 0x0E, 0x15], accent, 0.02),
+            panel_hi: lerp([0x17, 0x1A, 0x24], accent, 0.03),
+            border: lerp([0x2B, 0x30, 0x40], accent, 0.08),
+            track: lerp([0x24, 0x28, 0x36], accent, 0.08),
+            ..Self::derive(accent)
+        }
+    }
+
     pub fn for_preset(preset: ColorPreset, hue: f32) -> Self {
         Self::derive(preset.accent(hue))
     }
@@ -91,14 +104,14 @@ pub fn resolve(st: &crate::config::Settings, cover: Option<[u8; 3]>) -> (Palette
     use crate::config::{ColorMode, GradientDir};
     let c1 = st.theme_color.accent(st.theme_hue);
     match st.theme_mode {
-        ColorMode::Cover => (Palette::derive(cover.unwrap_or(c1)), None),
+        ColorMode::Cover => (Palette::studio(cover.unwrap_or(c1)), None),
         ColorMode::Gradient => {
             let c2 = st.theme_color2.accent(st.theme_hue2);
             let base = [0x12, 0x12, 0x18];
             let g = Gradient { a: lerp(base, c1, 0.30), b: lerp(base, c2, 0.30), vertical: st.theme_gradient_dir == GradientDir::Vertical };
-            (Palette::derive(lerp(c1, c2, 0.5)), Some(g))
+            (Palette::studio(lerp(c1, c2, 0.5)), Some(g))
         }
-        _ => (Palette::derive(c1), None),
+        _ => (Palette::studio(c1), None),
     }
 }
 
@@ -161,12 +174,12 @@ mod tests {
         assert_eq!(resolve(&st, Some([1, 2, 3])).1, None, "unie : pas de dégradé");
         st.theme_mode = ColorMode::Cover;
         assert_eq!(resolve(&st, Some([200, 40, 40])).0.accent, [200, 40, 40]);
-        assert_eq!(resolve(&st, None).0.accent, ColorPreset::Violet.accent(0.75), "sans pochette : couleur de secours");
+        assert_eq!(resolve(&st, None).0.accent, ColorPreset::Blue.accent(0.75), "sans pochette : couleur de secours");
         st.theme_mode = ColorMode::Gradient;
         let (p, g) = resolve(&st, None);
         let g = g.expect("dégradé");
         assert!(g.vertical && g.a != g.b && luminance(g.a) < 0.3 && luminance(g.b) < 0.3, "fond toujours sombre");
-        assert_eq!(p.accent, lerp(ColorPreset::Violet.accent(0.75), ColorPreset::Pink.accent(0.9), 0.5));
+        assert_eq!(p.accent, lerp(ColorPreset::Blue.accent(0.75), ColorPreset::Pink.accent(0.9), 0.5));
     }
 
     #[test]
