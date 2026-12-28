@@ -28,6 +28,17 @@ fn rail_item(ui: &mut egui::Ui, icon: char, tip: &str, selected: bool) -> bool {
     kit::icon_button(ui, icon, 20.0, 42.0, color, fill, tip).clicked()
 }
 
+/// Même bouton que `rail_item`, avec une icône en image.
+fn rail_image(ui: &mut egui::Ui, icon: icons::Icon, tip: &str, selected: bool) -> bool {
+    let fill = selected.then(accent);
+    let color = if selected { theme::c32(theme::get().on_accent) } else { TEXT_DIM };
+    let resp = kit::icon_button(ui, ' ', 20.0, 42.0, color, fill, tip);
+    let tex = icons::texture(ui.ctx(), icon);
+    let at = egui::Rect::from_center_size(resp.rect.center(), Vec2::splat(21.0));
+    ui.painter().image(tex.id(), at, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), color);
+    resp.clicked()
+}
+
 /// Petit témoin d'état : point de couleur et nom ; le détail est au survol.
 fn status_dot(ui: &mut egui::Ui, name: &str, chip: &Chip) {
     ui.horizontal(|ui| {
@@ -40,7 +51,7 @@ fn status_dot(ui: &mut egui::Ui, name: &str, chip: &Chip) {
 }
 
 impl GuiApp {
-    pub(super) fn sidebar(&mut self, ui: &mut egui::Ui, view: &View) {
+    pub(super) fn sidebar(&mut self, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             ui.add(egui::Image::new(&self.logo).fit_to_exact_size(Vec2::splat(34.0))).on_hover_text("Music Compagnon");
@@ -48,16 +59,15 @@ impl GuiApp {
             if rail_item(ui, lc::HOUSE, crate::i18n::ts("Tableau de bord"), self.tab == Tab::Dashboard) {
                 self.tab = Tab::Dashboard;
             }
-            if rail_item(ui, lc::MIC, crate::i18n::ts("Paroles en grand"), false) {
-                self.big_lyrics.open(ui.ctx());
-            }
             for (tab, icon, label) in [
+                (Tab::Features, lc::BLOCKS, crate::i18n::ts("Fonctionnalités")),
                 (Tab::Party, lc::USERS, crate::i18n::ts("Écouter avec des amis")),
                 (Tab::Voice, lc::BOT, crate::i18n::ts("Bot Discord")),
-                (Tab::Features, lc::BLOCKS, crate::i18n::ts("Fonctionnalités")),
                 (Tab::History, lc::HISTORY, crate::i18n::ts("Historique")),
             ] {
-                if rail_item(ui, icon, label, self.tab == tab) {
+                // le bot porte le logo Discord, absent de la police d'icônes
+                let clicked = if tab == Tab::Voice { rail_image(ui, icons::Icon::Discord, label, self.tab == tab) } else { rail_item(ui, icon, label, self.tab == tab) };
+                if clicked {
                     self.tab = tab;
                 }
             }
@@ -72,11 +82,6 @@ impl GuiApp {
                 if rail_item(ui, icon, label, self.tab == tab) {
                     self.tab = tab;
                 }
-            }
-            let running = view.flags.running;
-            let (color, tip) = if running { (GREEN, crate::i18n::ts("Arrêter les services")) } else { (RED, crate::i18n::ts("Démarrer les services")) };
-            if kit::icon_button(ui, lc::POWER, 20.0, 42.0, color, None, tip).clicked() {
-                self.mgr.set_running(!running);
             }
         });
     }

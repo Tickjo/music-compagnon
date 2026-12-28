@@ -5,7 +5,6 @@ use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Response, Ri
 /// Icônes Lucide utilisées (points de code de la police).
 pub mod lc {
     pub const HOUSE: char = '\u{e0f5}';
-    pub const MIC: char = '\u{e349}';
     pub const USERS: char = '\u{e1a4}';
     pub const BOT: char = '\u{e116}';
     pub const BLOCKS: char = '\u{e4fa}';

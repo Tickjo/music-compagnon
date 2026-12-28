@@ -1,1 +1,1 @@
-Fixes for refreshing servers and the Discord bot volume, and a cleaner interface.
+New look: home screen with cover art and lyrics, icon menu, cleaner interface.

@@ -1,5 +1,11 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.19.0
+- **Nouvelle apparence** : accueil avec pochette et paroles côte à côte, barre d'icônes à gauche, moins de texte.
+- **Menu** : « Fonctionnalités » passe en deuxième, le bot porte le logo Discord. « Paroles en grand » s'ouvre par le bouton à côté du calage.
+- **Menu** : le bouton d'arrêt des services est retiré.
+- **Couleur** : le violet d'origine devient bleu (une couleur choisie par toi est conservée).
+
 ## 1.18.9
 - **Bot Discord** : « Actualiser les serveurs » prend en compte un serveur rejoint après la connexion.
 - **Bot Discord** : le volume réglé auparavant s'applique dès le premier morceau.

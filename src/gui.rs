@@ -573,7 +573,7 @@ impl eframe::App for GuiApp {
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(sidebar()).inner_margin(Margin::symmetric(12, 18)))
-            .show(ui, |ui| self.sidebar(ui, &view));
+            .show(ui, |ui| self.sidebar(ui));
 
         // Changement de page : fondu + léger glissement vers le haut (0,25 s).
         let now = ui.input(|i| i.time);
@@ -1068,8 +1068,6 @@ impl GuiApp {
         self.theme_settings(ui);
 
         self.update_settings(ui);
-
-        ui.add_space(8.0);
         card(ui, |ui| {
             kit::section(ui, kit::lc::INFO, &crate::i18n::tr("À propos"));
             ui.label(crate::i18n::tr(&format!("Music Compagnon {}", env!("CARGO_PKG_VERSION"))));
@@ -1342,7 +1340,6 @@ impl GuiApp {
                 });
             }
         });
-        ui.add_space(12.0);
     }
 
     fn theme_settings(&mut self, ui: &mut egui::Ui) {

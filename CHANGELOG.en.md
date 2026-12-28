@@ -1,5 +1,11 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.19.0
+- **New look**: home screen with cover art and lyrics side by side, icon bar on the left, less text.
+- **Menu**: "Features" moves to second place and the bot uses the Discord logo. Full-size lyrics open from the button next to the timing control.
+- **Menu**: the button that stops the services is removed.
+- **Colour**: the default violet becomes blue (a colour you picked yourself is kept).
+
 ## 1.18.9
 - **Discord bot**: "Refresh servers" picks up a server joined after signing in.
 - **Discord bot**: the volume you had set applies from the first track.

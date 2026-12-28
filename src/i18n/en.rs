@@ -24,7 +24,6 @@ pub const EN: &[(&str, &str)] = &[
     ("Appliquer", "Apply"),
     ("Appuie sur la combinaison…", "Press the key combination…"),
     ("Arc-en-ciel qui tourne (immobile si les animations sont désactivées).", "Rotating rainbow (still if animations are off)."),
-    ("Arrêter les services", "Stop services"),
     ("Artiste", "Artist"),
     ("Artiste inconnu", "Unknown artist"),
     ("Artistes les plus écoutés", "Most listened artists"),

@@ -1,5 +1,5 @@
 //! Icônes de l'interface : jeux open source Papicons (Association Papillon, licence MIT, `assets/icons/LICENSE-Papicons.txt`) et
-//! Lucide (licence ISC, `assets/icons/LICENSE-Lucide.txt`) pour les commandes de lecture.
+//! Lucide (licence ISC, `assets/icons/LICENSE-Lucide.txt`) pour les commandes de lecture ; le logo Discord vient de Simple Icons (CC0, `assets/icons/LICENSE-SimpleIcons.txt`).
 //! Les PNG blancs sont intégrés au programme, chargés une seule fois en texture, et teintés à l'affichage.
 
 use eframe::egui::{self, Color32, Image, Response, RichText, TextureHandle, Ui, Vec2};
@@ -21,6 +21,7 @@ pub enum Icon {
     Star,
     Globe,
     Music,
+    Discord,
 }
 
 impl Icon {
@@ -41,6 +42,7 @@ impl Icon {
             Icon::Star => include_bytes!("../../assets/icons/star.png"),
             Icon::Globe => include_bytes!("../../assets/icons/globe.png"),
             Icon::Music => include_bytes!("../../assets/icons/playlist.png"),
+            Icon::Discord => include_bytes!("../../assets/icons/discord.png"),
         }
     }
 }
