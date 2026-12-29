@@ -489,7 +489,7 @@ fn cmd(mgr: &Manager, v: serde_json::Value) -> Result<(), String> {
 /// Durée pendant laquelle un volume demandé reste la référence des pas suivants (le temps que l'état affiché le rattrape).
 const VOLUME_TARGET_TTL: std::time::Duration = std::time::Duration::from_millis(2500);
 
-fn set_volume(mgr: &Manager, v: f64) -> Result<(), String> {
+pub(crate) fn set_volume(mgr: &Manager, v: f64) -> Result<(), String> {
     let v = (v.clamp(0.0, 1.0) * 100.0).round() / 100.0; // pas de 0,45000000000000007 dans la commande
     mgr.hotkeys.remember_volume(v);
     cmd(mgr, json!({ "action": "volume", "value": v }))?;

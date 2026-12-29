@@ -835,9 +835,8 @@ impl GuiApp {
             *r = PhoneboxState::Working;
         }
         let ctx = ctx.clone();
-        let mgr = self.mgr.clone();
         self.rt.spawn(async move {
-            let outcome = crate::phonebox::add_keys(&mgr).await;
+            let outcome = crate::phonebox::add_keys().await;
             if let Ok(mut r) = result.lock() {
                 *r = PhoneboxState::Done(outcome);
             }
@@ -851,7 +850,7 @@ impl GuiApp {
         let message = match &state {
             PhoneboxState::Idle => None,
             PhoneboxState::Working => Some((crate::i18n::tr("Connexion à PhoneBox…"), TEXT_DIM)),
-            PhoneboxState::Done(Outcome::Added) => Some((crate::i18n::tr("C'est fait : sur le téléphone, glisse jusqu'aux pages « Music Compagnon » et « MC »."), GREEN)),
+            PhoneboxState::Done(Outcome::Added) => Some((crate::i18n::tr("C'est fait : sur le téléphone, glisse jusqu'à la page « Music Compagnon »."), GREEN)),
             PhoneboxState::Done(Outcome::AlreadyThere) => Some((crate::i18n::tr("Tout est déjà sur le téléphone."), GREEN)),
             PhoneboxState::Done(Outcome::NotRunning) => Some((crate::i18n::tr("PhoneBox ne répond pas. Installe-le et lance-le sur ce PC, puis réessaie."), ORANGE)),
             PhoneboxState::Done(Outcome::Failed(why)) => Some((crate::i18n::tr(&format!("PhoneBox : {why}")), RED)),

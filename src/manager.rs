@@ -905,7 +905,7 @@ impl Manager {
 
         // Intégration multimédia du système : le thread/la session n'existent que si la fonctionnalité est active.
         let hwnd = *self.hwnd.relock();
-        let want_media = flags.running && (s.taskbar_enabled || s.phonebox_enabled) && (!cfg!(windows) || hwnd.is_some());
+        let want_media = flags.running && s.taskbar_enabled && (!cfg!(windows) || hwnd.is_some());
         if svc.media.as_ref().is_some_and(|(k, _)| !want_media || *k != hwnd) {
             let (_, h) = svc.media.take().unwrap();
             let _ = tokio::task::spawn_blocking(move || h.stop()).await;

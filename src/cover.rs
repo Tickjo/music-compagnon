@@ -133,6 +133,12 @@ pub fn register_local(bytes: Vec<u8>) -> String {
     format!("{LOCAL_SCHEME}{id}")
 }
 
+/// Les octets d'une image gardée par `register_local`.
+pub fn local_bytes(url: &str) -> Option<std::sync::Arc<Vec<u8>>> {
+    let id: u64 = url.strip_prefix(LOCAL_SCHEME)?.parse().ok()?;
+    local_store().lock().unwrap_or_else(|e| e.into_inner()).1.iter().find(|(i, _)| *i == id).map(|(_, b)| b.clone())
+}
+
 /// Vignettes reçues de l'hôte par un ami (en mémoire seulement, même règle que `mc-local`).
 const FRIEND_SCHEME: &str = "mc-friend://";
 const FRIEND_MAX: usize = 500;

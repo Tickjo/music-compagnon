@@ -1,0 +1,191 @@
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; user-select: none; }
+  body { background: #0e1118; color: #eef2f8; font: 500 3.9vmin Roboto, "Segoe UI", system-ui, sans-serif; }
+  #app { display: grid; grid-template-rows: auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); gap: 2.5vmin; height: 100vh; padding: 3vmin; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  nav { display: flex; justify-content: center; }
+  nav button { padding: 1.8vmin 4.5vmin; border-radius: 9vmin; color: #8b95a8; }
+  nav button.on { background: #1d2535; color: #fff; }
+  section { display: none; min-height: 0; }
+  section.on { display: grid; }
+  svg { width: 1em; height: 1em; fill: currentColor; display: block; }
+  /* lecture */
+  #play { grid-template-rows: minmax(0, 1fr) auto auto; grid-template-columns: minmax(0, 1fr); gap: 2vmin; }
+  .top { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5vmin; min-height: 0; }
+  .art { height: 100%; width: 46vh; max-width: 40vw; border-radius: 3vmin; background: #1a2130 center / cover; display: grid; place-items: center; font-size: 14vmin; color: #3b465c; }
+  .art.has svg { display: none; }
+  .txt { display: flex; flex-direction: column; justify-content: center; min-width: 0; min-height: 0; overflow: hidden; }
+  .title, .artist, .lyr div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title { font-size: 7vmin; font-weight: 700; line-height: 1.25; }
+  .artist { color: #8b95a8; font-size: 4.4vmin; line-height: 1.4; }
+  .lyr { margin-top: 3vmin; line-height: 1.55; color: #566175; }
+  .lyr div { min-height: 1.55em; }
+  .lyr .now { color: #6ea8ff; font-size: 5.6vmin; font-weight: 700; }
+  .seek { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 3vmin; align-items: center; color: #8b95a8; font-size: 3.3vmin; }
+  .bar { display: grid; grid-template-columns: 1fr 1fr 1fr; align-items: center; }
+  .keys { grid-column: 2; display: flex; justify-content: center; align-items: center; }
+  .keys button { font-size: 7vmin; padding: 1.5vmin 3.5vmin; }
+  .keys .main { background: #3b82f6; border-radius: 50%; width: 15vmin; height: 15vmin; display: grid; place-items: center; margin: 0 2vmin; }
+  .vol { grid-column: 3; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1vmin; align-items: center; }
+  .vol button { font-size: 6vmin; padding: 1vmin; color: #8b95a8; }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 6vmin; background: transparent; touch-action: none; }
+  input[type=range]::-webkit-slider-runnable-track { height: 1.4vmin; border-radius: 1vmin; background: linear-gradient(#3b82f6, #3b82f6) 0 / var(--v, 0%) 100% no-repeat, #222b3d; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 4.4vmin; height: 4.4vmin; margin-top: -1.5vmin; border-radius: 50%; background: #fff; }
+  /* autres onglets */
+  .scroll { overflow-y: auto; align-content: start; gap: 2vmin; touch-action: pan-y; grid-template-columns: repeat(auto-fill, minmax(62vmin, 1fr)); }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3vmin; align-items: center; text-align: left; background: #171d29; border-radius: 2.5vmin; padding: 3vmin 3.5vmin; line-height: 1.3; }
+  .sw { width: 9vmin; height: 5vmin; border-radius: 5vmin; background: #2b3448; position: relative; transition: background .15s; }
+  .sw::after { content: ""; position: absolute; top: .6vmin; left: .6vmin; width: 3.8vmin; height: 3.8vmin; border-radius: 50%; background: #fff; transition: left .15s; }
+  .row.on .sw { background: #3b82f6; }
+  .row.on .sw::after { left: 4.6vmin; }
+  h3 { grid-column: 1 / -1; font-size: 3.4vmin; color: #8b95a8; font-weight: 500; padding: 1vmin 1vmin 0; }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 1.5vmin; align-items: center; background: #171d29; border-radius: 2.5vmin; padding: 1.5vmin 2vmin 1.5vmin 3.5vmin; }
+  .pair button { background: #252e42; border-radius: 2vmin; min-width: 9vmin; height: 8vmin; }
+  .empty { color: #8b95a8; grid-column: 1 / -1; text-align: center; padding-top: 8vmin; }
+  .off { opacity: .45; }
+  @media (orientation: portrait) {
+    .top { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); justify-items: center; text-align: center; }
+    .art { height: 62vw; width: 62vw; max-width: none; }
+    .txt { width: 100%; }
+    .bar { grid-template-columns: minmax(0, 1fr); gap: 2vmin; }
+    .keys, .vol { grid-column: 1; }
+  }
+</style>
+<div id="app">
+  <nav id="nav"></nav>
+  <main style="display:grid;min-height:0;grid-template:minmax(0,1fr)/minmax(0,1fr)">
+    <section id="play" class="on">
+      <div class="top">
+        <div class="art" id="art"></div>
+        <div class="txt">
+          <div class="title" id="title"></div>
+          <div class="artist" id="artist"></div>
+          <div class="lyr"><div id="l0"></div><div class="now" id="l1"></div><div id="l2"></div></div>
+        </div>
+      </div>
+      <div class="seek"><span id="pos">0:00</span><input type="range" id="seek" min="0" max="1000" value="0"><span id="dur">0:00</span></div>
+      <div class="bar">
+        <div class="keys"><button id="prev"></button><button class="main" id="toggle"></button><button id="next"></button></div>
+        <div class="vol"><button id="mute"></button><input type="range" id="vol" min="0" max="100" value="0"></div>
+      </div>
+    </section>
+    <section id="services" class="scroll"></section>
+    <section id="overlay" class="scroll"></section>
+    <section id="lists" class="scroll"></section>
+  </main>
+</div>
+<script>
+(function () {
+  var C = /*CONFIG*/null;
+  var P = window.phonebox, $ = function (id) { return document.getElementById(id); };
+  var ICON = {
+    play: 'M8 5v14l11-7z', pause: 'M6 5h4v14H6zM14 5h4v14h-4z', prev: 'M6 6h2v12H6zM9.5 12L18 6v12z', next: 'M16 6h2v12h-2zM6 18V6l8.5 6z',
+    vol: 'M4 9v6h4l5 5V4L8 9zM16.5 12A4.5 4.5 0 0014 8v8a4.5 4.5 0 002.5-4z', mute: 'M4 9v6h4l5 5V4L8 9zM22 9.4L20.6 8 18 10.6 15.4 8 14 9.4l2.6 2.6-2.6 2.6 1.4 1.4 2.6-2.6 2.6 2.6 1.4-1.4-2.6-2.6z',
+    note: 'M12 3v10.6A4 4 0 1014 17V7h4V3z'
+  };
+  function icon(el, name) { el.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + ICON[name] + '"/></svg>'; }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function act(id) { var i = C.actions.indexOf(id); if (i >= 0) P.run('mc-action', i); }
+
+  var TABS = [['play', C.text.play], ['services', C.text.services], ['overlay', 'Overlay'], ['lists', 'Playlists']];
+  TABS.forEach(function (t, n) {
+    var b = el('button', n ? '' : 'on', t[1]);
+    b.onclick = function () {
+      TABS.forEach(function (o) { $(o[0]).classList.toggle('on', o === t); });
+      Array.prototype.forEach.call($('nav').children, function (c) { c.classList.toggle('on', c === b); });
+    };
+    $('nav').appendChild(b);
+  });
+
+  icon($('art'), 'note'); icon($('prev'), 'prev'); icon($('next'), 'next'); icon($('toggle'), 'play'); icon($('mute'), 'vol');
+  $('prev').onclick = function () { P.run('mc-prev'); };
+  $('next').onclick = function () { P.run('mc-next'); };
+  $('toggle').onclick = function () { P.run('mc-play'); };
+  $('mute').onclick = function () { act('mute'); };
+
+  // interrupteurs
+  var switches = [];
+  function toggleRow(box, a) {
+    var row = el('button', 'row');
+    row.appendChild(el('span', '', a.label));
+    row.appendChild(el('span', 'sw'));
+    row.onclick = function () { row.classList.toggle('on'); act(a.id); };
+    switches.push([a.key, row]);
+    box.appendChild(row);
+  }
+  C.features.forEach(function (a) { toggleRow($('services'), a); });
+  $('services').appendChild(el('h3', '', C.text.platforms));
+  C.platforms.forEach(function (a) { toggleRow($('services'), a); });
+  C.pairs.forEach(function (p) {
+    var row = el('div', 'pair');
+    row.appendChild(el('span', '', p.label));
+    [[p.less, p.lessText], [p.more, p.moreText]].forEach(function (k) {
+      var b = el('button', '', k[1]); b.onclick = function () { act(k[0]); }; row.appendChild(b);
+    });
+    $('overlay').appendChild(row);
+  });
+  C.buttons.forEach(function (a) {
+    var b = el('button', 'row', a.label); b.onclick = function () { act(a.id); }; $('overlay').appendChild(b);
+  });
+  C.options.forEach(function (a) { toggleRow($('overlay'), a); });
+
+  // curseurs : tant que le doigt est posé, les nouvelles du PC ne déplacent pas le curseur
+  var held = {};
+  ['seek', 'vol'].forEach(function (id) {
+    var s = $(id);
+    function fill() { s.style.setProperty('--v', (s.value / s.max * 100) + '%'); }
+    s.oninput = function () { held[id] = Date.now() + 2000; fill(); if (id === 'vol') P.run('mc-volume', Number(s.value)); };
+    s.onchange = function () { held[id] = Date.now() + 2000; if (id === 'seek') P.run('mc-seek', Number(s.value)); };
+    s.fill = fill;
+  });
+  function slide(id, v) { if ((held[id] || 0) > Date.now()) return; var s = $(id); s.value = v; s.fill(); }
+
+  var now = {}, got = 0, lines = [], seen = {};
+  function time(s) { s = Math.max(0, Math.floor(s)); return Math.floor(s / 60) + ':' + ('0' + (s % 60)).slice(-2); }
+  function tick() {
+    var pos = now.position || 0, dur = now.duration || 0;
+    if (now.playing) pos += (Date.now() - got) / 1000 * (now.rate || 1);
+    if (dur) pos = Math.min(pos, dur);
+    $('pos').textContent = time(pos); $('dur').textContent = time(dur);
+    slide('seek', dur ? Math.round(pos / dur * 1000) : 0);
+    var i = -1; while (i + 1 < lines.length && lines[i + 1][0] <= pos + 0.2) i++;
+    [-1, 0, 1].forEach(function (d, n) { var l = lines[i + d]; $('l' + n).textContent = l ? (l[1] || '♪') : ''; });
+  }
+  var draw = {
+    mc_now: function (v) {
+      now = v || {}; got = Date.now();
+      $('title').textContent = now.title || C.text.nothing;
+      $('artist').textContent = now.artist || '';
+      icon($('toggle'), now.playing ? 'pause' : 'play');
+      slide('vol', Math.round((now.volume || 0) * 100));
+      icon($('mute'), now.volume === 0 ? 'mute' : 'vol');
+    },
+    mc_cover: function (v) {
+      var ok = typeof v === 'string' && /^(https:\/\/|data:image\/)[^"\\\s]+$/.test(v);
+      $('art').style.backgroundImage = ok ? 'url("' + v + '")' : '';
+      $('art').classList.toggle('has', ok);
+    },
+    mc_lyrics: function (v) { lines = Array.isArray(v) ? v : []; },
+    mc_toggles: function (v) { switches.forEach(function (s) { s[1].classList.toggle('on', !!(v && v[s[0]])); }); },
+    mc_lists: function (v) {
+      var box = $('lists'); box.textContent = '';
+      (v || []).forEach(function (name, i) {
+        var b = el('button', 'row', name); b.onclick = function () { P.run('mc-playlist', i); }; box.appendChild(b);
+      });
+      if (!box.children.length) box.appendChild(el('div', 'empty', C.text.noLists));
+    }
+  };
+  draw.mc_now({}); draw.mc_lists([]);
+  P.on('push', function (all) {
+    Object.keys(draw).forEach(function (k) {
+      var item = all && all[k];
+      if (!item) return;
+      var stamp = item.at + JSON.stringify(item.data).length + ':' + (k === 'mc_toggles' ? JSON.stringify(item.data) : '');
+      if (seen[k] === stamp) return;
+      seen[k] = stamp; draw[k](item.data); tick();
+    });
+  });
+  P.on('online', function (on) { document.getElementById('app').classList.toggle('off', !on); });
+  setInterval(tick, 400);
+})();
+</script>
