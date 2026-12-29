@@ -11,8 +11,8 @@
   svg { width: 1em; height: 1em; fill: currentColor; display: block; }
   /* lecture */
   #play { grid-template-rows: minmax(0, 1fr) auto auto; grid-template-columns: minmax(0, 1fr); gap: 2vmin; }
-  .top { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5vmin; min-height: 0; }
-  .art { height: 100%; width: 46vh; max-width: 40vw; border-radius: 3vmin; background: #1a2130 center / cover; display: grid; place-items: center; font-size: 14vmin; color: #3b465c; }
+  .top { display: grid; grid-template-columns: auto minmax(0, 1.2fr) minmax(0, 1fr); gap: 3.5vmin; min-height: 0; }
+  .art { height: 100%; width: 42vh; max-width: 28vw; border-radius: 3vmin; background: #1a2130 center / cover; display: grid; place-items: center; font-size: 14vmin; color: #3b465c; }
   .art.has svg { display: none; }
   .txt { display: flex; flex-direction: column; justify-content: center; min-width: 0; min-height: 0; overflow: hidden; }
   .title, .artist, .lyr div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -31,24 +31,62 @@
   input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 6vmin; background: transparent; touch-action: none; }
   input[type=range]::-webkit-slider-runnable-track { height: 1.4vmin; border-radius: 1vmin; background: linear-gradient(#3b82f6, #3b82f6) 0 / var(--v, 0%) 100% no-repeat, #222b3d; }
   input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 4.4vmin; height: 4.4vmin; margin-top: -1.5vmin; border-radius: 50%; background: #fff; }
+  /* lecture : liste à droite des paroles */
+  #play { grid-template-rows: minmax(0, 1fr) auto auto; }
+  .queue { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; background: #151b27; border-radius: 3vmin; padding: 2vmin; }
+  .queue h3 { padding: .5vmin 1.5vmin 1.5vmin; }
+  .items { overflow-y: auto; min-height: 0; touch-action: pan-y; }
+  .track { display: block; width: 100%; text-align: left; padding: 1.6vmin 1.5vmin; border-radius: 1.8vmin; line-height: 1.3; }
+  .track:active { background: #252e42; }
+  .track div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track small, .card small { display: block; color: #8b95a8; font-size: 3.1vmin; }
+  .note { color: #8b95a8; padding: 1.5vmin; font-size: 3.4vmin; line-height: 1.5; }
+  .open { grid-column: 1; justify-self: start; display: flex; align-items: center; background: #1d2535; border-radius: 9vmin; padding: 2.2vmin 4vmin; }
+  .open svg { font-size: 5vmin; margin-right: 1.8vmin; }
   /* autres onglets */
-  .scroll { overflow-y: auto; align-content: start; gap: 2vmin; touch-action: pan-y; grid-template-columns: repeat(auto-fill, minmax(62vmin, 1fr)); }
-  .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3vmin; align-items: center; text-align: left; background: #171d29; border-radius: 2.5vmin; padding: 3vmin 3.5vmin; line-height: 1.3; }
+  .scroll { overflow-y: auto; align-content: start; gap: 2.5vmin; touch-action: pan-y; grid-template-columns: minmax(0, 1fr); }
+  h3 { font-size: 3.4vmin; color: #8b95a8; font-weight: 500; padding: 0 1vmin; }
+  .tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2.5vmin; }
+  .tile { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; background: #171d29; border-radius: 3vmin; padding: 3.5vmin 1vmin; min-height: 24vmin; line-height: 1.3; }
+  .tile svg { font-size: 8vmin; margin-bottom: 1.5vmin; fill: #8b95a8; }
+  .tile small { color: #6c768a; font-size: 3vmin; }
+  .tile.on { background: #2563eb; }
+  .tile.on svg { fill: #fff; }
+  .tile.on small { color: #cfe0ff; }
+  .tiles.small { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .tiles.small .tile { min-height: 0; padding: 2.8vmin 1vmin; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 2.5vmin; align-items: start; }
+  .panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.8vmin; background: #151b27; border-radius: 3vmin; padding: 2.5vmin; }
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 1.5vmin; align-items: center; padding-left: 1vmin; }
+  .pair button, .wide { background: #252e42; border-radius: 2vmin; min-width: 10vmin; height: 8vmin; }
+  .chips { display: flex; flex-wrap: wrap; margin: -.8vmin; }
+  .chip { margin: .8vmin; padding: 2vmin 3.5vmin; border-radius: 9vmin; background: #222a3b; color: #8b95a8; }
+  .chip.on { background: #2563eb; color: #fff; }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3vmin; align-items: center; text-align: left; padding: 1.4vmin 1vmin; line-height: 1.3; }
   .sw { width: 9vmin; height: 5vmin; border-radius: 5vmin; background: #2b3448; position: relative; transition: background .15s; }
   .sw::after { content: ""; position: absolute; top: .6vmin; left: .6vmin; width: 3.8vmin; height: 3.8vmin; border-radius: 50%; background: #fff; transition: left .15s; }
   .row.on .sw { background: #3b82f6; }
   .row.on .sw::after { left: 4.6vmin; }
-  h3 { grid-column: 1 / -1; font-size: 3.4vmin; color: #8b95a8; font-weight: 500; padding: 1vmin 1vmin 0; }
-  .pair { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 1.5vmin; align-items: center; background: #171d29; border-radius: 2.5vmin; padding: 1.5vmin 2vmin 1.5vmin 3.5vmin; }
-  .pair button { background: #252e42; border-radius: 2vmin; min-width: 9vmin; height: 8vmin; }
-  .empty { color: #8b95a8; grid-column: 1 / -1; text-align: center; padding-top: 8vmin; }
+  /* playlists */
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(52vmin, 1fr)); gap: 2.5vmin; }
+  .card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3vmin; align-items: center; text-align: left; background: #171d29; border-radius: 3vmin; padding: 2.5vmin; line-height: 1.35; }
+  .card > i { width: 11vmin; height: 11vmin; border-radius: 2.2vmin; background: #25304a; display: grid; place-items: center; font-size: 6vmin; color: #6ea8ff; }
+  .card div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 3vmin; align-items: center; position: -webkit-sticky; position: sticky; top: 0; background: #0e1118; padding-bottom: 1vmin; }
+  .head button { background: #252e42; border-radius: 9vmin; height: 10vmin; min-width: 10vmin; display: flex; align-items: center; justify-content: center; }
+  .head button.go { background: #2563eb; padding: 0 5vmin; }
+  .head b { font-size: 5.6vmin; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .off { opacity: .45; }
   @media (orientation: portrait) {
-    .top { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); justify-items: center; text-align: center; }
-    .art { height: 62vw; width: 62vw; max-width: none; }
-    .txt { width: 100%; }
-    .bar { grid-template-columns: minmax(0, 1fr); gap: 2vmin; }
-    .keys, .vol { grid-column: 1; }
+    .top { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); justify-items: center; text-align: center; }
+    .art { height: 52vw; width: 52vw; max-width: none; }
+    .txt, .queue { width: 100%; }
+    .queue { text-align: left; }
+    .bar { grid-template-columns: minmax(0, 1fr); gap: 2vmin; justify-items: center; }
+    .keys, .vol, .open { grid-column: 1; justify-self: center; }
+    .vol { width: 100%; }
+    .tiles, .tiles.small { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .cols { grid-template-columns: minmax(0, 1fr); }
   }
 </style>
 <div id="app">
@@ -62,9 +100,11 @@
           <div class="artist" id="artist"></div>
           <div class="lyr"><div id="l0"></div><div class="now" id="l1"></div><div id="l2"></div></div>
         </div>
+        <div class="queue"><h3 id="qtitle"></h3><div class="items" id="queue"></div></div>
       </div>
       <div class="seek"><span id="pos">0:00</span><input type="range" id="seek" min="0" max="1000" value="0"><span id="dur">0:00</span></div>
       <div class="bar">
+        <button class="open" id="openlists"></button>
         <div class="keys"><button id="prev"></button><button class="main" id="toggle"></button><button id="next"></button></div>
         <div class="vol"><button id="mute"></button><input type="range" id="vol" min="0" max="100" value="0"></div>
       </div>
@@ -81,19 +121,26 @@
   var ICON = {
     play: 'M8 5v14l11-7z', pause: 'M6 5h4v14H6zM14 5h4v14h-4z', prev: 'M6 6h2v12H6zM9.5 12L18 6v12z', next: 'M16 6h2v12h-2zM6 18V6l8.5 6z',
     vol: 'M4 9v6h4l5 5V4L8 9zM16.5 12A4.5 4.5 0 0014 8v8a4.5 4.5 0 002.5-4z', mute: 'M4 9v6h4l5 5V4L8 9zM22 9.4L20.6 8 18 10.6 15.4 8 14 9.4l2.6 2.6-2.6 2.6 1.4 1.4 2.6-2.6 2.6 2.6 1.4-1.4-2.6-2.6z',
-    note: 'M12 3v10.6A4 4 0 1014 17V7h4V3z'
+    note: 'M12 3v10.6A4 4 0 1014 17V7h4V3z',
+    back: 'M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z',
+    list: 'M3 6h12v2H3zM3 11h12v2H3zM3 16h8v2H3zM17 6h5v3h-3v7.5a3 3 0 11-2-2.8z',
+    discord: 'M19.3 5.3A17 17 0 0015 4l-.5 1.1a15 15 0 00-5 0L9 4a17 17 0 00-4.3 1.3C2 9.3 1.3 13.2 1.6 17a17 17 0 005.3 2.7l1.1-1.8-1.7-.8.4-.3a12 12 0 0010.6 0l.4.3-1.7.8 1.1 1.8a17 17 0 005.3-2.7c.4-4.4-.7-8.3-3.1-11.7zM8.7 14.6c-1 0-1.9-1-1.9-2.1s.8-2.1 1.9-2.1 1.9 1 1.9 2.1-.8 2.1-1.9 2.1zm6.6 0c-1 0-1.9-1-1.9-2.1s.8-2.1 1.9-2.1 1.9 1 1.9 2.1-.8 2.1-1.9 2.1z',
+    overlay: 'M3 4h18v16H3zm2 2v12h14V6zm7 6h6v5h-6z',
+    minecraft: 'M12 2l9 5v10l-9 5-9-5V7zm0 2.3L6 7.6l6 3.3 6-3.3zM5 9.3v6.5l6 3.3v-6.5zm14 0l-6 3.3v6.5l6-3.3z',
+    taskbar: 'M3 4h18v16H3zm2 2v8h14V6zm0 10v2h3v-2z',
+    stream: 'M12 10a2 2 0 100 4 2 2 0 000-4zM7.8 7.8a6 6 0 000 8.4l1.4-1.4a4 4 0 010-5.6zm8.4 0l-1.4 1.4a4 4 0 010 5.6l1.4 1.4a6 6 0 000-8.4zM5 5a10 10 0 000 14l1.4-1.4a8 8 0 010-11.2zm14 0l-1.4 1.4a8 8 0 010 11.2L19 19a10 10 0 000-14z'
   };
   function icon(el, name) { el.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + ICON[name] + '"/></svg>'; }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function act(id) { var i = C.actions.indexOf(id); if (i >= 0) P.run('mc-action', i); }
 
   var TABS = [['play', C.text.play], ['services', C.text.services], ['overlay', 'Overlay'], ['lists', 'Playlists']];
+  function show(id) {
+    TABS.forEach(function (t, n) { $(t[0]).classList.toggle('on', t[0] === id); $('nav').children[n].classList.toggle('on', t[0] === id); });
+  }
   TABS.forEach(function (t, n) {
     var b = el('button', n ? '' : 'on', t[1]);
-    b.onclick = function () {
-      TABS.forEach(function (o) { $(o[0]).classList.toggle('on', o === t); });
-      Array.prototype.forEach.call($('nav').children, function (c) { c.classList.toggle('on', c === b); });
-    };
+    b.onclick = function () { show(t[0]); };
     $('nav').appendChild(b);
   });
 
@@ -105,29 +152,94 @@
 
   // interrupteurs
   var switches = [];
-  function toggleRow(box, a) {
-    var row = el('button', 'row');
-    row.appendChild(el('span', '', a.label));
-    row.appendChild(el('span', 'sw'));
-    row.onclick = function () { row.classList.toggle('on'); act(a.id); };
-    switches.push([a.key, row]);
-    box.appendChild(row);
+  function flip(node, a) {
+    node.onclick = function () { node.classList.toggle('on'); label(node); act(a.id); };
+    switches.push([a.key, node]);
   }
-  C.features.forEach(function (a) { toggleRow($('services'), a); });
-  $('services').appendChild(el('h3', '', C.text.platforms));
-  C.platforms.forEach(function (a) { toggleRow($('services'), a); });
-  C.pairs.forEach(function (p) {
-    var row = el('div', 'pair');
-    row.appendChild(el('span', '', p.label));
-    [[p.less, p.lessText], [p.more, p.moreText]].forEach(function (k) {
-      var b = el('button', '', k[1]); b.onclick = function () { act(k[0]); }; row.appendChild(b);
+  function label(node) { var s = node.querySelector('small'); if (s) s.textContent = node.classList.contains('on') ? C.text.on : C.text.off; }
+  function add(box, tag, cls, text) { var e = el(tag, cls, text); box.appendChild(e); return e; }
+  function tiles(box, list, small) {
+    var grid = add(box, 'div', small ? 'tiles small' : 'tiles');
+    list.forEach(function (a) {
+      var t = add(grid, 'button', 'tile');
+      var i = document.createElement('span'); icon(i, ICON[a.key] ? a.key : 'note'); t.appendChild(i.firstChild);
+      add(t, 'span', '', a.label.replace(/ \(.*\)$/, ''));
+      add(t, 'small', '', C.text.off);
+      flip(t, a);
     });
-    $('overlay').appendChild(row);
+  }
+  add($('services'), 'h3', '', C.text.broadcast);
+  tiles($('services'), C.features, false);
+  add($('services'), 'h3', '', C.text.platforms);
+  tiles($('services'), C.platforms, true);
+
+  var cols = add($('overlay'), 'div', 'cols');
+  var left = add(cols, 'div', 'panel');
+  add(left, 'h3', '', C.text.look);
+  C.pairs.forEach(function (p) {
+    var row = add(left, 'div', 'pair');
+    add(row, 'span', '', p.label);
+    [[p.less, p.lessText], [p.more, p.moreText]].forEach(function (k) {
+      add(row, 'button', '', k[1]).onclick = function () { act(k[0]); };
+    });
   });
-  C.buttons.forEach(function (a) {
-    var b = el('button', 'row', a.label); b.onclick = function () { act(a.id); }; $('overlay').appendChild(b);
+  C.buttons.forEach(function (a) { add(left, 'button', 'wide', a.label).onclick = function () { act(a.id); }; });
+  var right = add(cols, 'div', 'panel');
+  add(right, 'h3', '', C.text.shown);
+  var chips = add(right, 'div', 'chips');
+  C.shown.forEach(function (a) { flip(add(chips, 'button', 'chip', a.label), a); });
+  add(right, 'h3', '', C.text.behaviour);
+  C.options.forEach(function (a) {
+    var row = add(right, 'button', 'row');
+    add(row, 'span', '', a.label.replace(/ \(.*\)$/, ''));
+    add(row, 'span', 'sw');
+    flip(row, a);
   });
-  C.options.forEach(function (a) { toggleRow($('overlay'), a); });
+
+  // playlists : la liste, puis une playlist ouverte en grand
+  var lists = [], opened = null, content = null;
+  function track(box, t, onclick) {
+    var b = add(box, 'button', 'track');
+    add(b, 'div', '', t[0]);
+    if (t[1]) add(b, 'small', '', t[1]);
+    if (onclick) b.onclick = onclick;
+  }
+  function drawLists() {
+    var box = $('lists'); box.textContent = '';
+    if (opened !== null && lists[opened]) {
+      var head = add(box, 'div', 'head');
+      var back = add(head, 'button', '');
+      icon(back, 'back');
+      back.onclick = function () { opened = null; drawLists(); };
+      add(head, 'b', '', lists[opened][0]);
+      var n = opened;
+      add(head, 'button', 'go', C.text.all).onclick = function () { P.run('mc-playlist', n); show('play'); };
+      var c = content && content.n === opened ? content : null;
+      if (!c || c.loading) add(box, 'div', 'note', C.text.loading);
+      else if (c.error) add(box, 'div', 'note', c.error);
+      else if (!c.tracks.length) add(box, 'div', 'note', C.text.emptyList);
+      else {
+        var items = add(box, 'div', '');
+        c.tracks.forEach(function (t, i) { track(items, t, function () { P.run('mc-track', i); show('play'); }); });
+      }
+      return;
+    }
+    var source = null, cards = null;
+    lists.forEach(function (l, i) {
+      if (l[1] !== source) { source = l[1]; add(box, 'h3', '', source); cards = add(box, 'div', 'cards'); }
+      var card = add(cards, 'button', 'card');
+      icon(add(card, 'i', ''), 'note');
+      var txt = add(card, 'span', '');
+      txt.style.minWidth = 0;
+      add(txt, 'div', '', l[0]);
+      if (l[2]) add(txt, 'small', '', l[2] + ' ' + C.text.tracks);
+      card.onclick = function () { opened = i; content = content && content.n === i ? content : null; drawLists(); box.scrollTop = 0; P.run('mc-open', i); };
+    });
+    if (!lists.length) add(box, 'div', 'note', C.text.noLists);
+  }
+  icon($('openlists'), 'list'); $('openlists').appendChild(el('span', '', 'Playlists'));
+  $('openlists').onclick = function () { show('lists'); };
+  $('qtitle').textContent = C.text.queue;
 
   // curseurs : tant que le doigt est posé, les nouvelles du PC ne déplacent pas le curseur
   var held = {};
@@ -166,13 +278,21 @@
       $('art').classList.toggle('has', ok);
     },
     mc_lyrics: function (v) { lines = Array.isArray(v) ? v : []; },
-    mc_toggles: function (v) { switches.forEach(function (s) { s[1].classList.toggle('on', !!(v && v[s[0]])); }); },
+    mc_toggles: function (v) { switches.forEach(function (s) { s[1].classList.toggle('on', !!(v && v[s[0]])); label(s[1]); }); },
     mc_lists: function (v) {
-      var box = $('lists'); box.textContent = '';
-      (v || []).forEach(function (name, i) {
-        var b = el('button', 'row', name); b.onclick = function () { P.run('mc-playlist', i); }; box.appendChild(b);
-      });
-      if (!box.children.length) box.appendChild(el('div', 'empty', C.text.noLists));
+      // l'ordre a pu changer : on garde ouverte la même playlist, sinon on revient à la liste
+      var was = opened !== null && lists[opened] ? lists[opened][0] + lists[opened][1] : null;
+      lists = v || [];
+      if (was !== null) { opened = null; lists.forEach(function (l, i) { if (l[0] + l[1] === was) opened = i; }); }
+      drawLists();
+    },
+    mc_open: function (v) { content = v; if (opened !== null) drawLists(); },
+    mc_queue: function (v) {
+      var box = $('queue'); box.textContent = '';
+      var items = v && v.items;
+      if (!items) return add(box, 'div', 'note', C.text.noQueue);
+      if (!items.length) return add(box, 'div', 'note', C.text.emptyQueue);
+      items.forEach(function (t, i) { track(box, t, v.jump ? function () { P.run('mc-jump', i); } : null); });
     }
   };
   draw.mc_now({}); draw.mc_lists([]);
@@ -180,7 +300,8 @@
     Object.keys(draw).forEach(function (k) {
       var item = all && all[k];
       if (!item) return;
-      var stamp = item.at + JSON.stringify(item.data).length + ':' + (k === 'mc_toggles' ? JSON.stringify(item.data) : '');
+      // les listes renvoyées à l'identique ne sont pas redessinées (le défilement resterait perdu)
+      var stamp = (k === 'mc_now' || k === 'mc_toggles' ? item.at : '') + JSON.stringify(item.data);
       if (seen[k] === stamp) return;
       seen[k] = stamp; draw[k](item.data); tick();
     });

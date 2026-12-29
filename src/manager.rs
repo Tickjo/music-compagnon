@@ -73,6 +73,8 @@ pub struct Manager {
     pub updater: Arc<crate::update::Updater>,
     dir: PathBuf,
     pub hub: Arc<Hub>,
+    /// Ce que le téléphone (PhoneBox) a sous les yeux : ses touches renvoient des numéros qui s'y rapportent.
+    pub phone: Mutex<crate::phonebox::Remote>,
     settings: Mutex<Settings>,
     bridge_cfg: Mutex<BridgeConfig>,
     running: AtomicBool,
@@ -153,6 +155,7 @@ impl Manager {
         let global = crate::globalbot::GlobalBot::new(rt.clone(), dir.clone(), library.clone());
         global.set_lyrics_fetcher(crate::lyrics::lrclib_fetcher());
         let me = Arc::new(Self {
+            phone: Default::default(),
             rt,
             updater: crate::update::Updater::new(),
             dir,

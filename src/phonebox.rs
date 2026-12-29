@@ -55,31 +55,167 @@ pub fn page_html() -> String {
     };
     let group = |prefix: &str| actions.iter().filter(|a| a.id.starts_with(prefix)).map(switch).collect::<Vec<_>>();
     let pair = |label: String, less: &str, more: &str, less_text: &str, more_text: &str| json!({ "label": label, "less": less, "more": more, "lessText": less_text, "moreText": more_text });
-    let buttons = ["overlay_move", "open_playlists"].map(|id| json!({ "id": id, "label": short(id) }));
+    let buttons = [("overlay_move", tr("Déplacer l'overlay")), ("open_playlists", tr("Playlists sur le PC"))].map(|(id, label)| json!({ "id": id, "label": label }));
+    // ce que l'overlay montre : des pastilles au nom court ; le reste : des interrupteurs
+    let shown = [("cover", tr("Pochette")), ("title", tr("Titre")), ("artist", tr("Artiste")), ("album", tr("Album")), ("progress", tr("Progression")), ("buttons", tr("Boutons")), ("service", tr("Service")), ("lyrics", tr("Paroles"))]
+        .map(|(k, label)| json!({ "id": format!("option_show_{k}"), "key": format!("opt_show_{k}"), "label": label }));
     let config = json!({
         // le numéro d'une action dans cette liste est ce que la touche « mc-action » reçoit
         "actions": actions.iter().map(|a| a.id.clone()).collect::<Vec<_>>(),
         "features": group("feature_"),
         "platforms": group("platform_"),
-        "options": group("option_"),
+        "shown": shown,
+        "options": actions.iter().filter(|a| a.id.starts_with("option_") && !a.id.starts_with("option_show_")).map(switch).collect::<Vec<_>>(),
         "pairs": [
             pair(tr("Taille"), "overlay_scale_down", "overlay_scale_up", "−", "+"),
             pair(tr("Opacité"), "overlay_opacity_down", "overlay_opacity_up", "−", "+"),
             pair(tr("Style"), "overlay_style_prev", "overlay_style_next", "‹", "›"),
         ],
         "buttons": buttons,
-        "text": { "play": tr("Lecture"), "services": tr("Services"), "platforms": tr("Plateformes"), "nothing": tr("Rien en lecture"), "noLists": tr("Aucune musique locale pour l'instant.") },
+        "text": { "play": tr("Lecture"), "services": tr("Services"), "platforms": tr("Plateformes"), "nothing": tr("Rien en lecture"), "noLists": tr("Aucune playlist pour l'instant."), "on": tr("Activé"), "off": tr("Désactivé"), "broadcast": tr("Diffusion"), "look": tr("Apparence"), "shown": tr("Affiché sur l'overlay"), "behaviour": tr("Comportement"), "queue": tr("À suivre"), "noQueue": tr("Pas de liste de lecture avec cette plateforme."), "emptyQueue": tr("Rien à suivre"), "all": tr("Tout lire"), "loading": tr("Chargement…"), "tracks": tr("titres"), "emptyList": tr("Cette playlist est vide") },
     });
     include_str!("phonebox.html").replace("/*CONFIG*/null", &config.to_string().replace("</", "<\\/"))
 }
 
-/// Les playlists locales proposées en ce moment : (dossier, nom affiché) ; dossier `None` = les fichiers isolés.
-fn playlists(mgr: &Manager) -> Vec<(Option<usize>, String)> {
-    let mut v: Vec<_> = mgr.library.playlists().into_iter().enumerate().filter(|(_, p)| !p.missing).map(|(i, p)| (Some(i), p.name)).collect();
+/// D'où vient une playlist proposée au téléphone.
+#[derive(Clone, Debug, PartialEq)]
+enum Source {
+    /// Dossier de la bibliothèque ; `None` = les fichiers isolés.
+    Local(Option<usize>),
+    Deezer(String),
+    Spotify(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Playlist {
+    source: Source,
+    name: String,
+    count: u64,
+}
+
+/// Ce qui a été envoyé au téléphone, pour comprendre les numéros qu'il renvoie même si la bibliothèque a changé depuis.
+#[derive(Default)]
+pub struct Remote {
+    lists: Vec<Playlist>,
+    /// La playlist ouverte en grand, et les identifiants de ses titres (Deezer, Spotify).
+    open: Option<Playlist>,
+    open_ids: Vec<String>,
+    /// Identifiants des titres de la liste de lecture affichée (Deezer).
+    queue_ids: Vec<String>,
+}
+
+fn remote(mgr: &Manager) -> std::sync::MutexGuard<'_, Remote> {
+    mgr.phone.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn text_of(v: &Value, k: &str) -> String {
+    v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// Toutes les playlists : dossiers du PC, puis celles de Deezer et de l'appli Spotify quand elles sont accessibles
+/// (les pages web de Spotify et YouTube n'en donnent pas).
+fn playlists(mgr: &Manager) -> Vec<Playlist> {
+    let mut v: Vec<_> = mgr.library.playlists().into_iter().enumerate().filter(|(_, p)| !p.missing).map(|(i, p)| Playlist { source: Source::Local(Some(i)), name: p.name, count: p.tracks as u64 }).collect();
     if mgr.library.single_files() > 0 {
-        v.push((None, crate::i18n::tr("Fichiers isolés")));
+        v.push(Playlist { source: Source::Local(None), name: crate::i18n::tr("Fichiers isolés"), count: mgr.library.single_files() as u64 });
     }
+    if crate::config::Choice::Deezer.is_on(&mgr.settings())
+        && let Some(list) = mgr.hub.gui_playlists().as_ref().and_then(Value::as_array)
+    {
+        v.extend(list.iter().map(|p| Playlist { source: Source::Deezer(text_of(p, "id")), name: text_of(p, "title"), count: p.get("count").and_then(Value::as_u64).unwrap_or(0) }));
+    }
+    if mgr.spotify_playlists_available()
+        && let Some(Ok(list)) = mgr.spotify.playlists()
+    {
+        v.extend(list.into_iter().map(|p| Playlist { source: Source::Spotify(p.id), name: p.name, count: p.tracks.into() }));
+    }
+    v.truncate(200);
     v
+}
+
+fn source_name(s: &Source) -> String {
+    match s {
+        Source::Local(_) => crate::i18n::tr("Sur le PC"),
+        Source::Deezer(_) => "Deezer".into(),
+        Source::Spotify(_) => "Spotify".into(),
+    }
+}
+
+/// Des couples (titre, artiste) raccourcis, en s'arrêtant avant la limite de PhoneBox (64 Ko par valeur).
+fn rows(items: impl Iterator<Item = (String, String)>) -> Vec<Value> {
+    let mut size = 0;
+    items
+        .map(|(t, a)| json!([t.chars().take(70).collect::<String>(), a.chars().take(50).collect::<String>()]))
+        .take_while(|v| {
+            size += v.to_string().len() + 1;
+            size < 55_000
+        })
+        .collect()
+}
+
+/// La liste de lecture de la source en cours (`None` : cette plateforme n'en donne pas) et si l'on peut y sauter.
+fn queue(mgr: &Manager, state: &Value) -> (Option<Vec<Value>>, bool) {
+    use crate::config::Platform;
+    let mut ids = Vec::new();
+    let title = text_of(state, "title");
+    let shown = if title.is_empty() {
+        (Some(Vec::new()), false)
+    } else {
+        match Platform::of_state(state) {
+            Platform::Local => (Some(rows(mgr.local.view().upcoming.into_iter())), true),
+            Platform::Deezer => {
+                let items = mgr.hub.gui_tracks("0").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+                // à partir du titre qui suit celui en cours
+                let from = items.iter().position(|t| text_of(t, "title") == title).map_or(0, |i| i + 1);
+                let next: Vec<&Value> = items.iter().skip(from).take(60).collect();
+                ids = next.iter().map(|t| text_of(t, "id")).collect();
+                (Some(rows(next.iter().map(|t| (text_of(t, "title"), text_of(t, "artist"))))), true)
+            }
+            Platform::Spotify if mgr.spotify_playlists_available() => {
+                mgr.spotify_load_queue(false);
+                let items = match mgr.spotify.queue() {
+                    Some(crate::spotify_api::TrackList::Ready(v)) => v,
+                    _ => Vec::new(),
+                };
+                // Spotify ne permet pas de sauter dans sa file d'attente
+                (Some(rows(items.into_iter().take(60).map(|t| (t.title, t.artist)))), false)
+            }
+            _ => (None, false),
+        }
+    };
+    remote(mgr).queue_ids = ids;
+    shown
+}
+
+/// La playlist ouverte en grand sur le téléphone.
+fn opened(mgr: &Manager) -> Value {
+    let Some(list) = remote(mgr).open.clone() else { return Value::Null };
+    let n = remote(mgr).lists.iter().position(|p| p.source == list.source);
+    let mut ids = Vec::new();
+    let mut error = String::new();
+    let tracks: Option<Vec<(String, String)>> = match &list.source {
+        Source::Local(i) => {
+            let i = i.unwrap_or_else(|| mgr.library.files_index());
+            Some(mgr.library.tracks(i).iter().map(|p| crate::audiolib::entry_from_path(p)).map(|e| (e.title, e.artist)).collect())
+        }
+        Source::Deezer(id) => mgr.hub.gui_tracks(id).and_then(|v| v.as_array().cloned()).map(|v| {
+            ids = v.iter().map(|t| text_of(t, "id")).collect();
+            v.iter().map(|t| (text_of(t, "title"), text_of(t, "artist"))).collect()
+        }),
+        Source::Spotify(id) => match mgr.spotify.tracks(id) {
+            Some(crate::spotify_api::TrackList::Ready(v)) => {
+                ids = v.iter().map(|t| t.id.clone()).collect();
+                Some(v.into_iter().map(|t| (t.title, t.artist)).collect())
+            }
+            Some(crate::spotify_api::TrackList::Failed(e)) => {
+                error = crate::i18n::tr(&e);
+                None
+            }
+            _ => None,
+        },
+    };
+    remote(mgr).open_ids = ids;
+    json!({ "n": n, "loading": tracks.is_none() && error.is_empty(), "error": error, "tracks": tracks.map(|t| rows(t.into_iter())).unwrap_or_default() })
 }
 
 fn keys_of() -> Keys {
@@ -101,18 +237,63 @@ pub fn perform(mgr: &Arc<Manager>, id: &str) -> Result<(), String> {
             mgr.hub.command_from_gui(json!({ "action": "seek", "seconds": (dur * n / 1000.0).min((dur - 1.0).max(0.0)) })).map_err(|e| e.to_string())
         }
         "playlist" => {
-            let (index, _) = playlists(mgr).into_iter().nth(n as usize).ok_or("playlist introuvable")?;
-            if !crate::config::Choice::Local.is_on(&mgr.settings()) {
-                mgr.set_choice(crate::config::Choice::Local, true);
+            let list = remote(mgr).lists.get(n as usize).cloned().ok_or("playlist introuvable")?;
+            play(mgr, &list, None)
+        }
+        "open" => {
+            let list = remote(mgr).lists.get(n as usize).cloned().ok_or("playlist introuvable")?;
+            match &list.source {
+                Source::Deezer(id) => mgr.hub.gui_request(json!({ "action": "getTracks", "playlistId": id })).map(drop)?,
+                Source::Spotify(id) => mgr.spotify_load_tracks(id, false),
+                Source::Local(_) => {}
             }
-            match index {
-                Some(i) => mgr.local.play_playlist(i, 0),
-                None => mgr.local.play_files(0),
+            remote(mgr).open = Some(list);
+            Ok(())
+        }
+        "track" => {
+            let list = remote(mgr).open.clone().ok_or("aucune playlist ouverte")?;
+            play(mgr, &list, Some(n as usize))
+        }
+        "jump" => {
+            let n = n as usize;
+            let state = mgr.hub.last_state().unwrap_or(Value::Null);
+            match crate::config::Platform::of_state(&state) {
+                crate::config::Platform::Local => mgr.local.jump(n + 1),
+                crate::config::Platform::Deezer => {
+                    let id = remote(mgr).queue_ids.get(n).cloned().ok_or("titre introuvable")?;
+                    mgr.hub.gui_request(json!({ "action": "playPlaylist", "playlistId": "0", "trackId": id }))?;
+                }
+                _ => return Err("liste de lecture non modifiable".into()),
             }
             Ok(())
         }
         _ => Err("action inconnue".into()),
     }
+}
+
+/// Lance une playlist, depuis le début ou à partir du titre `from`.
+fn play(mgr: &Arc<Manager>, list: &Playlist, from: Option<usize>) -> Result<(), String> {
+    let track = || from.map(|i| remote(mgr).open_ids.get(i).cloned().ok_or("titre introuvable")).transpose();
+    match &list.source {
+        Source::Local(index) => {
+            if !crate::config::Choice::Local.is_on(&mgr.settings()) {
+                mgr.set_choice(crate::config::Choice::Local, true);
+            }
+            match index {
+                Some(i) => mgr.local.play_playlist(*i, from.unwrap_or(0)),
+                None => mgr.local.play_files(from.unwrap_or(0)),
+            }
+        }
+        Source::Deezer(id) => {
+            let mut msg = json!({ "action": "playPlaylist", "playlistId": id });
+            if let Some(track) = track()? {
+                msg["trackId"] = json!(track);
+            }
+            mgr.hub.gui_request(msg)?;
+        }
+        Source::Spotify(id) => mgr.spotify_play_playlist(id, track()?.as_deref(), false),
+    }
+    Ok(())
 }
 
 /// Ce qui suit `--do` sur la ligne de commande : « play_pause », ou « volume 30 » (rendu en « volume:30 »).
@@ -126,7 +307,7 @@ pub fn action_of(mut args: impl Iterator<Item = String>) -> Option<String> {
 }
 
 /// Les touches dont l'interface se sert : (identifiant, argument de `--do`, libellé, plus grand nombre accepté).
-const KEYS: [(&str, &str, &str, Option<u32>); 7] = [
+const KEYS: [(&str, &str, &str, Option<u32>); 10] = [
     ("mc-play", "play_pause", "Lecture / pause", None),
     ("mc-prev", "prev", "Titre précédent", None),
     ("mc-next", "next", "Titre suivant", None),
@@ -134,6 +315,9 @@ const KEYS: [(&str, &str, &str, Option<u32>); 7] = [
     ("mc-volume", "volume {value}", "Volume", Some(100)),
     ("mc-seek", "seek {value}", "Position", Some(1000)),
     ("mc-playlist", "playlist {value}", "Playlist", Some(999)),
+    ("mc-open", "open {value}", "Ouvrir une playlist", Some(999)),
+    ("mc-track", "track {value}", "Titre d'une playlist", Some(9999)),
+    ("mc-jump", "jump {value}", "Liste de lecture", Some(999)),
 ];
 
 /// Pages de la version d'essai précédente (des grilles de touches), à retirer.
@@ -213,12 +397,18 @@ fn display(mgr: &Manager, covers: &mut (String, Value)) -> Vec<(&'static str, Va
     }
     let lines = mgr.hub.lyrics().map(|(_, l)| l.iter().take(400).map(|(t, s)| json!([t, s.chars().take(100).collect::<String>()])).collect::<Vec<_>>()).unwrap_or_default();
     let toggles: serde_json::Map<String, Value> = mgr.features_snapshot().into_iter().filter(|(_, v)| v.is_boolean()).collect();
+    let all = playlists(mgr);
+    let lists: Vec<Value> = all.iter().map(|p| json!([p.name.chars().take(70).collect::<String>(), source_name(&p.source), p.count])).collect();
+    remote(mgr).lists = all;
+    let (next, jump) = queue(mgr, &state);
     vec![
         ("mc_now", now),
         ("mc_cover", covers.1.clone()),
         ("mc_lyrics", json!(lines)),
         ("mc_toggles", Value::Object(toggles)),
-        ("mc_lists", json!(playlists(mgr).into_iter().map(|p| p.1).collect::<Vec<_>>())),
+        ("mc_lists", json!(lists)),
+        ("mc_queue", json!({ "items": next, "jump": jump })),
+        ("mc_open", opened(mgr)),
     ]
 }
 
@@ -307,8 +497,25 @@ pub fn spawn(mgr: Weak<Manager>, base: &'static str) -> tokio::task::JoinHandle<
         let mut sent: std::collections::HashMap<&str, Value> = Default::default();
         let mut covers = (String::new(), json!(""));
         let mut synced: Option<Keys> = None;
+        let mut playing = String::new();
+        let mut asked: Option<u64> = None;
         for tick in 0u64.. {
             let Some(m) = mgr.upgrade() else { return };
+            // demander à Deezer et Spotify ce que le téléphone affiche (playlists, liste de lecture au changement de titre)
+            let title = m.hub.last_state().map(|s| text_of(&s, "title")).unwrap_or_default();
+            if crate::config::Choice::Deezer.is_on(&m.settings()) {
+                // tant que le navigateur n'est pas là la demande échoue : on la retente aussitôt ; partie, on lui laisse 30 s
+                if m.hub.gui_playlists().is_none() && asked.is_none_or(|at| tick >= at + 30) && m.hub.gui_request(json!({ "action": "getPlaylists" })).is_ok() {
+                    asked = Some(tick);
+                }
+                if title != playing || tick % 30 == 0 {
+                    let _ = m.hub.gui_request(json!({ "action": "getTracks", "playlistId": "0" }));
+                }
+            }
+            playing = title;
+            if tick % 30 == 0 && m.spotify_playlists_available() {
+                m.spotify_load_playlists(false);
+            }
             let shown = display(&m, &mut covers);
             drop(m);
             // toutes les 30 s : tout renvoyer, et réessayer si PhoneBox n'était pas lancé
@@ -411,6 +618,12 @@ mod tests {
         let sent = |line: &str| action_of(line.split(' ').map(String::from));
         assert_eq!(sent("volume 30").as_deref(), Some("volume:30"));
         assert_eq!(sent("play_pause").as_deref(), Some("play_pause"));
+    }
+
+    #[test]
+    fn a_huge_playlist_still_fits_in_one_phonebox_value() {
+        let sent = rows((0..5000).map(|i| (format!("{i} {}", "é".repeat(200)), "artiste".repeat(30))));
+        assert!(!sent.is_empty() && json!({ "n": 0, "tracks": sent }).to_string().len() < 64 * 1024);
     }
 
     #[test]
