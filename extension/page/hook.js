@@ -16,7 +16,7 @@
   if (window.__MO_HOOKED__) return;
   window.__MO_HOOKED__ = true;
 
-  const HOOK_VERSION = '1.14.1';
+  const HOOK_VERSION = '1.14.2';
   const TAG = '[MusicOverlay]';
   const CH_PAGE = '__MO_PAGE__';
   const CH_CMD = '__MO_CMD__';
@@ -606,6 +606,55 @@
     return null;
   }
 
+  // Aller à un titre de la file SANS la quitter (lancer le titre seul la remplacerait par ce seul titre) :
+  // d'abord le saut direct du lecteur, sinon « suivant » / « précédent » jusqu'à lui.
+  const MAX_STEPS = 80;
+  function queueIndex(p, items) {
+    const playing = snapshot().title;
+    const n = typeof p.getTrackListIndex === 'function' ? p.getTrackListIndex() : null;
+    if (Number.isInteger(n) && items[n] && sameTitle(items[n].title, playing)) return n;
+    let current = null;
+    try { current = mapQueueItem(p.getCurrentSong()); } catch (e) { /* pas exposé */ }
+    const byId = current ? items.findIndex((t) => t.id === current.id) : -1;
+    return byId >= 0 ? byId : items.findIndex((t) => sameTitle(t.title, playing));
+  }
+
+  async function cmdQueueJump(id, trackId) {
+    if (playBusy) return reply(id, false, 'busy');
+    playBusy = true;
+    try {
+      const p = window.dzPlayer;
+      const items = readQueue();
+      if (!p || !items) return reply(id, false, 'queue_unavailable');
+      const target = items.findIndex((t) => t.id === String(trackId));
+      if (target < 0) return reply(id, false, 'track_not_found_in_playlist');
+      const there = () => sameTitle(snapshot().title, items[target].title);
+      const done = () => { soon(300); return reply(id, true); };
+      if (typeof p.playTrackAtIndex === 'function') {
+        try { settle(p.playTrackAtIndex(target)); } catch (e) { console.warn(TAG, 'playTrackAtIndex', e); }
+        if (await waitFor(there, 3000, 100)) return done();
+      }
+      for (let step = 0; step < MAX_STEPS; step++) {
+        const at = queueIndex(p, items);
+        if (at === target) return done();
+        if (at < 0 || Math.abs(target - at) > MAX_STEPS) break;
+        const next = target > at;
+        const before = snapshot();
+        const h = next ? handlers.nexttrack : handlers.previoustrack;
+        const button = h ? null : findButton(next ? /suivant|next/ : /précédent|precedent|previous|prev/, null, true);
+        if (h) h({ action: next ? 'nexttrack' : 'previoustrack' });
+        else if (button) clickEl(button);
+        else break;
+        // « précédent » peut seulement revenir au début du titre : on recommence alors, sans compter sur un changement
+        const moved = await waitFor(() => { const s = snapshot(); return s.title !== before.title || s.position < before.position - 2; }, 3500, 100);
+        if (!moved) break;
+      }
+      return reply(id, false, 'queue_unavailable');
+    } finally {
+      playBusy = false;
+    }
+  }
+
   // ── Routage des commandes ────────────────────────────────────────────────
   function gw() { return window[Symbol.for('musicoverlay.gw')]; }
 
@@ -637,8 +686,7 @@
       case 'volume': return cmdVolume(id, cmd.value);
       case 'playTrack': return cmdPlayTarget(id, 'track', cmd.trackId, null);
       case 'playPlaylist':
-        // File d'attente : le titre choisi est lancé seul (Deezer ne documente pas de saut dans sa file interne).
-        if (cmd.playlistId === QUEUE_ID) return cmd.trackId ? cmdPlayTarget(id, 'track', cmd.trackId, null) : reply(id, false, 'queue_unavailable');
+        if (cmd.playlistId === QUEUE_ID) return cmd.trackId ? cmdQueueJump(id, cmd.trackId) : reply(id, false, 'queue_unavailable');
         return cmdPlayTarget(id, 'playlist', cmd.playlistId, cmd.trackId || null, cmd.shuffle === true);
       case 'getPlaylists': {
         const api = gw();

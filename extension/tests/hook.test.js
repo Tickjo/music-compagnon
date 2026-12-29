@@ -33,6 +33,7 @@ function build() {
   const rowBtn = new FakeEl({ 'aria-label': 'Écouter Kawaikute Gomen par Ado' }, { left: 20, top: 920, width: 20, height: 20 });
   rowBtn.click = () => { S.rowClicked = (S.rowClicked || 0) + 1; };
   const nextBtn = new FakeEl({ 'aria-label': 'Suivant' }, { left: 560, top: 950, width: 30, height: 30 });
+  S.nextBtn = nextBtn;
   S.cur = () => (S.playing ? S.base + (Date.now() - S.t0) / 1000 : S.base);
 
   const progress = new FakeEl({ role: 'slider', 'aria-valuemin': 0, 'aria-valuemax': 183, 'aria-label': '' }, { left: 100, top: 940, width: 400, height: 8 });
@@ -207,6 +208,32 @@ let n = 0; const ok = (m) => console.log(`  ok ${++n} - ${m}`);
     send({ id: 91, action: 'getTracks', playlistId: '0' }); r = await result(91);
     assert.strictEqual(r.ok, false); assert.strictEqual(r.error, 'queue_unavailable');
     ok('file d\'attente : lecture via dzPlayer, normalisation, erreur claire si indisponible');
+  }
+
+  // Cliquer un titre de la liste de lecture y va sans la remplacer : jamais de play() d'un titre seul
+  {
+    const titles = ['File un', 'File deux', 'File trois', 'File quatre'];
+    const played = [], jumps = [];
+    let at = 0;
+    const go = (n) => { at = n; metadata.title = titles[n]; S.base = 0; S.t0 = Date.now(); };
+    const player = { getTrackList: () => titles.map((x, i) => ({ SNG_ID: 500 + i, SNG_TITLE: x })), getTrackListIndex: () => at, play: (a) => played.push(a), playTrackAtIndex: (n) => { jumps.push(n); go(n); } };
+    win.dzPlayer = player;
+    go(0); await sleep(1500);
+    send({ id: 95, action: 'playPlaylist', playlistId: '0', trackId: '502' }); r = await result(95);
+    assert.strictEqual(r.ok, true, JSON.stringify(r)); assert.deepStrictEqual(jumps, [2]);
+    // sans saut direct : « suivant » jusqu'au titre voulu
+    delete player.playTrackAtIndex;
+    let skips = 0;
+    const realClick = S.nextBtn.click;
+    S.nextBtn.click = () => { skips++; go(at + 1); };
+    go(1); await sleep(1500);
+    send({ id: 96, action: 'playPlaylist', playlistId: '0', trackId: '503' }); r = await result(96);
+    assert.strictEqual(r.ok, true, JSON.stringify(r)); assert.strictEqual(skips, 2); assert.strictEqual(at, 3);
+    assert.strictEqual(played.length, 0, 'la file n\'est jamais remplacée');
+    send({ id: 97, action: 'playPlaylist', playlistId: '0', trackId: '999' }); r = await result(97);
+    assert.strictEqual(r.error, 'track_not_found_in_playlist');
+    S.nextBtn.click = realClick;
+    ok('liste de lecture : saut direct ou « suivant » répété, sans la remplacer');
   }
 
   // Le lecteur accepte l'appel mais rien ne change → échec explicite
