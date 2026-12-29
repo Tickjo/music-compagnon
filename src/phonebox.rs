@@ -115,15 +115,25 @@ pub fn perform(mgr: &Arc<Manager>, id: &str) -> Result<(), String> {
     }
 }
 
+/// Ce qui suit `--do` sur la ligne de commande : « play_pause », ou « volume 30 » (rendu en « volume:30 »).
+/// PhoneBox n'accepte un nombre que comme argument à part, d'où les deux mots.
+pub fn action_of(mut args: impl Iterator<Item = String>) -> Option<String> {
+    let verb = args.next()?;
+    Some(match args.next() {
+        Some(n) => format!("{verb}:{n}"),
+        None => verb,
+    })
+}
+
 /// Les touches dont l'interface se sert : (identifiant, argument de `--do`, libellé, plus grand nombre accepté).
 const KEYS: [(&str, &str, &str, Option<u32>); 7] = [
     ("mc-play", "play_pause", "Lecture / pause", None),
     ("mc-prev", "prev", "Titre précédent", None),
     ("mc-next", "next", "Titre suivant", None),
-    ("mc-action", "action:{value}", "Réglage", Some(99)),
-    ("mc-volume", "volume:{value}", "Volume", Some(100)),
-    ("mc-seek", "seek:{value}", "Position", Some(1000)),
-    ("mc-playlist", "playlist:{value}", "Playlist", Some(999)),
+    ("mc-action", "action {value}", "Réglage", Some(99)),
+    ("mc-volume", "volume {value}", "Volume", Some(100)),
+    ("mc-seek", "seek {value}", "Position", Some(1000)),
+    ("mc-playlist", "playlist {value}", "Playlist", Some(999)),
 ];
 
 /// Pages de la version d'essai précédente (des grilles de touches), à retirer.
@@ -389,6 +399,18 @@ mod tests {
         assert_eq!(update(&mut s, &new, false), Ok(true));
         assert_eq!(by_id(&s, "pages", PAGE_ID).unwrap()["widgets"][0]["options"]["html"], "<div>v2</div>");
         assert_eq!(by_id(&s, "shortcuts", "mc-play").unwrap()["cmd"], r"D:\mc.exe");
+    }
+
+    #[test]
+    fn phonebox_accepts_every_number_key() {
+        for (id, args, _, max) in KEYS {
+            // règle de PhoneBox (ShortcutValues.Embedded) : `{value}` doit être un argument à lui tout seul
+            assert_eq!(args.split(' ').any(|w| w == "{value}"), max.is_some(), "{id}");
+            assert!(args.split(' ').all(|w| w == "{value}" || !w.contains("{value}")), "{id}");
+        }
+        let sent = |line: &str| action_of(line.split(' ').map(String::from));
+        assert_eq!(sent("volume 30").as_deref(), Some("volume:30"));
+        assert_eq!(sent("play_pause").as_deref(), Some("play_pause"));
     }
 
     #[test]

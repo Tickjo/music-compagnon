@@ -26,7 +26,7 @@ fn main() {
     // Touche d'un téléphone (PhoneBox) : on passe l'action à l'application ouverte et on repart, sans rien ouvrir.
     let mut raw = std::env::args().skip(1);
     if raw.next().as_deref() == Some("--do") {
-        let done = match (raw.next(), config::load_bridge(&dir), tokio::runtime::Builder::new_current_thread().enable_all().build()) {
+        let done = match (music_compagnon::phonebox::action_of(raw), config::load_bridge(&dir), tokio::runtime::Builder::new_current_thread().enable_all().build()) {
             (Some(action), Ok(b), Ok(rt)) => rt.block_on(music_compagnon::phonebox::send_action(b.port, &b.token, &action)),
             _ => Err("usage : --do <action>".into()),
         };
