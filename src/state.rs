@@ -121,6 +121,7 @@ enum Origin {
 /// Fonction qui exécute une commande de lecture auprès de l'API Spotify officielle (identifiant du résultat, commande).
 pub type ApiSink = std::sync::Arc<dyn Fn(&str, &Value) + Send + Sync>;
 pub type DeckHandler = std::sync::Arc<dyn Fn(&Value) -> Result<(), String> + Send + Sync>;
+pub type ActionHandler = std::sync::Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 
 /// Action de l'interface graphique demandée par le Stream Deck (traitée par la fenêtre principale, qui seule possède les fenêtres).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -211,6 +212,7 @@ struct Inner {
     features: serde_json::Map<String, Value>,
     feature_handler: Option<FeatureHandler>,
     deck_handler: Option<DeckHandler>,
+    action_handler: Option<ActionHandler>,
     /// Spotify officiel (compte) : source de la plateforme Spotify à la place de la page web, et destinataire de ses commandes.
     spotify_api: bool,
     api_sink: Option<ApiSink>,
@@ -1080,6 +1082,17 @@ impl Hub {
 
     fn features_msg(f: &serde_json::Map<String, Value>) -> String {
         json!({ "type": "features", "features": f }).to_string()
+    }
+
+    /// Installe la fonction qui exécute une action demandée par une touche de PhoneBox (fournie par le gestionnaire).
+    pub fn set_action_handler(&self, h: ActionHandler) {
+        self.inner.relock().action_handler = Some(h);
+    }
+
+    pub fn run_action(&self, id: &str) -> Result<(), String> {
+        // Le verrou du hub n'est PAS tenu pendant l'appel : le gestionnaire republie son état.
+        let h = self.inner.relock().action_handler.clone();
+        h.ok_or_else(|| "unavailable".to_string()).and_then(|h| h(id))
     }
 
     /// Installe la fonction qui applique un réglage riche demandé par le Stream Deck (fournie par le gestionnaire).

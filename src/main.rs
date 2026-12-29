@@ -23,6 +23,19 @@ fn main() {
     tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).with_writer(logs.clone()).init();
 
     let dir = config::config_dir();
+    // Touche d'un téléphone (PhoneBox) : on passe l'action à l'application ouverte et on repart, sans rien ouvrir.
+    let mut raw = std::env::args().skip(1);
+    if raw.next().as_deref() == Some("--do") {
+        let done = match (raw.next(), config::load_bridge(&dir), tokio::runtime::Builder::new_current_thread().enable_all().build()) {
+            (Some(action), Ok(b), Ok(rt)) => rt.block_on(music_compagnon::phonebox::send_action(b.port, &b.token, &action)),
+            _ => Err("usage : --do <action>".into()),
+        };
+        if let Err(e) = done {
+            eprintln!("Erreur : {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let (bridge, mut settings) = match (config::load_bridge(&dir), config::load_settings(&dir)) {
         (Ok(b), Ok(s)) => (b, s),
         (Err(e), _) | (_, Err(e)) => {
@@ -34,7 +47,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "Music Compagnon\n\n  (sans option)  ouvre l'interface graphique\n  --minimized    démarre masqué dans la zone de notification (Windows)\n  --headless     sans interface (console, Ctrl+C pour quitter)\n  --show-token   affiche le jeton de l'extension\n\nConfiguration : {}",
+            "Music Compagnon\n\n  (sans option)  ouvre l'interface graphique\n  --minimized    démarre masqué dans la zone de notification (Windows)\n  --headless     sans interface (console, Ctrl+C pour quitter)\n  --show-token   affiche le jeton de l'extension\n  --do <action>  commande l'application ouverte (touches PhoneBox)\n\nConfiguration : {}",
             dir.display()
         );
         return;

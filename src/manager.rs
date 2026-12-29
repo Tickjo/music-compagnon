@@ -60,6 +60,8 @@ struct Services {
     pool: discord::PresenterPool,
     feed: Option<AbortHandle>,
     lyrics: Option<AbortHandle>,
+    /// Entretien des touches et des états sur PhoneBox.
+    phonebox: Option<JoinHandle<()>>,
     /// (poignée de fenêtre utilisée, session multimédia)
     media: Option<(Option<usize>, MediaHandle)>,
     /// (port demandé, tâche du serveur de l'overlay stream)
@@ -220,6 +222,11 @@ impl Manager {
         let weak = Arc::downgrade(&me);
         me.hub.set_deck_handler(Arc::new(move |msg| match weak.upgrade() {
             Some(m) => m.deck_op(msg),
+            None => Err("unavailable".into()),
+        }));
+        let weak = Arc::downgrade(&me);
+        me.hub.set_action_handler(Arc::new(move |id| match weak.upgrade() {
+            Some(m) => crate::phonebox::perform(&m, id),
             None => Err("unavailable".into()),
         }));
         me.hub.set_features(me.features_snapshot());
@@ -921,6 +928,15 @@ impl Manager {
             let f = self.lyrics_fetcher.relock().clone().unwrap_or_else(crate::lyrics::lrclib_fetcher);
             svc.lyrics = Some(crate::lyrics::spawn(&self.hub, f, self.lyrics_store.clone()));
             tracing::info!("paroles activées");
+        }
+
+        let want_phonebox = flags.running && s.phonebox_enabled;
+        if !want_phonebox {
+            if let Some(h) = svc.phonebox.take() {
+                h.abort();
+            }
+        } else if svc.phonebox.is_none() {
+            svc.phonebox = Some(crate::phonebox::spawn(Arc::downgrade(&self), crate::phonebox::DEFAULT_URL));
         }
 
         // Synchronisation Deezer → Discord.

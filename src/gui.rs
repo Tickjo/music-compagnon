@@ -799,7 +799,7 @@ impl GuiApp {
         self.feature_card(
             ui,
             "PhoneBox",
-            crate::i18n::ts("Un vieux téléphone Android devient un écran musique : pochette, commandes et paroles."),
+            crate::i18n::ts("Un vieux téléphone Android commande toute l'application, comme un Stream Deck."),
             s.phonebox_enabled,
             Some(phone_chip),
             |m, on| m.set_phonebox(on),
@@ -835,8 +835,9 @@ impl GuiApp {
             *r = PhoneboxState::Working;
         }
         let ctx = ctx.clone();
+        let mgr = self.mgr.clone();
         self.rt.spawn(async move {
-            let outcome = crate::phonebox::connect(crate::phonebox::DEFAULT_URL).await;
+            let outcome = crate::phonebox::add_keys(&mgr).await;
             if let Ok(mut r) = result.lock() {
                 *r = PhoneboxState::Done(outcome);
             }
@@ -850,8 +851,8 @@ impl GuiApp {
         let message = match &state {
             PhoneboxState::Idle => None,
             PhoneboxState::Working => Some((crate::i18n::tr("Connexion à PhoneBox…"), TEXT_DIM)),
-            PhoneboxState::Done(Outcome::Added) => Some((crate::i18n::tr("C'est fait : sur le téléphone, glisse jusqu'à la page « Music Compagnon »."), GREEN)),
-            PhoneboxState::Done(Outcome::AlreadyThere) => Some((crate::i18n::tr("La page « Music Compagnon » est déjà sur le téléphone."), GREEN)),
+            PhoneboxState::Done(Outcome::Added) => Some((crate::i18n::tr("C'est fait : sur le téléphone, glisse jusqu'aux pages « Music Compagnon » et « MC »."), GREEN)),
+            PhoneboxState::Done(Outcome::AlreadyThere) => Some((crate::i18n::tr("Tout est déjà sur le téléphone."), GREEN)),
             PhoneboxState::Done(Outcome::NotRunning) => Some((crate::i18n::tr("PhoneBox ne répond pas. Installe-le et lance-le sur ce PC, puis réessaie."), ORANGE)),
             PhoneboxState::Done(Outcome::Failed(why)) => Some((crate::i18n::tr(&format!("PhoneBox : {why}")), RED)),
         };
@@ -860,7 +861,7 @@ impl GuiApp {
         }
         ui.horizontal(|ui| {
             let busy = state == PhoneboxState::Working;
-            if ui.add_enabled(!busy, egui::Button::new(crate::i18n::tr("Ajouter la page sur le téléphone"))).clicked() {
+            if ui.add_enabled(!busy, egui::Button::new(crate::i18n::tr("Mettre à jour le téléphone"))).clicked() {
                 self.phonebox_connect(ui.ctx());
             }
             if ui.button(crate::i18n::tr("Télécharger PhoneBox")).clicked() {
