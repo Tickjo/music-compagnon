@@ -123,6 +123,8 @@ fn wanted(keys: &Keys) -> Vec<(String, String, String)> {
         .map(|a| {
             let label = crate::i18n::tr(&a.label);
             let short = label.strip_prefix("Overlay : ").or_else(|| label.strip_prefix("Overlay: ")).unwrap_or(&label).to_string();
+            let mut c = short.chars();
+            let short = c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default();
             (key_id(&a.id), a.id, short)
         })
         .collect();
