@@ -1,1 +1,1 @@
-Nouvelle apparence : accueil avec pochette et paroles, menu à icônes, interface plus claire.
+Ajout du support de PhoneBox : commandez Music Compagnon depuis votre téléphone.

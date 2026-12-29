@@ -1,1 +1,1 @@
-New look: home screen with cover art and lyrics, icon menu, cleaner interface.
+PhoneBox support added: control Music Compagnon from your phone.

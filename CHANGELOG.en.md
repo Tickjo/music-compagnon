@@ -1,5 +1,8 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.19.1
+- **PhoneBox**: support added. A "Music Compagnon" page on your phone controls playback, services, the overlay and playlists (turn it on in Features → Phone).
+
 ## 1.19.0
 - **New look**: home screen with cover art and lyrics side by side, icon bar on the left, less text.
 - **Menu**: "Features" moves to second place and the bot uses the Discord logo. Full-size lyrics open from the button next to the timing control.

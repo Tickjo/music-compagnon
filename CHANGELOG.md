@@ -1,5 +1,8 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.19.1
+- **PhoneBox** : ajout du support. Une page « Music Compagnon » sur le téléphone commande la lecture, les services, l'overlay et les playlists (à activer dans Fonctionnalités → Téléphone).
+
 ## 1.19.0
 - **Nouvelle apparence** : accueil avec pochette et paroles côte à côte, barre d'icônes à gauche, moins de texte.
 - **Menu** : « Fonctionnalités » passe en deuxième, le bot porte le logo Discord. « Paroles en grand » s'ouvre par le bouton à côté du calage.
