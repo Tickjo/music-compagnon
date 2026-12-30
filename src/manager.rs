@@ -227,11 +227,6 @@ impl Manager {
             Some(m) => m.deck_op(msg),
             None => Err("unavailable".into()),
         }));
-        let weak = Arc::downgrade(&me);
-        me.hub.set_action_handler(Arc::new(move |id| match weak.upgrade() {
-            Some(m) => crate::phonebox::perform(&m, id),
-            None => Err("unavailable".into()),
-        }));
         me.hub.set_features(me.features_snapshot());
         // La source peut changer d'elle-même (plusieurs plateformes actives, la dernière lancée l'emporte) : Discord doit alors
         // passer sur l'application Discord de la nouvelle plateforme. La réconciliation ne fait rien si rien n'a changé.

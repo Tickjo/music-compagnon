@@ -96,9 +96,12 @@
     .tiles, .tiles.small { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .cols { grid-template-columns: minmax(0, 1fr); }
   }
+  #err { display: none; position: fixed; left: 4vmin; right: 4vmin; bottom: 4vmin; z-index: 9; background: #7f1d1d; color: #fff; border-radius: 2vmin; padding: 2vmin 3vmin; font-size: 3.6vmin; }
+  #err.on { display: block; }
 </style>
 <div id="app">
   <nav id="nav"></nav>
+  <div id="err" role="alert"></div>
   <main style="display:grid;min-height:0;grid-template:minmax(0,1fr)/minmax(0,1fr)">
     <section id="play" class="on">
       <div class="top">
@@ -141,7 +144,38 @@
   };
   function icon(el, name) { el.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + ICON[name] + '"/></svg>'; }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
-  function act(id) { var i = C.actions.indexOf(id); if (i >= 0) P.run('mc-action', i); }
+  function act(id) { send(id); }
+
+  // les commandes vont directement à Music Compagnon, par le réseau local : aucun raccourci PhoneBox
+  var host = 0, warning = 0;
+  function warn(text) {
+    $('err').textContent = text; $('err').classList.add('on');
+    clearTimeout(warning); warning = setTimeout(function () { $('err').classList.remove('on'); }, 6000);
+  }
+  function send(action, tried) {
+    var stop = new AbortController(), timer = setTimeout(function () { stop.abort(); }, 2500);
+    return fetch('http://' + C.hosts[host] + ':' + C.port + '/do', { method: 'POST', body: C.token + '\n' + action, signal: stop.signal })
+      .then(function (r) {
+        clearTimeout(timer);
+        if (!r.ok) return r.text().then(function (t) { warn(t || C.text.unreachable); });
+      }, function () {
+        clearTimeout(timer);
+        if ((tried || 0) + 1 >= C.hosts.length) return warn(C.text.unreachable);
+        host = (host + 1) % C.hosts.length;
+        return send(action, (tried || 0) + 1);
+      });
+  }
+  // un curseur qu'on fait glisser : une commande à la fois, et seulement la dernière valeur
+  var waiting = {}, sending = {};
+  function post(verb, value) {
+    waiting[verb] = value;
+    if (sending[verb]) return;
+    sending[verb] = true;
+    var v = waiting[verb]; delete waiting[verb];
+    send(verb + ':' + v).then(function () {
+      setTimeout(function () { sending[verb] = false; if (verb in waiting) post(verb, waiting[verb]); }, 200);
+    });
+  }
 
   var TABS = [['play', C.text.play], ['services', C.text.services], ['overlay', 'Overlay'], ['lists', 'Playlists']];
   function show(id) {
@@ -154,9 +188,9 @@
   });
 
   icon($('art'), 'note'); icon($('prev'), 'prev'); icon($('next'), 'next'); icon($('toggle'), 'play'); icon($('mute'), 'vol');
-  $('prev').onclick = function () { P.run('mc-prev'); };
-  $('next').onclick = function () { P.run('mc-next'); };
-  $('toggle').onclick = function () { P.run('mc-play'); };
+  $('prev').onclick = function () { send('prev'); };
+  $('next').onclick = function () { send('next'); };
+  $('toggle').onclick = function () { send('play_pause'); };
   $('mute').onclick = function () { act('mute'); };
 
   // interrupteurs
@@ -241,14 +275,14 @@
       back.onclick = function () { opened = null; drawLists(); };
       add(head, 'b', '', lists[opened][0]);
       var n = opened;
-      add(head, 'button', 'go', C.text.all).onclick = function () { P.run('mc-playlist', n); show('play'); };
+      add(head, 'button', 'go', C.text.all).onclick = function () { send('playlist:' + n); show('play'); };
       var c = content && content.n === opened ? content : null;
       if (!c || c.loading) add(box, 'div', 'note', C.text.loading);
       else if (c.error) add(box, 'div', 'note', c.error);
       else if (!c.tracks.length) add(box, 'div', 'note', C.text.emptyList);
       else {
         var items = add(box, 'div', '');
-        c.tracks.forEach(function (t, i) { track(items, t, function () { P.run('mc-track', i); show('play'); }); });
+        c.tracks.forEach(function (t, i) { track(items, t, function () { send('track:' + i); show('play'); }); });
       }
       return;
     }
@@ -261,14 +295,14 @@
       txt.style.minWidth = 0;
       add(txt, 'div', '', l[0]);
       if (l[2]) add(txt, 'small', '', l[2] + ' ' + C.text.tracks);
-      card.onclick = function () { opened = i; content = content && content.n === i ? content : null; drawLists(); box.scrollTop = 0; P.run('mc-open', i); };
+      card.onclick = function () { opened = i; content = content && content.n === i ? content : null; drawLists(); box.scrollTop = 0; send('open:' + i); };
     });
     if (!lists.length) add(box, 'div', 'note', C.text.noLists);
   }
   icon($('openlists'), 'list'); $('openlists').appendChild(el('span', '', 'Playlists'));
   $('openlists').onclick = function () { show('lists'); };
   icon($('shuffle'), 'shuffle'); $('shuffle').setAttribute('aria-label', C.text.shuffle);
-  $('shuffle').onclick = function () { $('shuffle').classList.toggle('on'); P.run('mc-shuffle'); };
+  $('shuffle').onclick = function () { $('shuffle').classList.toggle('on'); send('shuffle'); };
   $('qtitle').textContent = C.text.queue;
 
   // curseurs : tant que le doigt est posé, les nouvelles du PC ne déplacent pas le curseur
@@ -276,8 +310,8 @@
   ['seek', 'vol'].forEach(function (id) {
     var s = $(id);
     function fill() { s.style.setProperty('--v', (s.value / s.max * 100) + '%'); }
-    s.oninput = function () { held[id] = Date.now() + 2000; fill(); if (id === 'vol') P.run('mc-volume', Number(s.value)); };
-    s.onchange = function () { held[id] = Date.now() + 2000; if (id === 'seek') P.run('mc-seek', Number(s.value)); };
+    s.oninput = function () { held[id] = Date.now() + 2000; fill(); if (id === 'vol') post('volume', s.value); };
+    s.onchange = function () { held[id] = Date.now() + 2000; if (id === 'seek') post('seek', s.value); };
     s.fill = fill;
   });
   function slide(id, v) { if ((held[id] || 0) > Date.now()) return; var s = $(id); s.value = v; s.fill(); }
@@ -324,7 +358,7 @@
       var items = v && v.items;
       if (!items) return add(box, 'div', 'note', C.text.noQueue);
       if (!items.length) return add(box, 'div', 'note', C.text.emptyQueue);
-      items.forEach(function (t, i) { track(box, t, v.jump ? function () { P.run('mc-jump', i); } : null); });
+      items.forEach(function (t, i) { track(box, t, v.jump ? function () { send('jump:' + i); } : null); });
     }
   };
   draw.mc_now({}); draw.mc_lists([]);

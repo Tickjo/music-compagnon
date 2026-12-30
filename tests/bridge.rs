@@ -244,16 +244,3 @@ async fn streamdeck_wrong_token_is_closed() {
     hello(&mut w, "streamdeck", "faux").await;
     assert_eq!(next_close_code(&mut w).await, Some(4403));
 }
-
-#[tokio::test]
-async fn a_phone_key_reaches_the_running_app_even_with_services_off() {
-    let hub = Arc::new(Hub::new());
-    hub.set_flags(music_compagnon::state::Flags::OFF);
-    hub.set_action_handler(Arc::new(|id| if id == "next" { Ok(()) } else { Err("action inconnue".into()) }));
-    let l = bridge::bind(0).await.unwrap();
-    let port = l.local_addr().unwrap().port();
-    tokio::spawn(bridge::serve(hub, l, TOKEN.into()));
-    assert_eq!(music_compagnon::phonebox::send_action(port, TOKEN, "next").await, Ok(()));
-    assert_eq!(music_compagnon::phonebox::send_action(port, TOKEN, "x").await, Err("action inconnue".into()));
-    assert!(music_compagnon::phonebox::send_action(port, "mauvais", "next").await.is_err(), "jeton obligatoire");
-}

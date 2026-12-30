@@ -90,7 +90,6 @@ async fn handle(hub: Arc<Hub>, stream: TcpStream, token: Arc<String>) {
     });
 
     let mut role: Option<(Role, u64)> = None;
-    let mut control = false;
     loop {
         let wait = if role.is_none() { HELLO_TIMEOUT } else { IDLE_LIMIT };
         let msg = match timeout(wait, source.next()).await {
@@ -126,20 +125,6 @@ async fn handle(hub: Arc<Hub>, stream: TcpStream, token: Arc<String>) {
                 };
                 let ok_token = value.get("token").and_then(Value::as_str).is_some_and(|t| safe_eq(t, &token));
                 let is_hello = value.get("type").and_then(Value::as_str) == Some("hello");
-                // Touche PhoneBox (`--do`) : une action, une réponse, puis on ferme. Rien n'est enregistré.
-                if is_hello && ok_token && value.get("role").and_then(Value::as_str) == Some("control") {
-                    control = true;
-                    continue;
-                }
-                if control && value.get("type").and_then(Value::as_str) == Some("action") {
-                    let res = hub.run_action(value.get("id").and_then(Value::as_str).unwrap_or(""));
-                    let m = match res {
-                        Ok(()) => serde_json::json!({ "type": "result", "ok": true }),
-                        Err(e) => serde_json::json!({ "type": "result", "ok": false, "error": e }),
-                    };
-                    let _ = out_tx.send(Out::Text(m.to_string()));
-                    break;
-                }
                 match (is_hello && ok_token, ok_role) {
                     (true, Some(r)) => {
                         let Some(id) = hub.register(r, out_tx.clone()) else {

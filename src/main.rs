@@ -23,17 +23,8 @@ fn main() {
     tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false).with_writer(logs.clone()).init();
 
     let dir = config::config_dir();
-    // Touche d'un téléphone (PhoneBox) : on passe l'action à l'application ouverte et on repart, sans rien ouvrir.
-    let mut raw = std::env::args().skip(1);
-    if raw.next().as_deref() == Some("--do") {
-        let done = match (music_compagnon::phonebox::action_of(raw), config::load_bridge(&dir), tokio::runtime::Builder::new_current_thread().enable_all().build()) {
-            (Some(action), Ok(b), Ok(rt)) => rt.block_on(music_compagnon::phonebox::send_action(b.port, &b.token, &action)),
-            _ => Err("usage : --do <action>".into()),
-        };
-        if let Err(e) = done {
-            eprintln!("Erreur : {e}");
-            std::process::exit(1);
-        }
+    // raccourci laissé par une version précédente (PhoneBox) : surtout ne pas ouvrir de fenêtre
+    if std::env::args().nth(1).as_deref() == Some("--do") {
         return;
     }
     let (bridge, mut settings) = match (config::load_bridge(&dir), config::load_settings(&dir)) {

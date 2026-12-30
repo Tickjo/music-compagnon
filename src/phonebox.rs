@@ -1,15 +1,13 @@
 //! PhoneBox (<https://github.com/ersinkoc/phonebox>) : un vieux téléphone Android en écran posé sur le bureau.
 //!
-//! Les « plugins » de PhoneBox sont en lecture seule : ils ne peuvent rien commander. Son widget « Custom HTML », lui, peut
-//! lancer des touches. On ajoute donc par son API locale **une page** contenant notre interface (`phonebox.html`) et les
-//! quelques touches qu'elle utilise. Une touche relance ce programme avec `--do <action>`, qui transmet l'action à
-//! l'application ouverte par le serveur local (le jeton reste dans la configuration, PhoneBox ne le connaît pas). Ce que
-//! l'interface affiche (morceau, pochette, paroles, interrupteurs, playlists) est envoyé à `/api/push`.
+//! Les « plugins » de PhoneBox sont en lecture seule : ils ne peuvent rien commander. On ajoute donc par son API locale
+//! **une page** contenant notre interface (`phonebox.html`) et **un seul raccourci**, qui ouvre l'application sur le PC.
+//! L'interface commande l'application directement par le réseau local (voir `phonelink`), sans raccourci. Ce qu'elle
+//! affiche (morceau, pochette, paroles, interrupteurs, playlists) est envoyé à `/api/push`.
 //!
-//! Les autres pages et touches ne sont pas modifiées, et PhoneBox conserve les clés et mots de passe qu'il n'envoie pas.
+//! Les autres pages et raccourcis ne sont pas modifiés, et PhoneBox conserve les clés et mots de passe qu'il n'envoie pas.
 
 use crate::manager::Manager;
-use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -34,15 +32,16 @@ pub enum Outcome {
 
 /// Ce qu'il faut savoir de l'application pour installer l'interface.
 #[derive(Clone, PartialEq)]
-pub struct Keys {
-    /// Chemin de ce programme, lancé par chaque touche.
+pub struct Install {
+    /// Chemin de ce programme, lancé par le raccourci qui ouvre l'application.
     pub exe: String,
-    /// La page de l'interface, traduite.
+    /// La page de l'interface, traduite, avec de quoi joindre ce PC.
     pub html: String,
 }
 
 /// L'interface du téléphone, avec ses libellés dans la langue choisie.
-pub fn page_html() -> String {
+/// `hosts` et `token` : où et comment la page envoie ses commandes (voir `phonelink`).
+pub fn page_html(hosts: &[String], token: &str) -> String {
     use crate::i18n::tr;
     let actions = crate::hotkeys::actions();
     let short = |id: &str| {
@@ -62,8 +61,9 @@ pub fn page_html() -> String {
     let shown = [("cover", tr("Pochette")), ("title", tr("Titre")), ("artist", tr("Artiste")), ("album", tr("Album")), ("progress", tr("Progression")), ("buttons", tr("Boutons")), ("service", tr("Service")), ("lyrics", tr("Paroles"))]
         .map(|(k, label)| json!({ "id": format!("option_show_{k}"), "key": format!("opt_show_{k}"), "label": label }));
     let config = json!({
-        // le numéro d'une action dans cette liste est ce que la touche « mc-action » reçoit
-        "actions": actions.iter().map(|a| a.id.clone()).collect::<Vec<_>>(),
+        "hosts": hosts,
+        "port": crate::phonelink::PORT,
+        "token": token,
         "features": group("feature_"),
         "platforms": group("platform_"),
         "shown": shown,
@@ -74,7 +74,7 @@ pub fn page_html() -> String {
             pair(tr("Style"), "overlay_style_prev", "overlay_style_next", "‹", "›"),
         ],
         "buttons": buttons,
-        "text": { "play": tr("Lecture"), "services": tr("Services"), "platforms": tr("Plateformes"), "nothing": tr("Rien en lecture"), "noLists": tr("Aucune playlist pour l'instant."), "on": tr("Activé"), "off": tr("Désactivé"), "broadcast": tr("Diffusion"), "look": tr("Apparence"), "shown": tr("Affiché sur l'overlay"), "behaviour": tr("Comportement"), "queue": tr("À suivre"), "noQueue": tr("Pas de liste de lecture avec cette plateforme."), "emptyQueue": tr("Rien à suivre"), "all": tr("Tout lire"), "loading": tr("Chargement…"), "tracks": tr("titres"), "emptyList": tr("Cette playlist est vide"), "shuffle": tr("Aléatoire") },
+        "text": { "play": tr("Lecture"), "services": tr("Services"), "platforms": tr("Plateformes"), "nothing": tr("Rien en lecture"), "noLists": tr("Aucune playlist pour l'instant."), "on": tr("Activé"), "off": tr("Désactivé"), "broadcast": tr("Diffusion"), "look": tr("Apparence"), "shown": tr("Affiché sur l'overlay"), "behaviour": tr("Comportement"), "queue": tr("À suivre"), "noQueue": tr("Pas de liste de lecture avec cette plateforme."), "emptyQueue": tr("Rien à suivre"), "all": tr("Tout lire"), "loading": tr("Chargement…"), "tracks": tr("titres"), "emptyList": tr("Cette playlist est vide"), "shuffle": tr("Aléatoire"), "unreachable": tr("PC injoignable : vérifie que le téléphone est sur le même Wi-Fi et que le pare-feu de Windows autorise Music Compagnon.") },
     });
     include_str!("phonebox.html").replace("/*CONFIG*/null", &config.to_string().replace("</", "<\\/"))
 }
@@ -106,6 +106,10 @@ pub struct Remote {
     open_ids: Vec<String>,
     /// Identifiants des titres de la liste de lecture affichée (Deezer).
     queue_ids: Vec<String>,
+    /// Jeton attendu avec les commandes du téléphone (vide tant que rien n'est à l'écoute).
+    token: String,
+    /// Pourquoi le téléphone ne peut pas commander (port pris).
+    pub link_error: Option<String>,
 }
 
 fn remote(mgr: &Manager) -> std::sync::MutexGuard<'_, Remote> {
@@ -312,11 +316,19 @@ fn opened(mgr: &Manager, thumbs: &mut Thumbs) -> Value {
     json!({ "n": n, "loading": tracks.is_none() && error.is_empty(), "error": error, "tracks": tracks.map(|t| rows(t.into_iter())).unwrap_or_default() })
 }
 
-fn keys_of() -> Keys {
-    Keys { exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), html: page_html() }
+fn install_of(mgr: &Manager) -> Install {
+    let token = {
+        let mut r = remote(mgr);
+        if r.token.is_empty() {
+            r.token = crate::config::random_token(16);
+        }
+        r.token.clone()
+    };
+    let hosts: Vec<String> = crate::phonelink::lan_address().into_iter().chain(["127.0.0.1".to_string()]).collect();
+    Install { exe: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), html: page_html(&hosts, &token) }
 }
 
-/// Exécute une action reçue du téléphone : celles des raccourcis, plus celles qui portent un nombre.
+/// Exécute une action reçue du téléphone : celles des raccourcis clavier, plus celles qui portent un nombre.
 pub fn perform(mgr: &Arc<Manager>, id: &str) -> Result<(), String> {
     if id == "shuffle" {
         return mgr.toggle_shuffle().map_err(String::from);
@@ -324,10 +336,6 @@ pub fn perform(mgr: &Arc<Manager>, id: &str) -> Result<(), String> {
     let Some((verb, n)) = id.split_once(':') else { return crate::hotkeys::perform(mgr, id) };
     let n = n.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0).ok_or("nombre attendu")?;
     match verb {
-        "action" => {
-            let a = crate::hotkeys::actions().into_iter().nth(n as usize).ok_or("action inconnue")?;
-            crate::hotkeys::perform(mgr, &a.id)
-        }
         "volume" => crate::hotkeys::set_volume(mgr, n / 100.0),
         "seek" => {
             let dur = mgr.hub.last_state().and_then(|s| s.get("duration").and_then(Value::as_f64)).filter(|d| *d > 0.0).ok_or("durée inconnue")?;
@@ -393,76 +401,45 @@ fn play(mgr: &Arc<Manager>, list: &Playlist, from: Option<usize>) -> Result<(), 
     Ok(())
 }
 
-/// Ce qui suit `--do` sur la ligne de commande : « play_pause », ou « volume 30 » (rendu en « volume:30 »).
-/// PhoneBox n'accepte un nombre que comme argument à part, d'où les deux mots.
-pub fn action_of(mut args: impl Iterator<Item = String>) -> Option<String> {
-    let verb = args.next()?;
-    Some(match args.next() {
-        Some(n) => format!("{verb}:{n}"),
-        None => verb,
-    })
-}
-
-/// Les touches dont l'interface se sert : (identifiant, argument de `--do`, libellé, plus grand nombre accepté).
-const KEYS: [(&str, &str, &str, Option<u32>); 11] = [
-    ("mc-play", "play_pause", "Lecture / pause", None),
-    ("mc-prev", "prev", "Titre précédent", None),
-    ("mc-shuffle", "shuffle", "Aléatoire", None),
-    ("mc-next", "next", "Titre suivant", None),
-    ("mc-action", "action {value}", "Réglage", Some(99)),
-    ("mc-volume", "volume {value}", "Volume", Some(100)),
-    ("mc-seek", "seek {value}", "Position", Some(1000)),
-    ("mc-playlist", "playlist {value}", "Playlist", Some(999)),
-    ("mc-open", "open {value}", "Ouvrir une playlist", Some(999)),
-    ("mc-track", "track {value}", "Titre d'une playlist", Some(9999)),
-    ("mc-jump", "jump {value}", "Liste de lecture", Some(999)),
-];
+/// Le seul raccourci ajouté chez PhoneBox : ouvrir l'application sur le PC.
+const SHORTCUT: &str = "mc-ouvrir";
 
 /// Pages de la version d'essai précédente (des grilles de touches), à retirer.
 const OLD_PAGES: [&str; 3] = ["mc-reglages", "mc-overlay", "mc-playlists"];
 
 /// Met les réglages de PhoneBox à jour et dit s'ils ont changé. `add` : l'utilisateur le demande, on installe.
 /// Sinon (au démarrage) on ne fait qu'entretenir ce qui est déjà là.
-pub fn update(settings: &mut Value, keys: &Keys, add: bool) -> Result<bool, String> {
+pub fn update(settings: &mut Value, install: &Install, add: bool) -> Result<bool, String> {
     let before = settings.clone();
     let root = settings.as_object_mut().ok_or("réglages illisibles")?;
     if !root.get("pages").and_then(Value::as_array).is_some_and(|p| !p.is_empty()) {
         return Err("réglages sans pages".into());
     }
+    let has_page = root["pages"].as_array().is_some_and(|p| p.iter().any(|p| p["id"] == PAGE_ID));
     let list = root.entry("shortcuts").or_insert_with(|| json!([]));
-    let list = list.as_array_mut().ok_or("touches illisibles")?;
-    let ours = |s: &Value| s["id"].as_str().is_some_and(|i| i.starts_with("mc-")) && s["args"].as_str().is_some_and(|a| a.starts_with("--do "));
-    if !add && !list.iter().any(ours) {
-        *settings = before;
+    let list = list.as_array_mut().ok_or("raccourcis illisibles")?;
+    // les raccourcis que les versions précédentes faisaient passer par « --do »
+    let old = |s: &Value| s["id"].as_str().is_some_and(|i| i.starts_with("mc-")) && s["args"].as_str().is_some_and(|a| a.starts_with("--do "));
+    let migrating = list.iter().any(old);
+    if !add && !migrating && !has_page {
         return Ok(false);
     }
-    list.retain(|s| !(ours(s) && !KEYS.iter().any(|k| s["id"] == k.0)));
-    for (id, action, label, max) in KEYS {
-        let at = match list.iter().position(|s| s["id"] == id) {
-            // une touche de l'utilisateur porte ce nom : on n'y touche pas
-            Some(i) if !ours(&list[i]) => continue,
-            Some(i) => i,
-            None => {
-                list.push(json!({ "id": id, "label": format!("Music Compagnon : {}", crate::i18n::tr(label)), "icon": "🎵", "color": "#2563eb" }));
-                list.len() - 1
-            }
-        };
-        let s = &mut list[at];
-        s["cmd"] = json!(keys.exe);
-        s["args"] = json!(format!("--do {action}"));
-        if let Some(max) = max {
-            s["value"] = json!({ "min": 0, "max": max, "step": 1 });
-        }
+    list.retain(|s| !old(s));
+    match list.iter_mut().find(|s| s["id"] == SHORTCUT) {
+        Some(s) => s["cmd"] = json!(install.exe),
+        // supprimé par l'utilisateur : on ne le remet que s'il le demande
+        None if add || migrating => list.push(json!({ "id": SHORTCUT, "label": "Music Compagnon", "icon": "🎵", "color": "#2563eb", "cmd": install.exe })),
+        None => {}
     }
 
     let pages = root.get_mut("pages").and_then(Value::as_array_mut).ok_or("réglages sans pages")?;
     let all_ours = |p: &Value| p["widgets"].as_array().is_some_and(|w| w.iter().all(|w| w["id"].as_str().is_some_and(|i| i.starts_with("mc-"))));
     pages.retain(|p| !(OLD_PAGES.iter().any(|id| p["id"] == *id) && all_ours(p)));
-    let app = json!([{ "id": "mc-app", "type": "html", "x": 0, "y": 0, "w": 12, "h": 6, "options": { "html": keys.html, "transparent": true } }]);
+    let app = json!([{ "id": "mc-app", "type": "html", "x": 0, "y": 0, "w": 12, "h": 6, "options": { "html": install.html, "transparent": true } }]);
     match pages.iter_mut().find(|p| p["id"] == PAGE_ID) {
         Some(p) => {
             if let Some(w) = p["widgets"].as_array_mut().and_then(|w| w.iter_mut().find(|w| w["id"] == "mc-app")) {
-                w["options"]["html"] = json!(keys.html);
+                w["options"]["html"] = json!(install.html);
             } else if all_ours(p) {
                 p["widgets"] = app;
             }
@@ -550,7 +527,7 @@ fn http() -> Result<reqwest::Client, reqwest::Error> {
 
 /// Met à jour les touches et les pages chez l'agent à l'adresse `base` (voir `update`).
 /// Réessaie une fois si les réglages ont changé entre-temps.
-pub async fn connect(base: &str, keys: &Keys, add: bool) -> Outcome {
+pub async fn connect(base: &str, install: &Install, add: bool) -> Outcome {
     let client = match http() {
         Ok(c) => c,
         Err(e) => return Outcome::Failed(e.to_string()),
@@ -565,20 +542,20 @@ pub async fn connect(base: &str, keys: &Keys, add: bool) -> Outcome {
     if info.get("version").is_none() || info.get("configPath").is_none() {
         return Outcome::Failed("ce n'est pas PhoneBox qui répond sur ce port".into());
     }
-    match write_page(&client, base, keys, add).await {
+    match write_page(&client, base, install, add).await {
         Ok(Some(o)) => o,
-        Ok(None) => write_page(&client, base, keys, add).await.ok().flatten().unwrap_or_else(|| Outcome::Failed("les réglages changent en même temps, réessaie".into())),
+        Ok(None) => write_page(&client, base, install, add).await.ok().flatten().unwrap_or_else(|| Outcome::Failed("les réglages changent en même temps, réessaie".into())),
         Err(e) => Outcome::Failed(e),
     }
 }
 
 /// `Ok(None)` : conflit de version, à recommencer.
-async fn write_page(client: &reqwest::Client, base: &str, keys: &Keys, add: bool) -> Result<Option<Outcome>, String> {
+async fn write_page(client: &reqwest::Client, base: &str, install: &Install, add: bool) -> Result<Option<Outcome>, String> {
     let url = format!("{base}/api/settings");
     let r = client.get(&url).send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?;
     let version = r.headers().get("x-config-version").and_then(|v| v.to_str().ok()).map(str::to_string).ok_or("version des réglages absente")?;
     let mut settings: Value = serde_json::from_slice(&r.bytes().await.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    if !update(&mut settings, keys, add)? {
+    if !update(&mut settings, install, add)? {
         return Ok(Some(Outcome::AlreadyThere));
     }
     let r = client
@@ -600,8 +577,8 @@ async fn write_page(client: &reqwest::Client, base: &str, keys: &Keys, add: bool
 }
 
 /// Demande de l'utilisateur, depuis l'interface : installe l'interface sur le téléphone.
-pub async fn add_keys() -> Outcome {
-    connect(DEFAULT_URL, &keys_of(), true).await
+pub async fn add_to_phone(mgr: &Manager) -> Outcome {
+    connect(DEFAULT_URL, &install_of(mgr), true).await
 }
 
 /// Tant que PhoneBox est activé : garde l'interface du téléphone à jour (version, langue) et lui envoie ce qu'elle affiche
@@ -611,7 +588,9 @@ pub fn spawn(mgr: Weak<Manager>, base: &'static str) -> tokio::task::JoinHandle<
         let Ok(client) = http() else { return };
         let mut sent: std::collections::HashMap<&str, Value> = Default::default();
         let mut covers = (String::new(), json!(""));
-        let mut synced: Option<Keys> = None;
+        let mut synced: Option<Install> = None;
+        // la voie de commande vit et meurt avec cette tâche
+        let mut link = tokio::task::JoinSet::new();
         let mut playing = String::new();
         let mut asked: Option<u64> = None;
         let mut thumbs = Thumbs::default();
@@ -641,9 +620,21 @@ pub fn spawn(mgr: Weak<Manager>, base: &'static str) -> tokio::task::JoinHandle<
             if tick % 30 == 0 {
                 // les vignettes sont lourdes et PhoneBox les garde : on ne les renvoie que si elles changent
                 sent.retain(|key, _| THUMB_KEYS.contains(key));
-                let keys = keys_of();
-                if synced.as_ref() != Some(&keys) && matches!(connect(base, &keys, false).await, Outcome::Added | Outcome::AlreadyThere) {
-                    synced = Some(keys);
+                let Some(m) = mgr.upgrade() else { return };
+                let install = install_of(&m);
+                if link.is_empty() {
+                    match tokio::net::TcpListener::bind(("0.0.0.0", crate::phonelink::PORT)).await {
+                        Ok(l) => {
+                            let token = remote(&m).token.clone();
+                            link.spawn(crate::phonelink::serve(mgr.clone(), l, token));
+                            remote(&m).link_error = None;
+                        }
+                        Err(e) => remote(&m).link_error = Some(e.to_string()),
+                    }
+                }
+                drop(m);
+                if synced.as_ref() != Some(&install) && matches!(connect(base, &install, false).await, Outcome::Added | Outcome::AlreadyThere) {
+                    synced = Some(install);
                 }
             }
             for (key, value) in shown {
@@ -661,33 +652,12 @@ pub fn spawn(mgr: Weak<Manager>, base: &'static str) -> tokio::task::JoinHandle<
     })
 }
 
-/// `--do <action>` : transmet l'action à l'application déjà ouverte.
-pub async fn send_action(port: u16, token: &str, action: &str) -> Result<(), String> {
-    use tokio_tungstenite::tungstenite::Message;
-    let go = async {
-        let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}")).await.map_err(|_| "Music Compagnon n'est pas ouvert".to_string())?;
-        for m in [json!({ "type": "hello", "role": "control", "token": token }), json!({ "type": "action", "id": action })] {
-            ws.send(Message::text(m.to_string())).await.map_err(|e| e.to_string())?;
-        }
-        while let Some(Ok(m)) = ws.next().await {
-            if let Ok(v) = serde_json::from_str::<Value>(m.to_text().unwrap_or_default())
-                && v["type"] == "result"
-            {
-                let _ = ws.close(None).await;
-                return if v["ok"] == true { Ok(()) } else { Err(v["error"].as_str().unwrap_or("refusé").to_string()) };
-            }
-        }
-        Err("refusé".to_string())
-    };
-    tokio::time::timeout(Duration::from_secs(5), go).await.map_err(|_| "pas de réponse".to_string())?
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn keys() -> Keys {
-        Keys { exe: r"C:\Apps\mc.exe".into(), html: "<div>v1</div>".into() }
+    fn install() -> Install {
+        Install { exe: r"C:\Apps\mc.exe".into(), html: "<div>v1</div>".into() }
     }
 
     fn by_id<'a>(s: &'a Value, list: &str, id: &str) -> Option<&'a Value> {
@@ -695,49 +665,40 @@ mod tests {
     }
 
     #[test]
-    fn one_page_and_its_keys_are_installed_without_touching_the_rest() {
+    fn one_page_and_a_single_shortcut_are_installed_without_touching_the_rest() {
         let before = json!({"weather": {"city": "Lyon"}, "pages": [{"id": "home", "widgets": [{"id": "m", "type": "media"}]}], "shortcuts": [{"id": "calc", "cmd": "calc.exe"}]});
         let mut s = before.clone();
-        assert_eq!(update(&mut s, &keys(), false), Ok(false), "rien n'est ajouté sans demande");
-        assert_eq!(update(&mut s, &keys(), true), Ok(true));
+        assert_eq!(update(&mut s, &install(), false), Ok(false), "rien n'est ajouté sans demande");
+        assert_eq!(update(&mut s, &install(), true), Ok(true));
         assert_eq!(s["weather"], before["weather"]);
         assert_eq!(s["pages"][0], before["pages"][0], "la lecture en cours de PhoneBox reste la sienne");
         assert_eq!(s["shortcuts"][0], before["shortcuts"][0]);
         assert_eq!(s["pages"].as_array().unwrap().len(), 2);
-        assert_eq!(s["shortcuts"].as_array().unwrap().len(), 1 + KEYS.len());
-        assert_eq!(by_id(&s, "shortcuts", "mc-volume").unwrap()["value"]["max"], 100);
+        assert_eq!(s["shortcuts"].as_array().unwrap().len(), 2, "un seul raccourci");
+        assert_eq!(by_id(&s, "shortcuts", SHORTCUT).unwrap()["cmd"], r"C:\Apps\mc.exe");
         let once = s.clone();
-        assert_eq!(update(&mut s, &keys(), true), Ok(false));
+        assert_eq!(update(&mut s, &install(), true), Ok(false));
         assert_eq!(s, once);
-        assert!(update(&mut json!({}), &keys(), true).is_err(), "réglages inattendus : on n'écrit rien");
+        // supprimé par l'utilisateur : la page continue de marcher et de se mettre à jour, il ne revient pas
+        s["shortcuts"] = json!([]);
+        let new = Install { exe: r"D:\mc.exe".into(), html: "<div>v2</div>".into() };
+        assert_eq!(update(&mut s, &new, false), Ok(true));
+        assert_eq!(s["shortcuts"], json!([]));
+        assert_eq!(by_id(&s, "pages", PAGE_ID).unwrap()["widgets"][0]["options"]["html"], "<div>v2</div>");
+        assert!(update(&mut json!({}), &install(), true).is_err(), "réglages inattendus : on n'écrit rien");
     }
 
     #[test]
-    fn the_previous_grids_are_replaced_and_a_new_version_updates_the_page() {
+    fn the_keys_of_earlier_versions_are_removed_at_startup() {
         let mut s = json!({
             "pages": [{"id": "home"}, {"id": PAGE_ID, "widgets": [{"id": "mc-media"}, {"id": "mc-lyrics"}]}, {"id": "mc-overlay", "widgets": [{"id": "mc-overlay-keys"}]}],
-            "shortcuts": [{"id": "mc-mute", "args": "--do mute"}, {"id": "mc-next", "args": "--do next", "label": "Zappe"}],
+            "shortcuts": [{"id": "mc-mute", "args": "--do mute"}, {"id": "mc-volume", "args": "--do volume {value}"}, {"id": "mc-perso", "cmd": "a.exe"}],
         });
-        assert_eq!(update(&mut s, &keys(), false), Ok(true));
-        assert!(by_id(&s, "pages", "mc-overlay").is_none() && by_id(&s, "shortcuts", "mc-mute").is_none());
+        assert_eq!(update(&mut s, &install(), false), Ok(true));
+        assert!(by_id(&s, "pages", "mc-overlay").is_none());
+        let ids: Vec<_> = s["shortcuts"].as_array().unwrap().iter().map(|k| k["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["mc-perso", SHORTCUT]);
         assert_eq!(by_id(&s, "pages", PAGE_ID).unwrap()["widgets"][0]["id"], "mc-app");
-        assert_eq!(by_id(&s, "shortcuts", "mc-next").unwrap()["label"], "Zappe", "le nom choisi reste");
-        let new = Keys { exe: r"D:\mc.exe".into(), html: "<div>v2</div>".into() };
-        assert_eq!(update(&mut s, &new, false), Ok(true));
-        assert_eq!(by_id(&s, "pages", PAGE_ID).unwrap()["widgets"][0]["options"]["html"], "<div>v2</div>");
-        assert_eq!(by_id(&s, "shortcuts", "mc-play").unwrap()["cmd"], r"D:\mc.exe");
-    }
-
-    #[test]
-    fn phonebox_accepts_every_number_key() {
-        for (id, args, _, max) in KEYS {
-            // règle de PhoneBox (ShortcutValues.Embedded) : `{value}` doit être un argument à lui tout seul
-            assert_eq!(args.split(' ').any(|w| w == "{value}"), max.is_some(), "{id}");
-            assert!(args.split(' ').all(|w| w == "{value}" || !w.contains("{value}")), "{id}");
-        }
-        let sent = |line: &str| action_of(line.split(' ').map(String::from));
-        assert_eq!(sent("volume 30").as_deref(), Some("volume:30"));
-        assert_eq!(sent("play_pause").as_deref(), Some("play_pause"));
     }
 
     #[test]
@@ -766,7 +727,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_shuffle_key_reaches_the_browser() {
+    async fn the_shuffle_button_reaches_the_browser() {
         let dir = std::env::temp_dir().join(format!("pb-sh-{}", crate::config::random_token(6)));
         let mgr = Manager::new(tokio::runtime::Handle::current(), dir, crate::config::BridgeConfig { port: 0, token: "t".into() }, Default::default());
         mgr.hub.set_flags(crate::state::Flags::ALL_ON);
@@ -779,13 +740,20 @@ mod tests {
     }
 
     #[test]
-    fn the_interface_names_every_action() {
-        let html = page_html();
+    fn the_interface_only_sends_known_actions() {
+        let html = page_html(&["192.168.1.2".into()], "jeton");
+        assert!(html.contains("192.168.1.2") && !html.contains("P.run"), "aucun raccourci PhoneBox");
         assert!(!html.contains("/*CONFIG*/"));
-        for a in crate::hotkeys::actions() {
-            assert!(html.contains(&format!("\"{}\"", a.id)), "{}", a.id);
+        // tout ce que la page envoie tel quel est une action connue
+        let known: Vec<String> = crate::hotkeys::actions().into_iter().map(|a| a.id).collect();
+        let mut sent: Vec<&str> = ["send('", "act('"].iter().flat_map(|call| html.split(call).skip(1)).filter_map(|s| s.split_once('\'').map(|(id, _)| id)).filter(|id| !id.ends_with(':') && *id != "shuffle").collect();
+        for part in ["\"id\":\"", "\"less\":\"", "\"more\":\""] {
+            sent.extend(html.split(part).skip(1).filter_map(|s| s.split_once('"').map(|(id, _)| id)));
         }
-        assert!(crate::hotkeys::actions().len() <= 100, "la touche mc-action accepte 0 à 99");
+        assert!(sent.len() > 20, "{sent:?}");
+        for id in sent {
+            assert!(known.iter().any(|k| k == id), "{id}");
+        }
     }
 
     /// Faux agent : répond dans l'ordre et garde les requêtes reçues.
@@ -833,7 +801,7 @@ mod tests {
             ("200 OK", "X-A: 1", "{}"),
         ])
         .await;
-        assert_eq!(connect(&url, &keys(), true).await, Outcome::Added);
+        assert_eq!(connect(&url, &install(), true).await, Outcome::Added);
         let seen = seen.lock().unwrap();
         let put = seen[4].to_lowercase();
         assert!(put.starts_with("put /api/settings") && put.contains("x-config-version: 5") && put.contains("music-compagnon"), "{put}");
@@ -842,9 +810,9 @@ mod tests {
     #[tokio::test]
     async fn another_program_on_the_port_is_never_written_to() {
         let (url, seen) = fake(vec![("200 OK", "X-A: 1", "<html>")]).await;
-        assert!(matches!(connect(&url, &keys(), true).await, Outcome::Failed(_)));
+        assert!(matches!(connect(&url, &install(), true).await, Outcome::Failed(_)));
         assert_eq!(seen.lock().unwrap().len(), 1);
         let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
-        assert_eq!(connect(&format!("http://{free}"), &keys(), true).await, Outcome::NotRunning);
+        assert_eq!(connect(&format!("http://{free}"), &install(), true).await, Outcome::NotRunning);
     }
 }

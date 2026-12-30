@@ -791,8 +791,8 @@ impl GuiApp {
             Chip { color: GREY, label: crate::i18n::ts("Désactivé"), detail: "" }
         } else if !view.flags.running {
             Chip { color: GREY, label: crate::i18n::ts("Services arrêtés"), detail: "" }
-        } else if matches!(self.mgr.media_status(), MediaStatus::Failed(_)) {
-            Chip { color: RED, label: crate::i18n::ts("Erreur touches média (voir Journal)"), detail: "" }
+        } else if self.mgr.phone.lock().is_ok_and(|p| p.link_error.is_some()) {
+            Chip { color: RED, label: crate::i18n::ts("Erreur (voir ci-dessous)"), detail: "" }
         } else {
             Chip { color: GREEN, label: crate::i18n::ts("Activé"), detail: "" }
         };
@@ -831,12 +831,13 @@ impl GuiApp {
     /// Ajoute la page « Music Compagnon » dans PhoneBox, sans bloquer l'interface.
     fn phonebox_connect(&mut self, ctx: &egui::Context) {
         let result = self.phonebox.clone();
+        let mgr = self.mgr.clone();
         if let Ok(mut r) = result.lock() {
             *r = PhoneboxState::Working;
         }
         let ctx = ctx.clone();
         self.rt.spawn(async move {
-            let outcome = crate::phonebox::add_keys().await;
+            let outcome = crate::phonebox::add_to_phone(&mgr).await;
             if let Ok(mut r) = result.lock() {
                 *r = PhoneboxState::Done(outcome);
             }
@@ -858,6 +859,10 @@ impl GuiApp {
         if let Some((text, color)) = message {
             ui.label(RichText::new(text).color(color));
         }
+        if let Some(why) = self.mgr.phone.lock().ok().and_then(|p| p.link_error.clone()) {
+            ui.label(RichText::new(format!("{} {why}", crate::i18n::tr("Le téléphone ne peut pas commander l'application :"))).color(RED));
+        }
+        ui.label(RichText::new(crate::i18n::tr("Le téléphone doit être sur le même Wi-Fi que le PC. Si Windows le demande, autorise Music Compagnon sur le réseau.")).color(TEXT_DIM));
         ui.horizontal(|ui| {
             let busy = state == PhoneboxState::Working;
             if ui.add_enabled(!busy, egui::Button::new(crate::i18n::tr("Mettre à jour le téléphone"))).clicked() {
