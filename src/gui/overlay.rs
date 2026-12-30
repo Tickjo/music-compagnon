@@ -12,6 +12,7 @@
 //! Limites (voir le README) : un jeu en plein écran EXCLUSIF peut masquer toute fenêtre ; seul le plein écran fenêtré
 //! sans bordure laisse passer l'overlay. L'overlay se place sur l'écran principal.
 
+mod game;
 mod layout;
 mod paint;
 
@@ -514,7 +515,9 @@ fn overlay_frame(ui: &mut egui::Ui, sh: &Shared) {
     {
         let mut last = sh.last.lock().unwrap();
         // Clics : traversants, sauf si l'overlay est cliquable / en cours de déplacement (et visible).
-        let pass = !((cfg.clickable || cfg.drag_anywhere || moving) && v > 0.005);
+        // Un jeu au premier plan passe avant : seul « Déplacer l'overlay », demandé exprès, reste saisissable.
+        let takes_mouse = (cfg.clickable || cfg.drag_anywhere || moving) && v > 0.005;
+        let pass = !takes_mouse || (!moving && game::in_front());
         if last.passthrough != Some(pass) {
             ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(pass));
             last.passthrough = Some(pass);
@@ -587,7 +590,10 @@ fn overlay_frame(ui: &mut egui::Ui, sh: &Shared) {
         }
         last.was_moving = moving;
     }
-    ctx.request_repaint_after(if busy || moving || (cfg.show_visualizer && has_track) { Duration::from_millis(40) } else if has_track && lyric_live { Duration::from_millis(100) } else if has_track { Duration::from_millis(250) } else { Duration::from_secs(1) });
+    let wait = if busy || moving || (cfg.show_visualizer && has_track) { Duration::from_millis(40) } else if has_track && lyric_live { Duration::from_millis(100) } else if has_track { Duration::from_millis(250) } else { Duration::from_secs(1) };
+    // saisissable : on regarde souvent si un jeu vient de passer devant
+    let takes_mouse = (cfg.clickable || cfg.drag_anywhere) && v > 0.005;
+    ctx.request_repaint_after(if takes_mouse { wait.min(Duration::from_millis(200)) } else { wait });
 }
 
 /// Déplacement libre : clic gauche maintenu puis glissé sur le panneau (hors boutons et barres, qui gardent leur clic).
