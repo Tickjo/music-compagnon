@@ -187,6 +187,25 @@ let n = 0; const ok = (m) => console.log(`  ok ${++n} - ${m}`);
     ok('playPlaylist shuffle : mode aléatoire de Deezer activé par le lecteur, une seule fois');
   }
 
+  // Bouton aléatoire de l'application : active puis coupe, et l'état est annoncé à l'application
+  {
+    const saved = win.dzPlayer;
+    let on = false;
+    win.dzPlayer = { play() {}, isShuffle: () => on, setShuffle: (v) => { on = v; } };
+    send({ id: 87, action: 'shuffle', on: true }); r = await result(87);
+    assert.strictEqual(r.ok, true, JSON.stringify(r)); assert.strictEqual(on, true);
+    await sleep(1500);
+    assert.strictEqual([...S.posted].reverse().map((m) => m.payload).find((p) => p && p.kind === 'state').state.shuffle, true);
+    send({ id: 88, action: 'shuffle' }); r = await result(88);
+    assert.strictEqual(r.ok, true, JSON.stringify(r)); assert.strictEqual(on, false, 'sans état voulu : inversé');
+    win.dzPlayer = { play() {} };
+    send({ id: 89, action: 'shuffle', on: true }); r = await result(89);
+    assert.strictEqual(r.error, 'cannot_shuffle', 'état illisible : pas de clic à l\'aveugle');
+    assert.ok(!S.shuffleClicked);
+    win.dzPlayer = saved;
+    ok('shuffle : activé, coupé, état annoncé, jamais cliqué à l\'aveugle');
+  }
+
   // MP3 personnel (ajouté à la main dans une playlist) : id négatif, Media Session PÉRIMÉE (titre / pochette du titre précédent)
   {
     const lastState = () => [...S.posted].reverse().map((m) => m.payload).find((p) => p && p.kind === 'state').state;

@@ -17,6 +17,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Ajouter :", "Add:"),
     ("Album", "Album"),
     ("Aléatoire", "Shuffle"),
+    ("Pas de mode aléatoire sur cette plateforme", "This platform has no shuffle mode"),
     ("Animations", "Animations"),
     ("Annuler", "Cancel"),
     ("Aperçu", "Preview"),

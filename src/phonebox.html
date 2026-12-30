@@ -41,7 +41,15 @@
   .track div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .track small, .card small { display: block; color: #8b95a8; font-size: 3.1vmin; }
   .note { color: #8b95a8; padding: 1.5vmin; font-size: 3.4vmin; line-height: 1.5; }
-  .open { grid-column: 1; justify-self: start; display: flex; align-items: center; background: #1d2535; border-radius: 9vmin; padding: 2.2vmin 4vmin; }
+  .left { grid-column: 1; grid-row: 1; justify-self: start; display: flex; gap: 2vmin; }
+  .shuffle svg { margin-right: 0; }
+  .shuffle.on { background: #2563eb; }
+  .art-s { width: 9vmin; height: 9vmin; border-radius: 1.6vmin; background: #25304a center/cover; display: grid; place-items: center; font-size: 5vmin; color: #6ea8ff; overflow: hidden; }
+  .art-s img { width: 100%; height: 100%; object-fit: cover; }
+  .art-s img[src] + svg { display: none; }
+  .art-s img:not([src]) { display: none; }
+  .track.pic { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2.2vmin; align-items: center; }
+  .open { display: flex; align-items: center; background: #1d2535; border-radius: 9vmin; padding: 2.2vmin 4vmin; }
   .open svg { font-size: 5vmin; margin-right: 1.8vmin; }
   /* autres onglets */
   .scroll { overflow-y: auto; align-content: start; gap: 2.5vmin; touch-action: pan-y; grid-template-columns: minmax(0, 1fr); }
@@ -70,7 +78,7 @@
   /* playlists */
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(52vmin, 1fr)); gap: 2.5vmin; }
   .card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3vmin; align-items: center; text-align: left; background: #171d29; border-radius: 3vmin; padding: 2.5vmin; line-height: 1.35; }
-  .card > i { width: 11vmin; height: 11vmin; border-radius: 2.2vmin; background: #25304a; display: grid; place-items: center; font-size: 6vmin; color: #6ea8ff; }
+  .card > .art-s { width: 12vmin; height: 12vmin; border-radius: 2.2vmin; }
   .card div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 3vmin; align-items: center; position: -webkit-sticky; position: sticky; top: 0; background: #0e1118; padding-bottom: 1vmin; }
   .head button { background: #252e42; border-radius: 9vmin; height: 10vmin; min-width: 10vmin; display: flex; align-items: center; justify-content: center; }
@@ -83,7 +91,7 @@
     .txt, .queue { width: 100%; }
     .queue { text-align: left; }
     .bar { grid-template-columns: minmax(0, 1fr); gap: 2vmin; justify-items: center; }
-    .keys, .vol, .open { grid-column: 1; justify-self: center; }
+    .keys, .vol, .left { grid-column: 1; grid-row: auto; justify-self: center; }
     .vol { width: 100%; }
     .tiles, .tiles.small { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .cols { grid-template-columns: minmax(0, 1fr); }
@@ -104,7 +112,7 @@
       </div>
       <div class="seek"><span id="pos">0:00</span><input type="range" id="seek" min="0" max="1000" value="0"><span id="dur">0:00</span></div>
       <div class="bar">
-        <button class="open" id="openlists"></button>
+        <div class="left"><button class="open" id="openlists"></button><button class="open shuffle" id="shuffle"></button></div>
         <div class="keys"><button id="prev"></button><button class="main" id="toggle"></button><button id="next"></button></div>
         <div class="vol"><button id="mute"></button><input type="range" id="vol" min="0" max="100" value="0"></div>
       </div>
@@ -122,6 +130,7 @@
     play: 'M8 5v14l11-7z', pause: 'M6 5h4v14H6zM14 5h4v14h-4z', prev: 'M6 6h2v12H6zM9.5 12L18 6v12z', next: 'M16 6h2v12h-2zM6 18V6l8.5 6z',
     vol: 'M4 9v6h4l5 5V4L8 9zM16.5 12A4.5 4.5 0 0014 8v8a4.5 4.5 0 002.5-4z', mute: 'M4 9v6h4l5 5V4L8 9zM22 9.4L20.6 8 18 10.6 15.4 8 14 9.4l2.6 2.6-2.6 2.6 1.4 1.4 2.6-2.6 2.6 2.6 1.4-1.4-2.6-2.6z',
     note: 'M12 3v10.6A4 4 0 1014 17V7h4V3z',
+    shuffle: 'M10.6 9.2L5.4 4 4 5.4l5.2 5.2zM14.5 4l2 2L4 18.6 5.4 20 18 7.5l2 2V4zm.3 9.4l-1.4 1.4 3.1 3.1-2 2H20v-5.4l-2 2z',
     back: 'M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z',
     list: 'M3 6h12v2H3zM3 11h12v2H3zM3 16h8v2H3zM17 6h5v3h-3v7.5a3 3 0 11-2-2.8z',
     discord: 'M19.3 5.3A17 17 0 0015 4l-.5 1.1a15 15 0 00-5 0L9 4a17 17 0 00-4.3 1.3C2 9.3 1.3 13.2 1.6 17a17 17 0 005.3 2.7l1.1-1.8-1.7-.8.4-.3a12 12 0 0010.6 0l.4.3-1.7.8 1.1 1.8a17 17 0 005.3-2.7c.4-4.4-.7-8.3-3.1-11.7zM8.7 14.6c-1 0-1.9-1-1.9-2.1s.8-2.1 1.9-2.1 1.9 1 1.9 2.1-.8 2.1-1.9 2.1zm6.6 0c-1 0-1.9-1-1.9-2.1s.8-2.1 1.9-2.1 1.9 1 1.9 2.1-.8 2.1-1.9 2.1z',
@@ -198,10 +207,29 @@
 
   // playlists : la liste, puis une playlist ouverte en grand
   var lists = [], opened = null, content = null;
+  // pochettes : une adresse web, ou « t:clé » d'une vignette du PC arrivée à part (parfois après la ligne)
+  var thumbs = {};
+  function picture(node, ref) {
+    var img = add(node, 'img', ''), i = document.createElement('span');
+    img.alt = '';
+    icon(i, 'note'); node.appendChild(i.firstChild);
+    if (!ref) return;
+    if (ref.indexOf('t:') === 0) { img.setAttribute('data-t', ref.slice(2)); if (thumbs[ref.slice(2)]) img.src = thumbs[ref.slice(2)]; }
+    else if (/^https:/.test(ref)) img.src = ref;
+  }
+  function fillThumbs() {
+    Array.prototype.forEach.call(document.querySelectorAll('img[data-t]'), function (img) {
+      var uri = thumbs[img.getAttribute('data-t')];
+      if (uri && img.src !== uri) img.src = uri;
+    });
+  }
   function track(box, t, onclick) {
-    var b = add(box, 'button', 'track');
-    add(b, 'div', '', t[0]);
-    if (t[1]) add(b, 'small', '', t[1]);
+    var b = add(box, 'button', 'track pic');
+    picture(add(b, 'span', 'art-s'), t[2]);
+    var txt = add(b, 'span', '');
+    txt.style.minWidth = 0;
+    add(txt, 'div', '', t[0]);
+    if (t[1]) add(txt, 'small', '', t[1]);
     if (onclick) b.onclick = onclick;
   }
   function drawLists() {
@@ -228,7 +256,7 @@
     lists.forEach(function (l, i) {
       if (l[1] !== source) { source = l[1]; add(box, 'h3', '', source); cards = add(box, 'div', 'cards'); }
       var card = add(cards, 'button', 'card');
-      icon(add(card, 'i', ''), 'note');
+      picture(add(card, 'span', 'art-s'), l[3]);
       var txt = add(card, 'span', '');
       txt.style.minWidth = 0;
       add(txt, 'div', '', l[0]);
@@ -239,6 +267,8 @@
   }
   icon($('openlists'), 'list'); $('openlists').appendChild(el('span', '', 'Playlists'));
   $('openlists').onclick = function () { show('lists'); };
+  icon($('shuffle'), 'shuffle'); $('shuffle').setAttribute('aria-label', C.text.shuffle);
+  $('shuffle').onclick = function () { $('shuffle').classList.toggle('on'); P.run('mc-shuffle'); };
   $('qtitle').textContent = C.text.queue;
 
   // curseurs : tant que le doigt est posé, les nouvelles du PC ne déplacent pas le curseur
@@ -271,6 +301,8 @@
       icon($('toggle'), now.playing ? 'pause' : 'play');
       slide('vol', Math.round((now.volume || 0) * 100));
       icon($('mute'), now.volume === 0 ? 'mute' : 'vol');
+      $('shuffle').classList.toggle('on', now.shuffle === true);
+      $('shuffle').style.opacity = now.shuffle === null || now.shuffle === undefined ? '.4' : '';
     },
     mc_cover: function (v) {
       var ok = typeof v === 'string' && /^(https:\/\/|data:image\/)[^"\\\s]+$/.test(v);
@@ -296,7 +328,18 @@
     }
   };
   draw.mc_now({}); draw.mc_lists([]);
+  function takeThumbs(all) {
+    var fresh = false;
+    Object.keys(all || {}).forEach(function (k) {
+      var item = k.indexOf('mc_thumbs') === 0 && all[k];
+      if (!item || seen[k] === item.at) return;
+      seen[k] = item.at;
+      for (var id in item.data) if (/^data:image\/jpeg;base64,/.test(item.data[id])) { thumbs[id] = item.data[id]; fresh = true; }
+    });
+    if (fresh) fillThumbs();
+  }
   P.on('push', function (all) {
+    takeThumbs(all);
     Object.keys(draw).forEach(function (k) {
       var item = all && all[k];
       if (!item) return;

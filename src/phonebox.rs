@@ -11,6 +11,8 @@
 use crate::manager::Manager;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -72,7 +74,7 @@ pub fn page_html() -> String {
             pair(tr("Style"), "overlay_style_prev", "overlay_style_next", "‹", "›"),
         ],
         "buttons": buttons,
-        "text": { "play": tr("Lecture"), "services": tr("Services"), "platforms": tr("Plateformes"), "nothing": tr("Rien en lecture"), "noLists": tr("Aucune playlist pour l'instant."), "on": tr("Activé"), "off": tr("Désactivé"), "broadcast": tr("Diffusion"), "look": tr("Apparence"), "shown": tr("Affiché sur l'overlay"), "behaviour": tr("Comportement"), "queue": tr("À suivre"), "noQueue": tr("Pas de liste de lecture avec cette plateforme."), "emptyQueue": tr("Rien à suivre"), "all": tr("Tout lire"), "loading": tr("Chargement…"), "tracks": tr("titres"), "emptyList": tr("Cette playlist est vide") },
+        "text": { "play": tr("Lecture"), "services": tr("Services"), "platforms": tr("Plateformes"), "nothing": tr("Rien en lecture"), "noLists": tr("Aucune playlist pour l'instant."), "on": tr("Activé"), "off": tr("Désactivé"), "broadcast": tr("Diffusion"), "look": tr("Apparence"), "shown": tr("Affiché sur l'overlay"), "behaviour": tr("Comportement"), "queue": tr("À suivre"), "noQueue": tr("Pas de liste de lecture avec cette plateforme."), "emptyQueue": tr("Rien à suivre"), "all": tr("Tout lire"), "loading": tr("Chargement…"), "tracks": tr("titres"), "emptyList": tr("Cette playlist est vide"), "shuffle": tr("Aléatoire") },
     });
     include_str!("phonebox.html").replace("/*CONFIG*/null", &config.to_string().replace("</", "<\\/"))
 }
@@ -91,6 +93,8 @@ struct Playlist {
     source: Source,
     name: String,
     count: u64,
+    /// Adresse web de sa pochette (vide pour un dossier du PC : on prend celle de ses titres).
+    cover: String,
 }
 
 /// Ce qui a été envoyé au téléphone, pour comprendre les numéros qu'il renvoie même si la bibliothèque a changé depuis.
@@ -115,19 +119,19 @@ fn text_of(v: &Value, k: &str) -> String {
 /// Toutes les playlists : dossiers du PC, puis celles de Deezer et de l'appli Spotify quand elles sont accessibles
 /// (les pages web de Spotify et YouTube n'en donnent pas).
 fn playlists(mgr: &Manager) -> Vec<Playlist> {
-    let mut v: Vec<_> = mgr.library.playlists().into_iter().enumerate().filter(|(_, p)| !p.missing).map(|(i, p)| Playlist { source: Source::Local(Some(i)), name: p.name, count: p.tracks as u64 }).collect();
+    let mut v: Vec<_> = mgr.library.playlists().into_iter().enumerate().filter(|(_, p)| !p.missing).map(|(i, p)| Playlist { source: Source::Local(Some(i)), name: p.name, count: p.tracks as u64, cover: String::new() }).collect();
     if mgr.library.single_files() > 0 {
-        v.push(Playlist { source: Source::Local(None), name: crate::i18n::tr("Fichiers isolés"), count: mgr.library.single_files() as u64 });
+        v.push(Playlist { source: Source::Local(None), name: crate::i18n::tr("Fichiers isolés"), count: mgr.library.single_files() as u64, cover: String::new() });
     }
     if crate::config::Choice::Deezer.is_on(&mgr.settings())
         && let Some(list) = mgr.hub.gui_playlists().as_ref().and_then(Value::as_array)
     {
-        v.extend(list.iter().map(|p| Playlist { source: Source::Deezer(text_of(p, "id")), name: text_of(p, "title"), count: p.get("count").and_then(Value::as_u64).unwrap_or(0) }));
+        v.extend(list.iter().map(|p| Playlist { source: Source::Deezer(text_of(p, "id")), name: text_of(p, "title"), count: p.get("count").and_then(Value::as_u64).unwrap_or(0), cover: text_of(p, "cover") }));
     }
     if mgr.spotify_playlists_available()
         && let Some(Ok(list)) = mgr.spotify.playlists()
     {
-        v.extend(list.into_iter().map(|p| Playlist { source: Source::Spotify(p.id), name: p.name, count: p.tracks.into() }));
+        v.extend(list.into_iter().map(|p| Playlist { source: Source::Spotify(p.id), name: p.name, count: p.tracks.into(), cover: p.image.unwrap_or_default() }));
     }
     v.truncate(200);
     v
@@ -141,20 +145,101 @@ fn source_name(s: &Source) -> String {
     }
 }
 
-/// Des couples (titre, artiste) raccourcis, en s'arrêtant avant la limite de PhoneBox (64 Ko par valeur).
-fn rows(items: impl Iterator<Item = (String, String)>) -> Vec<Value> {
+/// Des lignes (titre, artiste, pochette) raccourcies sous la limite de PhoneBox (64 Ko par valeur). Les titres passent
+/// d'abord : les pochettes ne sont ajoutées qu'avec la place qui reste.
+fn rows(items: impl Iterator<Item = (String, String, String)>) -> Vec<Value> {
+    const LIMIT: usize = 55_000;
     let mut size = 0;
-    items
-        .map(|(t, a)| json!([t.chars().take(70).collect::<String>(), a.chars().take(50).collect::<String>()]))
-        .take_while(|v| {
+    let mut covers = Vec::new();
+    let mut list: Vec<Value> = items
+        .map(|(t, a, c)| (json!([t.chars().take(70).collect::<String>(), a.chars().take(50).collect::<String>()]), c))
+        .map_while(|(v, c)| {
             size += v.to_string().len() + 1;
-            size < 55_000
+            (size < LIMIT).then(|| {
+                covers.push(c);
+                v
+            })
         })
-        .collect()
+        .collect();
+    for (row, cover) in list.iter_mut().zip(covers) {
+        size += cover.len() + 3;
+        if size >= LIMIT {
+            break;
+        }
+        if !cover.is_empty()
+            && let Some(row) = row.as_array_mut()
+        {
+            row.push(json!(cover));
+        }
+    }
+    list
+}
+
+/// Les vignettes sont réparties dans plusieurs valeurs : une seule ne doit pas dépasser la limite de PhoneBox.
+const THUMB_KEYS: [&str; 8] = ["mc_thumbs0", "mc_thumbs1", "mc_thumbs2", "mc_thumbs3", "mc_thumbs4", "mc_thumbs5", "mc_thumbs6", "mc_thumbs7"];
+const THUMB_PART: usize = 55_000;
+
+/// Petites pochettes des fichiers du PC (les autres sont des adresses web, envoyées telles quelles). Une ligne désigne la
+/// sienne par « t:clé » ; chaque valeur ne change que si on y ajoute une image, pour ne pas tout renvoyer à chaque titre.
+#[derive(Default)]
+pub struct Thumbs {
+    known: HashMap<PathBuf, (String, String)>,
+    parts: [BTreeMap<String, String>; THUMB_KEYS.len()],
+    wanted: Vec<(String, String)>,
+}
+
+fn small_jpeg(path: &Path) -> Option<(String, String)> {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let img = image::load_from_memory(&crate::coverstore::cached(path)?).ok()?.thumbnail(72, 72).to_rgb8();
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 70).encode_image(&img).ok()?;
+    let key: String = sha2::Sha256::digest(&out).iter().take(8).map(|b| format!("{b:02x}")).collect();
+    Some((key, format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(out))))
+}
+
+impl Thumbs {
+    /// Référence de la pochette d'un fichier (vide tant qu'elle n'est pas préparée, ou s'il n'en a pas).
+    fn of(&mut self, path: &Path) -> String {
+        if !self.known.contains_key(path) {
+            let Some(found) = small_jpeg(path) else { return String::new() };
+            if self.known.len() >= 2000 {
+                self.known.clear();
+            }
+            self.known.insert(path.to_path_buf(), found);
+        }
+        let (key, uri) = self.known[path].clone();
+        let reference = format!("t:{key}");
+        self.wanted.push((key, uri));
+        reference
+    }
+
+    /// Range les vignettes demandées depuis le dernier appel (les premières demandées passent d'abord) et rend les valeurs à envoyer.
+    fn take_parts(&mut self) -> Vec<(&'static str, Value)> {
+        let wanted = std::mem::take(&mut self.wanted);
+        let needed: HashSet<&String> = wanted.iter().map(|(k, _)| k).collect();
+        let size = |p: &BTreeMap<String, String>| p.iter().map(|(k, v)| k.len() + v.len() + 6).sum::<usize>();
+        for (key, uri) in &wanted {
+            if self.parts.iter().any(|p| p.contains_key(key)) {
+                continue;
+            }
+            let room = |p: &BTreeMap<String, String>| size(p) + key.len() + uri.len() + 6 < THUMB_PART;
+            let at = self.parts.iter().position(room).or_else(|| {
+                // plein : on libère la première valeur où des images ne servent plus
+                let at = self.parts.iter().position(|p| p.keys().any(|k| !needed.contains(k)))?;
+                self.parts[at].retain(|k, _| needed.contains(k));
+                room(&self.parts[at]).then_some(at)
+            });
+            if let Some(at) = at {
+                self.parts[at].insert(key.clone(), uri.clone());
+            }
+        }
+        THUMB_KEYS.iter().zip(&self.parts).map(|(k, p)| (*k, json!(p))).collect()
+    }
 }
 
 /// La liste de lecture de la source en cours (`None` : cette plateforme n'en donne pas) et si l'on peut y sauter.
-fn queue(mgr: &Manager, state: &Value) -> (Option<Vec<Value>>, bool) {
+fn queue(mgr: &Manager, state: &Value, thumbs: &mut Thumbs) -> (Option<Vec<Value>>, bool) {
     use crate::config::Platform;
     let mut ids = Vec::new();
     let title = text_of(state, "title");
@@ -162,14 +247,18 @@ fn queue(mgr: &Manager, state: &Value) -> (Option<Vec<Value>>, bool) {
         (Some(Vec::new()), false)
     } else {
         match Platform::of_state(state) {
-            Platform::Local => (Some(rows(mgr.local.view().upcoming.into_iter())), true),
+            Platform::Local => {
+                let view = mgr.local.view();
+                let items = view.upcoming.into_iter().zip(view.upcoming_paths).map(|((t, a), p)| (t, a, thumbs.of(&p)));
+                (Some(rows(items)), true)
+            }
             Platform::Deezer => {
                 let items = mgr.hub.gui_tracks("0").and_then(|v| v.as_array().cloned()).unwrap_or_default();
                 // à partir du titre qui suit celui en cours
                 let from = items.iter().position(|t| text_of(t, "title") == title).map_or(0, |i| i + 1);
                 let next: Vec<&Value> = items.iter().skip(from).take(60).collect();
                 ids = next.iter().map(|t| text_of(t, "id")).collect();
-                (Some(rows(next.iter().map(|t| (text_of(t, "title"), text_of(t, "artist"))))), true)
+                (Some(rows(next.iter().map(|t| (text_of(t, "title"), text_of(t, "artist"), text_of(t, "cover"))))), true)
             }
             Platform::Spotify if mgr.spotify_playlists_available() => {
                 mgr.spotify_load_queue(false);
@@ -178,7 +267,7 @@ fn queue(mgr: &Manager, state: &Value) -> (Option<Vec<Value>>, bool) {
                     _ => Vec::new(),
                 };
                 // Spotify ne permet pas de sauter dans sa file d'attente
-                (Some(rows(items.into_iter().take(60).map(|t| (t.title, t.artist)))), false)
+                (Some(rows(items.into_iter().take(60).map(|t| (t.title, t.artist, t.image.unwrap_or_default())))), false)
             }
             _ => (None, false),
         }
@@ -188,24 +277,29 @@ fn queue(mgr: &Manager, state: &Value) -> (Option<Vec<Value>>, bool) {
 }
 
 /// La playlist ouverte en grand sur le téléphone.
-fn opened(mgr: &Manager) -> Value {
+fn opened(mgr: &Manager, thumbs: &mut Thumbs) -> Value {
     let Some(list) = remote(mgr).open.clone() else { return Value::Null };
     let n = remote(mgr).lists.iter().position(|p| p.source == list.source);
     let mut ids = Vec::new();
     let mut error = String::new();
-    let tracks: Option<Vec<(String, String)>> = match &list.source {
+    let tracks: Option<Vec<(String, String, String)>> = match &list.source {
         Source::Local(i) => {
             let i = i.unwrap_or_else(|| mgr.library.files_index());
-            Some(mgr.library.tracks(i).iter().map(|p| crate::audiolib::entry_from_path(p)).map(|e| (e.title, e.artist)).collect())
+            let tracks = mgr.library.tracks(i);
+            // au-delà de quelques centaines, la place manque de toute façon pour d'autres images
+            Some(tracks.iter().enumerate().map(|(n, p)| {
+                let e = crate::audiolib::entry_from_path(p);
+                (e.title, e.artist, if n < 300 { thumbs.of(p) } else { String::new() })
+            }).collect())
         }
         Source::Deezer(id) => mgr.hub.gui_tracks(id).and_then(|v| v.as_array().cloned()).map(|v| {
             ids = v.iter().map(|t| text_of(t, "id")).collect();
-            v.iter().map(|t| (text_of(t, "title"), text_of(t, "artist"))).collect()
+            v.iter().map(|t| (text_of(t, "title"), text_of(t, "artist"), text_of(t, "cover"))).collect()
         }),
         Source::Spotify(id) => match mgr.spotify.tracks(id) {
             Some(crate::spotify_api::TrackList::Ready(v)) => {
                 ids = v.iter().map(|t| t.id.clone()).collect();
-                Some(v.into_iter().map(|t| (t.title, t.artist)).collect())
+                Some(v.into_iter().map(|t| (t.title, t.artist, t.image.unwrap_or_default())).collect())
             }
             Some(crate::spotify_api::TrackList::Failed(e)) => {
                 error = crate::i18n::tr(&e);
@@ -224,6 +318,9 @@ fn keys_of() -> Keys {
 
 /// Exécute une action reçue du téléphone : celles des raccourcis, plus celles qui portent un nombre.
 pub fn perform(mgr: &Arc<Manager>, id: &str) -> Result<(), String> {
+    if id == "shuffle" {
+        return mgr.toggle_shuffle().map_err(String::from);
+    }
     let Some((verb, n)) = id.split_once(':') else { return crate::hotkeys::perform(mgr, id) };
     let n = n.parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0).ok_or("nombre attendu")?;
     match verb {
@@ -307,9 +404,10 @@ pub fn action_of(mut args: impl Iterator<Item = String>) -> Option<String> {
 }
 
 /// Les touches dont l'interface se sert : (identifiant, argument de `--do`, libellé, plus grand nombre accepté).
-const KEYS: [(&str, &str, &str, Option<u32>); 10] = [
+const KEYS: [(&str, &str, &str, Option<u32>); 11] = [
     ("mc-play", "play_pause", "Lecture / pause", None),
     ("mc-prev", "prev", "Titre précédent", None),
+    ("mc-shuffle", "shuffle", "Aléatoire", None),
     ("mc-next", "next", "Titre suivant", None),
     ("mc-action", "action {value}", "Réglage", Some(99)),
     ("mc-volume", "volume {value}", "Volume", Some(100)),
@@ -376,7 +474,7 @@ pub fn update(settings: &mut Value, keys: &Keys, add: bool) -> Result<bool, Stri
 }
 
 /// Ce que l'interface du téléphone affiche : une valeur par sujet, renvoyée seulement quand elle change.
-fn display(mgr: &Manager, covers: &mut (String, Value)) -> Vec<(&'static str, Value)> {
+fn display(mgr: &Manager, covers: &mut (String, Value), thumbs: &mut Thumbs) -> Vec<(&'static str, Value)> {
     let state = mgr.hub.last_state().unwrap_or(Value::Null);
     let text = |k: &str| state.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let age = state.get("ts").and_then(Value::as_f64).map_or(0, |ts| {
@@ -390,6 +488,7 @@ fn display(mgr: &Manager, covers: &mut (String, Value)) -> Vec<(&'static str, Va
         "duration": state.get("duration").and_then(Value::as_f64).unwrap_or(0.0),
         "rate": state.get("rate").and_then(Value::as_f64).unwrap_or(1.0),
         "volume": state.get("volume").and_then(Value::as_f64).unwrap_or(0.0),
+        "shuffle": mgr.shuffle_of(&state).map(|on| on == Some(true)),
     });
     let source = Some(text("cover")).filter(|c| !c.is_empty()).unwrap_or_else(|| text("coverWeb"));
     if covers.0 != source {
@@ -398,18 +497,34 @@ fn display(mgr: &Manager, covers: &mut (String, Value)) -> Vec<(&'static str, Va
     let lines = mgr.hub.lyrics().map(|(_, l)| l.iter().take(400).map(|(t, s)| json!([t, s.chars().take(100).collect::<String>()])).collect::<Vec<_>>()).unwrap_or_default();
     let toggles: serde_json::Map<String, Value> = mgr.features_snapshot().into_iter().filter(|(_, v)| v.is_boolean()).collect();
     let all = playlists(mgr);
-    let lists: Vec<Value> = all.iter().map(|p| json!([p.name.chars().take(70).collect::<String>(), source_name(&p.source), p.count])).collect();
+    // la liste de lecture et la playlist ouverte d'abord : leurs pochettes passent avant celles des cartes
+    let (next, jump) = queue(mgr, &state, thumbs);
+    let open = opened(mgr, thumbs);
+    let lists: Vec<Value> = all
+        .iter()
+        .map(|p| {
+            let cover = match p.source {
+                Source::Local(i) => {
+                    let i = i.unwrap_or_else(|| mgr.library.files_index());
+                    mgr.library.tracks(i).iter().take(5).map(|t| thumbs.of(t)).find(|c| !c.is_empty()).unwrap_or_default()
+                }
+                _ => p.cover.clone(),
+            };
+            json!([p.name.chars().take(70).collect::<String>(), source_name(&p.source), p.count, cover])
+        })
+        .collect();
     remote(mgr).lists = all;
-    let (next, jump) = queue(mgr, &state);
-    vec![
+    let mut shown = thumbs.take_parts();
+    shown.extend([
         ("mc_now", now),
         ("mc_cover", covers.1.clone()),
         ("mc_lyrics", json!(lines)),
         ("mc_toggles", Value::Object(toggles)),
         ("mc_lists", json!(lists)),
         ("mc_queue", json!({ "items": next, "jump": jump })),
-        ("mc_open", opened(mgr)),
-    ]
+        ("mc_open", open),
+    ]);
+    shown
 }
 
 /// Adresse de la pochette pour le téléphone : une adresse web telle quelle, une image du PC réduite et intégrée
@@ -499,6 +614,8 @@ pub fn spawn(mgr: Weak<Manager>, base: &'static str) -> tokio::task::JoinHandle<
         let mut synced: Option<Keys> = None;
         let mut playing = String::new();
         let mut asked: Option<u64> = None;
+        let mut thumbs = Thumbs::default();
+        let mut shuffled = Value::Null;
         for tick in 0u64.. {
             let Some(m) = mgr.upgrade() else { return };
             // demander à Deezer et Spotify ce que le téléphone affiche (playlists, liste de lecture au changement de titre)
@@ -508,19 +625,22 @@ pub fn spawn(mgr: Weak<Manager>, base: &'static str) -> tokio::task::JoinHandle<
                 if m.hub.gui_playlists().is_none() && asked.is_none_or(|at| tick >= at + 30) && m.hub.gui_request(json!({ "action": "getPlaylists" })).is_ok() {
                     asked = Some(tick);
                 }
-                if title != playing || tick % 30 == 0 {
+                let shuffle = m.hub.last_state().map(|s| s["shuffle"].clone()).unwrap_or_default();
+                if title != playing || shuffle != shuffled || tick % 30 == 0 {
                     let _ = m.hub.gui_request(json!({ "action": "getTracks", "playlistId": "0" }));
                 }
             }
             playing = title;
+            shuffled = m.hub.last_state().map(|s| s["shuffle"].clone()).unwrap_or_default();
             if tick % 30 == 0 && m.spotify_playlists_available() {
                 m.spotify_load_playlists(false);
             }
-            let shown = display(&m, &mut covers);
+            let shown = display(&m, &mut covers, &mut thumbs);
             drop(m);
             // toutes les 30 s : tout renvoyer, et réessayer si PhoneBox n'était pas lancé
             if tick % 30 == 0 {
-                sent.clear();
+                // les vignettes sont lourdes et PhoneBox les garde : on ne les renvoie que si elles changent
+                sent.retain(|key, _| THUMB_KEYS.contains(key));
                 let keys = keys_of();
                 if synced.as_ref() != Some(&keys) && matches!(connect(base, &keys, false).await, Outcome::Added | Outcome::AlreadyThere) {
                     synced = Some(keys);
@@ -622,8 +742,40 @@ mod tests {
 
     #[test]
     fn a_huge_playlist_still_fits_in_one_phonebox_value() {
-        let sent = rows((0..5000).map(|i| (format!("{i} {}", "é".repeat(200)), "artiste".repeat(30))));
+        let sent = rows((0..5000).map(|i| (format!("{i} {}", "é".repeat(200)), "artiste".repeat(30), "https://x/".repeat(9))));
         assert!(!sent.is_empty() && json!({ "n": 0, "tracks": sent }).to_string().len() < 64 * 1024);
+        // les pochettes ne prennent jamais la place d'un titre
+        let bare = rows((0..5000).map(|i| (i.to_string(), "a".into(), String::new()))).len();
+        assert_eq!(rows((0..5000).map(|i| (i.to_string(), "a".into(), "c".repeat(80)))).len(), bare);
+    }
+
+    #[test]
+    fn thumbnails_are_split_into_values_that_phonebox_accepts() {
+        let mut thumbs = Thumbs::default();
+        for n in 0..100 {
+            thumbs.known.insert(PathBuf::from(n.to_string()), (format!("k{n}"), "x".repeat(3000)));
+        }
+        let refs: Vec<String> = (0..100).map(|n| thumbs.of(Path::new(&n.to_string()))).collect();
+        assert_eq!(refs[7], "t:k7");
+        let parts = thumbs.take_parts();
+        assert!(parts.iter().all(|(_, v)| v.to_string().len() < 64 * 1024));
+        assert_eq!(parts.iter().map(|(_, v)| v.as_object().unwrap().len()).sum::<usize>(), 100);
+        // le même affichage ne change aucune valeur : rien à renvoyer
+        (0..100).for_each(|n| { thumbs.of(Path::new(&n.to_string())); });
+        assert_eq!(thumbs.take_parts(), parts);
+    }
+
+    #[tokio::test]
+    async fn the_shuffle_key_reaches_the_browser() {
+        let dir = std::env::temp_dir().join(format!("pb-sh-{}", crate::config::random_token(6)));
+        let mgr = Manager::new(tokio::runtime::Handle::current(), dir, crate::config::BridgeConfig { port: 0, token: "t".into() }, Default::default());
+        mgr.hub.set_flags(crate::state::Flags::ALL_ON);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        mgr.hub.register(crate::state::Role::Extension, tx).unwrap();
+        mgr.hub.from_extension(json!({"type": "state", "state": {"title": "t", "artist": "a", "playing": true, "shuffle": false}}));
+        perform(&mgr, "shuffle").unwrap();
+        let sent = std::iter::from_fn(|| rx.try_recv().ok()).any(|m| matches!(m, crate::state::Out::Text(t) if t.contains("\"action\":\"shuffle\"") && t.contains("\"on\":true")));
+        assert!(sent);
     }
 
     #[test]

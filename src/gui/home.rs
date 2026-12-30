@@ -265,6 +265,13 @@ impl GuiApp {
         if kit::icon_button(&mut left, lc::PLAYLIST, 20.0, 38.0, TEXT_DIM, None, &crate::i18n::tr("Playlists (Deezer ou fichiers locaux) : lire une playlist ou un titre")).clicked() {
             self.overlay.playlists().open(left.ctx());
         }
+        if let Some(on) = self.mgr.shuffle_of(st) {
+            let color = if on == Some(true) { accent() } else { TEXT_DIM };
+            if kit::icon_button(&mut left, lc::SHUFFLE, 18.0, 38.0, color, None, &crate::i18n::tr("Aléatoire")).clicked() {
+                let r = self.mgr.toggle_shuffle();
+                self.player_command(r);
+            }
+        }
 
         // largeur des boutons du centre, pour les placer au milieu
         let mid_w = if is_local { 38.0 * 2.0 + 40.0 * 2.0 + 54.0 + 4.0 * 14.0 } else { 40.0 * 2.0 + 54.0 + 2.0 * 14.0 };
@@ -272,11 +279,8 @@ impl GuiApp {
         let mut mid = ui.new_child(egui::UiBuilder::new().max_rect(mid_rect).layout(Layout::left_to_right(Align::Center)));
         mid.spacing_mut().item_spacing.x = 14.0;
         let lv = is_local.then(|| self.mgr.local.view());
-        if let Some(lv) = &lv {
-            let color = if lv.settings.shuffle { accent() } else { TEXT_DIM };
-            if kit::icon_button(&mut mid, lc::SHUFFLE, 18.0, 38.0, color, None, &crate::i18n::tr("Aléatoire")).clicked() {
-                self.mgr.local.set_shuffle(!lv.settings.shuffle);
-            }
+        if lv.is_some() {
+            mid.add_space(38.0); // en face du bouton répétition : lecture reste au milieu
         }
         if kit::icon_button(&mut mid, lc::SKIP_BACK, 24.0, 40.0, white, None, &crate::i18n::tr("Précédent")).clicked() {
             let r = self.mgr.hub.command_from_gui(serde_json::json!({ "action": "prev" }));

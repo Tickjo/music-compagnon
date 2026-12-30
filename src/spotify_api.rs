@@ -321,6 +321,7 @@ pub fn player_state(v: &Value) -> Option<Value> {
         "volume": volume,
         "canVolume": volume.is_some() && v.pointer("/device/supports_volume").and_then(Value::as_bool).unwrap_or(true),
         "canSeek": true,
+        "shuffle": v.get("shuffle_state").and_then(Value::as_bool),
         "ts": now_ms(),
     }))
 }
@@ -342,6 +343,7 @@ pub fn command_request(cmd: &Value, playing: bool) -> Option<(&'static str, Stri
         "prev" => ("POST", "/v1/me/player/previous".into()),
         "seek" => ("PUT", format!("/v1/me/player/seek?position_ms={}", (num("seconds")?.clamp(0.0, 86_400.0) * 1000.0).round() as u64)),
         "volume" => ("PUT", format!("/v1/me/player/volume?volume_percent={}", (num("value")?.clamp(0.0, 1.0) * 100.0).round() as u64)),
+        "shuffle" => ("PUT", format!("/v1/me/player/shuffle?state={}", cmd.get("on").and_then(Value::as_bool)?)),
         "openTrack" => {
             cmd.get("trackId").and_then(Value::as_str).filter(|id| mc_relay::proto::valid_track_id("spotify", id))?;
             ("PUT", "/v1/me/player/play".into())
@@ -1105,6 +1107,7 @@ mod tests {
         assert_eq!(c(json!({"action":"volume","value":7.0}), false).unwrap().1, "/v1/me/player/volume?volume_percent=100", "borné");
         assert_eq!(c(json!({"action":"playPlaylist","playlistId":"1"}), false), None);
         assert_eq!(c(json!({"action":"seek"}), false), None);
+        assert_eq!(c(json!({"action":"shuffle","on":true}), false), Some(("PUT", "/v1/me/player/shuffle?state=true".into())));
         let open = json!({"action":"openTrack","provider":"spotify","trackId":"4uLU6hMCjMI75M1A2tKUQC","seconds":61.4});
         assert_eq!(c(open.clone(), false), Some(("PUT", "/v1/me/player/play".into())));
         let body: Value = serde_json::from_str(&command_body(&open).unwrap()).unwrap();

@@ -17,7 +17,7 @@
   if (window.__MO_HOOKED__) return;
   window.__MO_HOOKED__ = true;
 
-  const HOOK_VERSION = '1.14.3'; // aligné sur le manifest (la popup compare)
+  const HOOK_VERSION = '1.14.4'; // aligné sur le manifest (la popup compare)
   const TAG = '[MusicOverlay/Spotify]';
   const CH_PAGE = '__MO_PAGE__';
   const CH_CMD = '__MO_CMD__';
@@ -177,6 +177,28 @@
   let sample = { key: null, time: -1, movedTs: 0 };
   let staleSince = 0;
 
+  // Bouton aléatoire du lecteur : « false » éteint, « true » ou « mixed » (aléatoire intelligent) allumé.
+  function shuffleState() {
+    const b = tid('control-button-shuffle');
+    const v = b && b.getAttribute('aria-checked');
+    return v === 'false' ? false : v === 'true' || v === 'mixed' ? true : null;
+  }
+
+  async function cmdShuffle(id, want) {
+    const b = tid('control-button-shuffle');
+    if (!b) return reply(id, false, 'cannot_shuffle');
+    const target = typeof want === 'boolean' ? want : !shuffleState();
+    // le bouton passe par éteint, allumé, puis parfois « intelligent » : deux clics au plus pour revenir à éteint
+    for (let i = 0; i < 2 && shuffleState() !== target; i++) {
+      const before = b.getAttribute('aria-checked');
+      clickEl(b);
+      if (before === null) break;
+      if (!(await waitFor(() => b.getAttribute('aria-checked') !== before, 1500, 100))) break;
+    }
+    soon(100);
+    return shuffleState() === null || shuffleState() === target ? reply(id, true) : reply(id, false, 'state_unchanged');
+  }
+
   function snapshot() {
     let md = null, playbackState = 'none';
     try { const ms = navigator.mediaSession; if (ms) { md = ms.metadata; playbackState = ms.playbackState || 'none'; } } catch (e) { /* ignore */ }
@@ -221,6 +243,7 @@
       position: times.current,
       duration: times.total,
       volume, canVolume,
+      shuffle: shuffleState(),
       canSeek: times.total > 0 && seekSrc !== 'non',
       diag: `temps=${times.src} lecture=${playSrc}(${playbackState}/${btn ? btn.label : '-'}) volume=${volSrc} seek=${seekSrc}`,
       hook: HOOK_VERSION,
@@ -389,6 +412,7 @@
       case 'prev': return cmdSkip(id, false);
       case 'seek': return cmdSeek(id, cmd.seconds);
       case 'volume': return cmdVolume(id, cmd.value);
+      case 'shuffle': return cmdShuffle(id, cmd.on);
       // Playlists : uniquement avec Deezer.
       case 'getPlaylists': case 'getTracks': case 'playTrack': case 'playPlaylist': return reply(id, false, 'unsupported_platform');
       default: return reply(id, false, 'unknown_action');

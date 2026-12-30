@@ -16,7 +16,7 @@
   if (window.__MO_HOOKED__) return;
   window.__MO_HOOKED__ = true;
 
-  const HOOK_VERSION = '1.14.3';
+  const HOOK_VERSION = '1.14.4';
   const TAG = '[MusicOverlay]';
   const CH_PAGE = '__MO_PAGE__';
   const CH_CMD = '__MO_CMD__';
@@ -319,6 +319,7 @@
       position: times.current,
       duration: times.total,
       volume, canVolume,
+      shuffle: shuffleState(),
       canSeek: times.total > 0 && !!(media || handlers.seekto || progSlider),
       diag: `temps=${times.src} lecture=${playSrc}(${playbackState}/${media ? (media.paused ? 'p' : 'l') : '-'}/${btn ? btn.label : '-'}) volume=${volSrc} api=${window.dzPlayer ? 'dzPlayer' : 'absent'} seek=${media ? 'media' : handlers.seekto ? 'session' : progSlider ? 'slider' : 'non'}`,
       hook: HOOK_VERSION,
@@ -507,31 +508,58 @@
     return { methodes: names(p), control: p.control ? names(p.control) : null };
   }
 
-  // Active le mode aléatoire de Deezer. D'abord par le lecteur (« mettre à oui » : sans risque s'il l'est déjà), sinon par
-  // le bouton, seulement s'il dit clairement qu'il est inactif : un clic à l'aveugle pourrait le désactiver.
-  function shuffleState(p) {
-    for (const n of ['isShuffle', 'getShuffle']) {
-      try { if (typeof p[n] === 'function' && typeof p[n]() === 'boolean') return p[n](); } catch (e) { /* essai suivant */ }
-    }
-    return typeof p.shuffle === 'boolean' ? p.shuffle : null;
-  }
-
-  function enableShuffle() {
-    const p = window.dzPlayer;
-    if (p && shuffleState(p) === true) return true;
-    for (const target of [p, p && p.control]) {
-      if (!target || typeof target.setShuffle !== 'function') continue;
-      try { settle(target.setShuffle(true)); return true; } catch (e) { console.warn(TAG, 'setShuffle', e); }
-    }
+  // Mode aléatoire de Deezer. D'abord par le lecteur (on lui donne l'état voulu : sans risque s'il l'a déjà), sinon par le
+  // bouton, seulement s'il dit clairement dans quel état il est : un clic à l'aveugle pourrait faire l'inverse.
+  function shuffleButton() {
     try {
       const btn = [...document.querySelectorAll('button[aria-label], [role="button"][aria-label]')]
         .find((b) => inPlayerZone(b) && /aléatoire|shuffle/.test(lbl(b)));
-      if (!btn) return false;
-      const on = btn.getAttribute('aria-pressed') ?? btn.getAttribute('aria-checked');
-      if (on === 'false' || (on === null && /^(activer|enable|turn on)\b/.test(lbl(btn)))) { btn.click(); return true; }
-      return on === 'true';
-    } catch (e) { console.warn(TAG, 'shuffle', e); }
-    return false;
+      if (!btn) return null;
+      const attr = btn.getAttribute('aria-pressed') ?? btn.getAttribute('aria-checked');
+      const l = lbl(btn);
+      const on = attr === 'true' ? true : attr === 'false' ? false
+        : /^(désactiver|disable|turn off)/.test(l) ? true : /^(activer|enable|turn on)/.test(l) ? false : null;
+      return { btn, on };
+    } catch (e) { console.warn(TAG, 'shuffle', e); return null; }
+  }
+
+  function shuffleState() {
+    const p = window.dzPlayer;
+    if (p) {
+      for (const n of ['isShuffle', 'getShuffle']) {
+        try { if (typeof p[n] === 'function' && typeof p[n]() === 'boolean') return p[n](); } catch (e) { /* essai suivant */ }
+      }
+      if (typeof p.shuffle === 'boolean') return p.shuffle;
+    }
+    const b = shuffleButton();
+    return b ? b.on : null;
+  }
+
+  function setShuffle(want) {
+    const p = window.dzPlayer;
+    if (shuffleState() === want) return true;
+    for (const target of [p, p && p.control]) {
+      if (!target || typeof target.setShuffle !== 'function') continue;
+      try { settle(target.setShuffle(want)); return true; } catch (e) { console.warn(TAG, 'setShuffle', e); }
+    }
+    const b = shuffleButton();
+    if (!b || b.on === null || b.on === want) return !!b && b.on === want;
+    clickEl(b.btn);
+    return true;
+  }
+
+  async function cmdShuffle(id, want) {
+    const before = shuffleState();
+    const target = typeof want === 'boolean' ? want : before === null ? null : !before;
+    if (target === null) {
+      // état illisible : seul le bouton de Deezer peut l'inverser
+      const b = shuffleButton();
+      if (!b) return reply(id, false, 'cannot_shuffle');
+      clickEl(b.btn);
+    } else if (!setShuffle(target)) return reply(id, false, 'cannot_shuffle');
+    else if (shuffleState() !== null && !(await waitFor(() => shuffleState() === target, 1500, 100))) return reply(id, false, 'state_unchanged');
+    soon(100);
+    return reply(id, true);
   }
 
   async function cmdPlayTarget(id, kind, targetId, trackId, shuffle) {
@@ -566,7 +594,7 @@
       }, 7000, 250);
       soon(300);
       if (started && shuffle) {
-        if (enableShuffle()) await sleep(400); // le temps que Deezer réordonne la file, relue juste après
+        if (setShuffle(true)) await sleep(400); // le temps que Deezer réordonne la file, relue juste après
         else console.warn(TAG, 'mode aléatoire introuvable', playerApiInfo());
       }
       if (started) return reply(id, true);
@@ -701,6 +729,7 @@
       case 'prev': return cmdSkip(id, false);
       case 'seek': return cmdSeek(id, cmd.seconds);
       case 'volume': return cmdVolume(id, cmd.value);
+      case 'shuffle': return cmdShuffle(id, cmd.on);
       case 'playTrack': return cmdPlayTarget(id, 'track', cmd.trackId, null);
       case 'playPlaylist':
         if (cmd.playlistId === QUEUE_ID) return cmd.trackId ? cmdQueueJump(id, cmd.trackId) : reply(id, false, 'queue_unavailable');

@@ -2,8 +2,10 @@
 
 ## 1.19.1
 - **PhoneBox** : ajout du support. Une page « Music Compagnon » sur le téléphone commande la lecture, les services, l'overlay et les playlists (à activer dans Fonctionnalités → Téléphone).
-- **Liste de lecture Deezer** : cliquer un titre y va sans remplacer la liste. L'extension passe en 1.14.3 : recharge l'onglet Deezer après la mise à jour.
+- **Liste de lecture Deezer** : cliquer un titre y va sans remplacer la liste. L'extension passe en 1.14.4 : recharge l'onglet Deezer après la mise à jour.
 - **Lecture aléatoire Deezer** : le bouton « Aléatoire » active le mode aléatoire de Deezer et la liste de lecture est actualisée.
+- **Bouton aléatoire** : à côté des playlists, dans l'application et sur PhoneBox, il active ou coupe le mode aléatoire de la plateforme (fichiers locaux, Deezer, Spotify).
+- **PhoneBox** : pochettes dans « À suivre », dans les playlists et sur leurs cartes.
 
 ## 1.19.0
 - **Nouvelle apparence** : accueil avec pochette et paroles côte à côte, barre d'icônes à gauche, moins de texte.

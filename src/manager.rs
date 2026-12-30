@@ -624,6 +624,34 @@ impl Manager {
     }
 
     /// Lance une playlist Spotify (à partir d'un titre, ou en aléatoire).
+    /// Mode aléatoire de la source en cours : `None` si la plateforme n'en a pas, sinon son état (`None` : inconnu).
+    pub fn shuffle_of(&self, state: &serde_json::Value) -> Option<Option<bool>> {
+        match crate::config::Platform::of_state(state) {
+            crate::config::Platform::Local => Some(Some(self.local.view().settings.shuffle)),
+            crate::config::Platform::Deezer | crate::config::Platform::Spotify => Some(state.get("shuffle").and_then(serde_json::Value::as_bool)),
+            _ => None,
+        }
+    }
+
+    /// Active ou coupe le mode aléatoire de la plateforme en cours.
+    pub fn toggle_shuffle(&self) -> Result<(), &'static str> {
+        let state = self.hub.last_state().unwrap_or(serde_json::Value::Null);
+        match (crate::config::Platform::of_state(&state), self.shuffle_of(&state)) {
+            (crate::config::Platform::Local, Some(on)) => {
+                self.local.set_shuffle(!on.unwrap_or(false));
+                Ok(())
+            }
+            (_, Some(on)) => {
+                let mut cmd = serde_json::json!({ "action": "shuffle" });
+                if let Some(on) = on {
+                    cmd["on"] = serde_json::json!(!on);
+                }
+                self.hub.command_from_gui(cmd)
+            }
+            (_, None) => Err(crate::i18n::ts("Pas de mode aléatoire sur cette plateforme")),
+        }
+    }
+
     pub fn spotify_play_playlist(&self, playlist: &str, track: Option<&str>, shuffle: bool) {
         self.spotify.play_playlist(&self.rt, playlist, track, shuffle);
     }

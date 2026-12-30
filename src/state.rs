@@ -277,6 +277,8 @@ pub fn validate_command(msg: &Value) -> bool {
     let Some(action) = msg.get("action").and_then(Value::as_str) else { return false };
     match action {
         "play" | "pause" | "toggle" | "next" | "prev" | "getPlaylists" => true,
+        // mode aléatoire : « on » donne l'état voulu ; absent, on l'inverse (état inconnu)
+        "shuffle" => msg.get("on").is_none_or(Value::is_boolean),
         "seek" => is_num(msg.get("seconds")).is_some_and(|s| (0.0..86400.0).contains(&s)),
         "volume" => is_num(msg.get("value")).is_some_and(|v| (0.0..=1.0).contains(&v)),
         "playTrack" => msg.get("trackId").is_some_and(is_id),
@@ -746,6 +748,10 @@ impl Hub {
                         (true, _) => Some(now),
                         _ => None,
                     };
+                    // mode aléatoire changé : Deezer a réordonné sa liste de lecture, celle qu'on garde n'est plus la bonne
+                    if p == Platform::Deezer && g.srcs.get(&p).is_some_and(|x| x.state.get("shuffle") != s.get("shuffle")) {
+                        g.gui_tracks.remove("0");
+                    }
                     g.srcs.insert(p, Src { state: s, at: now, playing, playing_since: since });
                 }
                 None => {
