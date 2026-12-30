@@ -16,7 +16,7 @@
   if (window.__MO_HOOKED__) return;
   window.__MO_HOOKED__ = true;
 
-  const HOOK_VERSION = '1.14.2';
+  const HOOK_VERSION = '1.14.3';
   const TAG = '[MusicOverlay]';
   const CH_PAGE = '__MO_PAGE__';
   const CH_CMD = '__MO_CMD__';
@@ -507,15 +507,29 @@
     return { methodes: names(p), control: p.control ? names(p.control) : null };
   }
 
-  // Meilleur effort : active le mode aléatoire de Deezer pour la suite de la playlist, seulement si le bouton
-  // existe ET indique clairement qu'il est inactif (jamais de clic « à l'aveugle » qui risquerait de le désactiver).
+  // Active le mode aléatoire de Deezer. D'abord par le lecteur (« mettre à oui » : sans risque s'il l'est déjà), sinon par
+  // le bouton, seulement s'il dit clairement qu'il est inactif : un clic à l'aveugle pourrait le désactiver.
+  function shuffleState(p) {
+    for (const n of ['isShuffle', 'getShuffle']) {
+      try { if (typeof p[n] === 'function' && typeof p[n]() === 'boolean') return p[n](); } catch (e) { /* essai suivant */ }
+    }
+    return typeof p.shuffle === 'boolean' ? p.shuffle : null;
+  }
+
   function enableShuffle() {
+    const p = window.dzPlayer;
+    if (p && shuffleState(p) === true) return true;
+    for (const target of [p, p && p.control]) {
+      if (!target || typeof target.setShuffle !== 'function') continue;
+      try { settle(target.setShuffle(true)); return true; } catch (e) { console.warn(TAG, 'setShuffle', e); }
+    }
     try {
       const btn = [...document.querySelectorAll('button[aria-label], [role="button"][aria-label]')]
         .find((b) => inPlayerZone(b) && /aléatoire|shuffle/.test(lbl(b)));
       if (!btn) return false;
       const on = btn.getAttribute('aria-pressed') ?? btn.getAttribute('aria-checked');
-      if (on === 'false') { btn.click(); return true; }
+      if (on === 'false' || (on === null && /^(activer|enable|turn on)\b/.test(lbl(btn)))) { btn.click(); return true; }
+      return on === 'true';
     } catch (e) { console.warn(TAG, 'shuffle', e); }
     return false;
   }
@@ -551,7 +565,10 @@
         return s.title !== before.title || s.artist !== before.artist;
       }, 7000, 250);
       soon(300);
-      if (started && shuffle) enableShuffle();
+      if (started && shuffle) {
+        if (enableShuffle()) await sleep(400); // le temps que Deezer réordonne la file, relue juste après
+        else console.warn(TAG, 'mode aléatoire introuvable', playerApiInfo());
+      }
       if (started) return reply(id, true);
       console.warn(TAG, 'dzPlayer.play appelé mais le titre n\'a pas changé', { arg, api: playerApiInfo() });
       return reply(id, false, 'player_api_failed');

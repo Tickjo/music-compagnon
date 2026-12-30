@@ -172,6 +172,21 @@ let n = 0; const ok = (m) => console.log(`  ok ${++n} - ${m}`);
     ok('playPlaylist shuffle : départ aléatoire valide, titre vérifié, bouton aléatoire non touché s\'il est ambigu');
   }
 
+  // « Aléatoire » : le mode aléatoire de Deezer est activé par son lecteur, et jamais basculé s'il l'est déjà
+  {
+    const saved = win.dzPlayer, gwKey = Symbol.for('musicoverlay.gw'), set = [];
+    let on = false;
+    win.dzPlayer = { play(arg) { metadata.title = ['S1', 'S2'][arg.index]; S.base = 0; S.t0 = Date.now(); }, isShuffle: () => on, setShuffle: (v) => { set.push(v); on = v; } };
+    win[gwKey] = { getTracks: async () => [{ id: '1', title: 'S1' }, { id: '2', title: 'S2' }] };
+    send({ id: 85, action: 'playPlaylist', playlistId: '55', shuffle: true }); r = await result(85);
+    assert.strictEqual(r.ok, true, JSON.stringify(r)); assert.deepStrictEqual(set, [true]);
+    metadata.title = 'Z0'; await sleep(1500);
+    send({ id: 86, action: 'playPlaylist', playlistId: '55', shuffle: true }); r = await result(86);
+    assert.strictEqual(r.ok, true, JSON.stringify(r)); assert.deepStrictEqual(set, [true], 'déjà actif : rien à changer');
+    win.dzPlayer = saved;
+    ok('playPlaylist shuffle : mode aléatoire de Deezer activé par le lecteur, une seule fois');
+  }
+
   // MP3 personnel (ajouté à la main dans une playlist) : id négatif, Media Session PÉRIMÉE (titre / pochette du titre précédent)
   {
     const lastState = () => [...S.posted].reverse().map((m) => m.payload).find((p) => p && p.kind === 'state').state;

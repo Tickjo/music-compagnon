@@ -2,7 +2,8 @@
 
 ## 1.19.1
 - **PhoneBox**: support added. A "Music Compagnon" page on your phone controls playback, services, the overlay and playlists (turn it on in Features → Phone).
-- **Deezer play queue**: clicking a track jumps to it without replacing the queue. The extension moves to 1.14.2: reload the Deezer tab after updating.
+- **Deezer play queue**: clicking a track jumps to it without replacing the queue. The extension moves to 1.14.3: reload the Deezer tab after updating.
+- **Deezer shuffle**: the "Shuffle" button turns on Deezer's shuffle mode and the play queue is refreshed.
 
 ## 1.19.0
 - **New look**: home screen with cover art and lyrics side by side, icon bar on the left, less text.

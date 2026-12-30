@@ -268,6 +268,13 @@ impl Playlists {
         });
     }
 
+    /// Une lecture lancée d'ici a réussi : la liste de lecture de Deezer n'est plus la même, on la redemandera.
+    fn queue_changed(&self, st: &mut St) {
+        st.play_req = None;
+        st.tracks_req.remove(QUEUE_ID);
+        self.mgr.hub.forget_gui_tracks(QUEUE_ID);
+    }
+
     fn request(&self, msg: Value) -> Option<String> {
         match self.mgr.hub.gui_request(msg) {
             Ok(id) => Some(id),
@@ -425,8 +432,10 @@ impl Playlists {
         if let Some(Err(e)) = sel_id.as_ref().and_then(|i| st.tracks_req.get(i)).and_then(|r| self.mgr.hub.gui_result(&r.0)) {
             tr_err = Some(explain(&e));
         }
-        if let Some(Err(e)) = st.play_req.as_ref().and_then(|i| self.mgr.hub.gui_result(i)) {
-            st.error = Some(explain(&e));
+        match st.play_req.as_ref().and_then(|i| self.mgr.hub.gui_result(i)) {
+            Some(Err(e)) => st.error = Some(explain(&e)),
+            Some(Ok(())) => self.queue_changed(&mut st),
+            None => {}
         }
         if let Some(e) = &st.error {
             let t = g.fit(e, PW - 320.0);
@@ -1346,6 +1355,27 @@ mod tests {
         assert_eq!(scroll_to(50, 100, 10), 47.0);
         assert_eq!(scroll_to(99, 100, 10), 90.0);
         assert_eq!(scroll_to(2, 4, 10), 0.0);
+    }
+
+    #[tokio::test]
+    async fn a_started_playlist_makes_the_play_queue_be_read_again() {
+        let dir = std::env::temp_dir().join(format!("pl-q-{}", crate::config::random_token(6)));
+        let mgr = Manager::new(tokio::runtime::Handle::current(), dir, BridgeConfig { port: 0, token: "t".into() }, Settings::default());
+        mgr.hub.set_flags(crate::state::Flags::ALL_ON);
+        let (tx, _rx) = mpsc::unbounded_channel();
+        mgr.hub.register(Role::Extension, tx).unwrap();
+        mgr.hub.from_extension(json!({"type": "playlists", "items": []}));
+        mgr.hub.from_extension(json!({"type": "tracks", "playlistId": QUEUE_ID, "items": [{"id": "1", "title": "avant"}]}));
+        let pl = Playlists::new(mgr.clone(), CoverSet::new(tokio::runtime::Handle::current()));
+        let ctx = egui::Context::default();
+        let size = Vec2::new(PW, PH);
+        let id = pl.request(json!({"action": "playPlaylist", "playlistId": "55", "shuffle": true})).unwrap();
+        pl.st.relock().play_req = Some(id.clone());
+        frame(&pl, &ctx, size);
+        assert!(mgr.hub.gui_tracks(QUEUE_ID).is_some(), "pas encore de réponse : on garde la liste");
+        mgr.hub.from_extension(json!({"type": "result", "id": id, "ok": true}));
+        frame(&pl, &ctx, size);
+        assert!(mgr.hub.gui_tracks(QUEUE_ID).is_none() && pl.st.relock().play_req.is_none());
     }
 
     /// Ouvrir la fenêtre pendant qu'un titre joue : la liste de lecture est choisie et placée sur ce titre ; faire glisser la
