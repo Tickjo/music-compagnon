@@ -525,6 +525,16 @@ impl eframe::App for GuiApp {
         [0.0, 0.0, 0.0, 0.0]
     }
 
+    /// Fenêtre réduite et aucune autre fenêtre à l'écran : eframe n'appelle plus `ui`, qui fait pourtant vivre le panneau
+    /// de la barre des tâches et l'overlay (et écoute l'icône de notification). On le redemande, sinon un panneau retiré un
+    /// instant (entre deux titres, plein écran) ne revenait plus tant que la fenêtre restait réduite.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().visible()) == Some(false) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         ctx.request_repaint_after(Duration::from_millis(250));
