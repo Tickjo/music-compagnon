@@ -1,5 +1,11 @@
 # Version history (newest first). One "##" line per version, one "-" bullet per change.
 
+## 1.19.2
+- **PhoneBox**: the phone page no longer uses shortcuts. Only one remains, which opens the app. Click "Update the phone"; the phone must be on the same Wi-Fi as the PC.
+- **Minimized window**: the taskbar panel and the overlay no longer disappear.
+- **Overlay in games**: when a game is in front (Fortnite for example), the mouse goes through the overlay.
+- **Android app 0.7.0**: same look as on PC. Fixes: status left behind when switching player, retry after a Discord error, empty player when the status is off.
+
 ## 1.19.1
 - **PhoneBox**: support added. A "Music Compagnon" page on your phone controls playback, services, the overlay and playlists (turn it on in Features → Phone).
 - **Deezer play queue**: clicking a track jumps to it without replacing the queue. The extension moves to 1.14.4: reload the Deezer tab after updating.

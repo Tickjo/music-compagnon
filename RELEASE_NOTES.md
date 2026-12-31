@@ -1,1 +1,1 @@
-Ajout du support de PhoneBox : commandez Music Compagnon depuis votre téléphone.
+PhoneBox sans raccourcis, overlay qui ne gêne plus en jeu et nouvelle apparence sur Android.

@@ -1,5 +1,11 @@
 # Journal des versions (la plus récente en premier). Une ligne « ## » par version, une puce « - » par changement.
 
+## 1.19.2
+- **PhoneBox** : la page du téléphone n'utilise plus de raccourcis. Un seul reste, qui ouvre l'application. Clique sur « Mettre à jour le téléphone » ; le téléphone doit être sur le même Wi-Fi que le PC.
+- **Fenêtre réduite** : le panneau de la barre des tâches et l'overlay ne disparaissent plus.
+- **Overlay en jeu** : quand un jeu est au premier plan (Fortnite par exemple), la souris passe à travers l'overlay.
+- **Application Android 0.7.0** : même apparence que sur PC. Corrections : statut resté au changement de lecteur, nouvel essai après une erreur Discord, lecteur vide quand le statut est désactivé.
+
 ## 1.19.1
 - **PhoneBox** : ajout du support. Une page « Music Compagnon » sur le téléphone commande la lecture, les services, l'overlay et les playlists (à activer dans Fonctionnalités → Téléphone).
 - **Liste de lecture Deezer** : cliquer un titre y va sans remplacer la liste. L'extension passe en 1.14.4 : recharge l'onglet Deezer après la mise à jour.
