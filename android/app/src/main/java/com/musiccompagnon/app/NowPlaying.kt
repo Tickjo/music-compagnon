@@ -99,5 +99,6 @@ object NowPlaying {
     // Contrôles : on pilote directement l'application de musique via sa session média.
     fun playPause() { val c = controller ?: return; if (track?.playing == true) c.transportControls.pause() else c.transportControls.play() }
     fun next() { controller?.transportControls?.skipToNext() }
+    fun seekTo(ms: Long) { controller?.transportControls?.seekTo(ms) }
     fun previous() { controller?.transportControls?.skipToPrevious() }
 }

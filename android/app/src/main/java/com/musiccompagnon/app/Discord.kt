@@ -39,13 +39,19 @@ object Discord {
             runCatching { DiscordNative.nativeTick() }
             refreshLyric()
             val err = runCatching { DiscordNative.nativeLastError() }.getOrDefault("")
-            if (err.isNotEmpty()) st(Tr.f("Erreur Discord : {}", err))
+            if (err.isNotEmpty()) {
+                st(Tr.f("Erreur Discord : {}", err))
+                // Discord fermé ou pas encore lancé au moment de l'envoi : sans nouvel essai, le statut restait vide
+                // jusqu'au morceau suivant.
+                if (shown && SystemClock.elapsedRealtime() - lastSentAt > RETRY_MS) app?.let { sync(it) }
+            }
             // 4 fois par seconde seulement quand une ligne de paroles doit suivre la chanson ; sinon une fois par seconde (batterie).
             val fast = shown && app?.let { Prefs(it).lines.usesLyric() } == true
             main.postDelayed(this, if (fast) 250 else 1_000)
         }
     }
 
+    private const val RETRY_MS = 15_000L
     private var activityAttached = false
     /** Vrai quand le SDK a reçu son Activity (ouverture de l'appli, ou passage éclair par [AttachActivity] depuis la tuile). */
     val attached: Boolean get() = activityAttached

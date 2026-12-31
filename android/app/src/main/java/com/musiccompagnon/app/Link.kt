@@ -61,6 +61,7 @@ object Link {
             MusicListenerService.release()
             app.stopService(Intent(app, PresenceService::class.java))
             app.getSystemService(NotificationManager::class.java).cancel(NOTIF_ID)
+            if (MusicListenerService.uiVisible) MusicListenerService.ensureBound(app)
         }
         MusicTileService.refresh(app)
     }

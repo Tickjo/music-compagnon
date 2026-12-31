@@ -84,5 +84,11 @@ object Tr {
         " · sessions vues : " to " · sessions seen: ",
         "aucune" to "none",
         "Pochette" to "Cover",
+        "Accueil" to "Home",
+        "Réglages" to "Settings",
+        "Batterie" to "Battery",
+        "Aucune notification n'est lue." to "No notification is read.",
+        "Tout s'arrête quand aucun lecteur n'est ouvert." to "Everything stops when no player is open.",
+        "Un bouton dans les réglages rapides du téléphone." to "A button in the phone's quick settings.",
     )
 }

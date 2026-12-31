@@ -6,12 +6,16 @@
 #include <android/log.h>
 #include <jni.h>
 
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 
 namespace {
 std::shared_ptr<discordpp::Client> g_client;
+// un client par application Discord (Deezer, Spotify), gardé : le détruire au changement de lecteur perdait l'effacement
+// encore en file, et le statut de l'ancien lecteur restait sur le profil
+std::map<jlong, std::shared_ptr<discordpp::Client>> g_clients;
 std::mutex g_mutex;
 std::string g_last_error;
 
@@ -28,8 +32,12 @@ extern "C" {
 
 JNIEXPORT jboolean JNICALL Java_com_musiccompagnon_app_DiscordNative_nativeInit(JNIEnv*, jclass, jlong appId) {
     std::lock_guard<std::mutex> lock(g_mutex);
-    g_client = std::make_shared<discordpp::Client>();
-    g_client->SetApplicationId(static_cast<uint64_t>(appId));
+    auto& client = g_clients[appId];
+    if (!client) {
+        client = std::make_shared<discordpp::Client>();
+        client->SetApplicationId(static_cast<uint64_t>(appId));
+    }
+    g_client = client;
     g_last_error.clear();
     return JNI_TRUE;
 }

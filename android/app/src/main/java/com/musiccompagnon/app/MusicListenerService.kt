@@ -36,8 +36,9 @@ class MusicListenerService : NotificationListenerService() {
         connected = true
         instance = this
         NowPlaying.init(this)
-        // Statut Discord désactivé : on ne lit rien (économie de batterie). L'activation le relie de nouveau (Link.refresh).
-        if (!Prefs(this).discordEnabled) {
+        // Statut Discord désactivé et appli fermée : on ne lit rien (économie de batterie). L'activation ou l'ouverture de
+        // l'appli le relie de nouveau (Link.refresh).
+        if (!Prefs(this).discordEnabled && !uiVisible) {
             NowPlaying.listening = false
             connected = false
             requestUnbind()
@@ -79,6 +80,9 @@ class MusicListenerService : NotificationListenerService() {
 
     companion object {
         @Volatile private var instance: MusicListenerService? = null
+
+        /** L'écran de l'appli est affiché : le lecteur y marche même sans statut Discord. */
+        @Volatile var uiVisible = false
 
         /** Relie (si besoin) la lecture des sessions média, quand le statut Discord est activé. */
         fun ensureBound(context: Context) {
@@ -131,7 +135,7 @@ class MusicListenerService : NotificationListenerService() {
 
         /** Délie la lecture des sessions média : plus aucun réveil tant que le statut Discord est désactivé. */
         fun release() {
-            instance?.requestUnbind()
+            if (!uiVisible) instance?.requestUnbind()
         }
     }
 
