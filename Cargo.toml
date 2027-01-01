@@ -52,7 +52,7 @@ tauri-winrt-notification = "0.8"
 # Lecteur intégré de la plateforme « Fichier local » (sortie son Windows ; les formats sont décodés par symphonia)
 rodio = { version = "0.20", default-features = false, features = ["symphonia-flac", "symphonia-mp3", "symphonia-isomp4", "symphonia-aac", "symphonia-vorbis", "symphonia-wav"] }
 # Sélecteur de dossiers de Windows (plateforme « Fichier local »)
-rfd = { version = "0.15", default-features = false }
+rfd = { version = "0.18", default-features = false }
 # Capture du son joué par l'ordinateur (boucle WASAPI) pour le visualiseur audio
 cpal = { version = "0.15", default-features = false }
 # API Windows directes (registre, UI Automation) : plus aucun processus reg.exe / PowerShell lancé en cachette
