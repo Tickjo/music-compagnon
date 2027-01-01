@@ -26,13 +26,13 @@ jobs:
       run:
         working-directory: android
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
       # Le SDK Android est déjà installé sur les machines GitHub (ANDROID_HOME) : pas d'étape dédiée.
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.9'
       # Partie Discord : le SDK (app/libs/discord_partner_sdk.aar.gpg) est chiffré dans le dépôt ; le secret DISCORD_SDK_PASS le déchiffre ici.
@@ -84,7 +84,7 @@ jobs:
           VN=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts | head -1)
           SHA=$(sha256sum music-compagnon-android.apk | cut -d' ' -f1)
           printf '{"versionCode":%s,"versionName":"%s","sha256":"%s"}\n' "$VC" "$VN" "$SHA" | tee music-compagnon-android.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: music-compagnon-android-debug
           path: |
