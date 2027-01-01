@@ -206,7 +206,6 @@ struct Shared {
     epoch: Instant,
     fx: Mutex<Fx>,
     preview_fx: Mutex<Fx>,
-    flyout_fx: Mutex<Fx>,
     last: Mutex<Last>,
     /// Taille et position de création de la fenêtre : figées, sinon egui rejoue le changement du `ViewportBuilder` comme une
     /// commande et se bat avec nos propres commandes de taille/position.
@@ -248,7 +247,6 @@ impl Overlay {
                 epoch: Instant::now(),
                 fx: Mutex::default(),
                 preview_fx: Mutex::default(),
-                flyout_fx: Mutex::default(),
                 last: Mutex::default(),
                 initial: Mutex::default(),
                 font_ready: AtomicBool::new(false),
@@ -323,69 +321,6 @@ impl Overlay {
         });
     }
 
-    /// Aperçu des réglages actuels, dessiné dans `ui` (jamais cliquable), avec la vraie lecture ou un exemple.
-    /// Réglages du menu de la barre des tâches : l'overlay « moderne » (mêmes couleurs, police, échelle), cliquable et opaque.
-    fn flyout_cfg(&self) -> OverlayConfig {
-        let mut c = with_cover_accent(&self.sh.mgr.settings().overlay, self.sh.covers.accent());
-        c.style = crate::config::OverlayStyle::Modern;
-        c.show_buttons = true;
-        c.show_progress = true;
-        c.show_lyrics = false;
-        c.clickable = true;
-        c.opacity = 1.0;
-        c
-    }
-
-    /// Taille du menu (points), de largeur `width` et position du panneau dans la fenêtre : la fenêtre s'agrandit vers le haut quand le
-    /// curseur de volume est ouvert. `None` : rien à afficher.
-    pub fn flyout_layout(&self, ui: &egui::Ui, view: &View, width: f32) -> Option<(Vec2, Pos2)> {
-        let mut np = now_playing(view)?;
-        np.lyric = None; // pas de paroles dans le menu
-        let cfg = self.flyout_cfg();
-        let family = self.font_family();
-        let (w, h) = paint_size(ui, &cfg, Some(&np), &family);
-        // le menu fait exactement la largeur du panneau de la barre des tâches
-        let sc = (width / w).clamp(0.3, 3.0);
-        let (pw, ph) = ((w * sc).round(), (h * sc).round());
-        let mut win = Rect::from_min_size(Pos2::ZERO, Vec2::new(pw, ph));
-        if self.sh.flyout_fx.lock().unwrap().vol_open {
-            let (vx, vy) = paint::popup_origin(w as i32, h as i32, true);
-            win = win.union(Rect::from_min_size(Pos2::new(vx as f32, vy as f32) * sc, Vec2::new(layout::VOL_W, layout::VOL_H) * sc));
-        }
-        Some((win.size(), Pos2::ZERO - win.min.to_vec2()))
-    }
-
-    /// Dessine le menu ; `origin` = coin du panneau dans la fenêtre (voir `flyout_layout`). Renvoie `true` si « Ouvrir
-    /// Music Compagnon » a été demandé (le menu se referme alors).
-    pub fn flyout_draw(&self, ui: &mut egui::Ui, view: &View, origin: Pos2, width: f32, pal: Palette) -> bool {
-        let sh = &self.sh;
-        let ctx = ui.ctx().clone();
-        let cfg = self.flyout_cfg();
-        let mut np = now_playing(view);
-        if let Some(n) = np.as_mut() {
-            n.lyric = None; // pas de paroles dans le menu
-        }
-        let status = status_of(view);
-        let tex = sh.covers.texture(&ctx, np.as_ref().and_then(|n| n.cover.as_deref()));
-        let family = self.font_family();
-        let size = paint_size(ui, &cfg, np.as_ref(), &family);
-        let now_ms = sh.epoch.elapsed().as_millis() as u64;
-        let mut fx = sh.flyout_fx.lock().unwrap();
-        fx.track(np.as_ref(), now_ms);
-        let inp = Input { cfg: &cfg, pal, np: np.as_ref(), status: &status, cover: tex.as_ref(), now_ms, live: true, bottom: true, family };
-        let mut acts = Vec::new();
-        let sc = (width / size.0).clamp(0.3, 3.0);
-        paint::draw(ui, ui.max_rect().min + origin.to_vec2(), sc, size, 1.0, &inp, &mut fx, &mut acts);
-        let open_main = acts.contains(&Act::Menu);
-        drop(fx);
-        apply_acts(sh, &ctx, acts);
-        open_main
-    }
-
-    /// Le curseur de volume du menu se referme avec lui.
-    pub fn flyout_reset(&self) {
-        *self.sh.flyout_fx.lock().unwrap() = Fx::default();
-    }
 
     pub fn preview(&self, ui: &mut egui::Ui, view: &View, max_w: f32) {
         let s = self.sh.mgr.settings();

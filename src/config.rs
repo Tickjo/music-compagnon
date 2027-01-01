@@ -713,6 +713,37 @@ pub enum TaskbarSide {
     Right,
 }
 
+/// Effet de la molette au-dessus du panneau.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WheelVolume {
+    #[default]
+    Off,
+    /// Volume de Windows.
+    System,
+    /// Volume du lecteur en cours.
+    Player,
+}
+
+/// Où s'ouvre le menu déroulant du panneau.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FlyoutPosition {
+    /// Juste au-dessus du panneau.
+    #[default]
+    Panel,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+    TopLeft,
+    TopCenter,
+    TopRight,
+}
+
+impl FlyoutPosition {
+    pub const ALL: [FlyoutPosition; 7] = [Self::Panel, Self::BottomLeft, Self::BottomCenter, Self::BottomRight, Self::TopLeft, Self::TopCenter, Self::TopRight];
+}
+
 /// Réglages du panneau de contrôle de la barre des tâches Windows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -720,23 +751,113 @@ pub struct TaskbarConfig {
     pub side: TaskbarSide,
     /// Distance au bord (côté choisi), en pixels à 100 % d'échelle : 0 – 1500.
     pub offset: u32,
+    /// Écrans (nom Windows) dont la barre des tâches porte le panneau ; vide = écran principal.
+    pub monitors: Vec<String>,
+    /// Sans média, le panneau disparaît (sinon il reste, vide).
+    pub hide_without_media: bool,
+    /// Symbole « pause » sur la pochette quand la musique est en pause.
+    pub pause_icon: bool,
+    /// La largeur suit la longueur du titre, jusqu'à `max_width`.
+    pub auto_size: bool,
+    pub max_width: u32,
+    /// Boutons précédent / lecture-pause / suivant.
+    pub controls: bool,
+    pub wheel: WheelVolume,
+    /// Les textes trop longs défilent.
+    pub marquee: bool,
+    /// Vitesse de défilement, en pixels par seconde.
+    pub marquee_speed: u32,
     /// Fine ligne de progression sous le panneau.
     pub show_progress: bool,
-    /// Visualiseur audio derrière le panneau.
+    /// Icône de la plateforme qui joue.
+    pub player_icon: bool,
+    /// Visualiseur audio à côté du panneau.
     pub show_visualizer: bool,
     pub visualizer_style: VizStyle,
+    pub viz_side: TaskbarSide,
+    pub viz_bars: u32,
+    /// Barres symétriques autour du milieu.
+    pub viz_centered: bool,
+    /// Une ligne reste quand le volume est nul.
+    pub viz_baseline: bool,
+    /// Menu déroulant ouvert par un clic sur le panneau.
+    pub flyout: bool,
+    pub flyout_position: FlyoutPosition,
+    pub flyout_ms: u32,
+    /// Le menu reste ouvert jusqu'à un clic à l'extérieur.
+    pub flyout_pinned: bool,
+    pub flyout_shuffle: bool,
+    /// Fond flouté (acrylique) du menu et du volet « À suivre ».
+    pub acrylic: bool,
+    /// Volet « À suivre » à chaque nouveau titre.
+    pub next_up: bool,
+    pub next_up_ms: u32,
 }
 
 impl Default for TaskbarConfig {
     fn default() -> Self {
-        Self { side: TaskbarSide::Left, offset: 12, show_progress: true, show_visualizer: false, visualizer_style: VizStyle::default() }
+        Self {
+            side: TaskbarSide::Left,
+            offset: 12,
+            monitors: Vec::new(),
+            hide_without_media: true,
+            pause_icon: false,
+            auto_size: false,
+            max_width: 380,
+            controls: true,
+            wheel: WheelVolume::Off,
+            marquee: false,
+            marquee_speed: 20,
+            show_progress: true,
+            player_icon: false,
+            show_visualizer: false,
+            visualizer_style: VizStyle::default(),
+            viz_side: TaskbarSide::Right,
+            viz_bars: 12,
+            viz_centered: false,
+            viz_baseline: false,
+            flyout: true,
+            flyout_position: FlyoutPosition::Panel,
+            flyout_ms: 3000,
+            flyout_pinned: false,
+            flyout_shuffle: true,
+            acrylic: true,
+            next_up: true,
+            next_up_ms: 2000,
+        }
     }
 }
 
 impl TaskbarConfig {
     pub fn sanitized(mut self) -> Self {
         self.offset = self.offset.min(1500);
+        self.max_width = self.max_width.clamp(220, 600);
+        self.marquee_speed = self.marquee_speed.clamp(5, 100);
+        self.viz_bars = self.viz_bars.clamp(1, 20);
+        self.flyout_ms = self.flyout_ms.clamp(500, 30_000);
+        self.next_up_ms = self.next_up_ms.clamp(500, 15_000);
+        self.monitors.truncate(8);
         self
+    }
+}
+
+#[cfg(test)]
+mod taskbar_config_tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_keep_their_values_and_get_the_new_defaults() {
+        let t: TaskbarConfig = serde_json::from_str(r#"{"side":"right","offset":40,"show_progress":false,"show_visualizer":true}"#).unwrap();
+        assert_eq!((t.side, t.offset, t.show_progress, t.show_visualizer), (TaskbarSide::Right, 40, false, true));
+        assert_eq!((t.marquee_speed, t.flyout_ms, t.next_up_ms, t.hide_without_media, t.flyout), (20, 3000, 2000, true, true));
+        let back: TaskbarConfig = serde_json::from_str(&serde_json::to_string(&t).unwrap()).unwrap();
+        assert_eq!(back, t);
+    }
+
+    #[test]
+    fn out_of_range_values_are_brought_back() {
+        let t = TaskbarConfig { viz_bars: 0, marquee_speed: 9999, max_width: 1, flyout_ms: 0, ..TaskbarConfig::default() }.sanitized();
+        assert_eq!((t.viz_bars, t.marquee_speed, t.max_width, t.flyout_ms), (1, 100, 220, 500));
     }
 }
 

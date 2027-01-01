@@ -40,6 +40,11 @@ pub mod lc {
     pub const SERVER: char = '\u{e142}';
     pub const LOGIN: char = '\u{e10d}';
     pub const PHONE: char = '\u{e163}';
+    pub const WAVES: char = '\u{e55a}';
+    pub const FLYOUT: char = '\u{e42f}';
+    pub const NEXT_UP: char = '\u{e2df}';
+    pub const CHEVRON_LEFT: char = '\u{e06e}';
+    pub const CHEVRON_RIGHT: char = '\u{e06f}';
 }
 
 const BOLD: &str = "bold";

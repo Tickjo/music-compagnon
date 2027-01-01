@@ -68,6 +68,20 @@ struct Services {
     stream: Option<(u16, JoinHandle<()>)>,
 }
 
+/// Le titre suivant de la liste de lecture.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UpNext {
+    pub title: String,
+    pub artist: String,
+    pub cover: Option<String>,
+}
+
+/// L'élément qui suit le titre `current` dans la liste de Deezer.
+fn following<'a>(tracks: &'a [serde_json::Value], current: &str) -> Option<&'a serde_json::Value> {
+    let at = tracks.iter().position(|t| t.get("title").and_then(serde_json::Value::as_str) == Some(current))?;
+    tracks.get(at + 1)
+}
+
 pub struct Manager {
     rt: Handle,
     pub updater: Arc<crate::update::Updater>,
@@ -647,6 +661,31 @@ impl Manager {
         }
     }
 
+    /// Le titre qui suit celui en cours, quand la plateforme donne sa liste de lecture (fichiers locaux, Deezer, Spotify
+    /// avec le compte relié). La demande de la liste elle-même est à la charge de l'appelant.
+    pub fn up_next(&self, state: &serde_json::Value) -> Option<UpNext> {
+        use crate::config::Platform;
+        let text = |v: &serde_json::Value, k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+        let title = text(state, "title");
+        match Platform::of_state(state) {
+            Platform::Local => {
+                let view = self.local.view();
+                let (title, artist) = view.upcoming.first()?.clone();
+                let cover = view.upcoming_paths.first().and_then(|p| self.covers.url(p));
+                Some(UpNext { title, artist, cover })
+            }
+            Platform::Deezer => {
+                let next = following(self.hub.gui_tracks("0")?.as_array()?, &title)?.clone();
+                Some(UpNext { title: text(&next, "title"), artist: text(&next, "artist"), cover: Some(text(&next, "cover")).filter(|c| !c.is_empty()) })
+            }
+            Platform::Spotify if self.spotify_playlists_available() => match self.spotify.queue()? {
+                crate::spotify_api::TrackList::Ready(v) => v.into_iter().find(|t| t.title != title).map(|t| UpNext { title: t.title, artist: t.artist, cover: t.image }),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub fn spotify_play_playlist(&self, playlist: &str, track: Option<&str>, shuffle: bool) {
         self.spotify.play_playlist(&self.rt, playlist, track, shuffle);
     }
@@ -1017,5 +1056,16 @@ fn set_overlay_option(o: &mut crate::config::OverlayConfig, key: &str, on: bool)
         "clickable" => o.clickable = on,
         "drag_anywhere" => o.drag_anywhere = on,
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod up_next_tests {
+    #[test]
+    fn the_next_track_is_the_one_after_the_current_title() {
+        let list = [serde_json::json!({"title": "A"}), serde_json::json!({"title": "B"})];
+        assert_eq!(super::following(&list, "A"), Some(&list[1]));
+        assert_eq!(super::following(&list, "B"), None, "dernier titre : rien à suivre");
+        assert_eq!(super::following(&list, "Z"), None, "titre absent de la liste : on n'invente rien");
     }
 }

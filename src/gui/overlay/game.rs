@@ -60,6 +60,7 @@ mod win {
     }
 
     #[link(name = "user32")]
+    #[allow(clashing_extern_declarations)]
     unsafe extern "system" {
         fn GetForegroundWindow() -> isize;
         fn GetWindowThreadProcessId(h: isize, pid: *mut u32) -> u32;

@@ -26,6 +26,7 @@ mod vizdraw;
 mod theme;
 mod bigtext;
 mod extras;
+mod features;
 mod tray;
 mod update_ui;
 mod tuto;
@@ -127,6 +128,10 @@ pub struct GuiApp {
     show_token: bool,
     logo: egui::TextureHandle,
     taskbar: taskbar::Taskbar,
+    /// Page de réglages ouverte dans « Fonctionnalités » (None = le tableau des cartes).
+    feature_page: Option<features::FeaturePage>,
+    /// Réglages du panneau en cours de modification (curseur tenu).
+    taskbar_draft: Option<crate::config::TaskbarConfig>,
     /// Thème actuellement appliqué à egui (pour ne le recalculer que s'il change).
     theme_key: Option<(theme::Palette, Option<theme::Gradient>, bool)>,
     tray: Option<tray::Tray>,
@@ -221,6 +226,8 @@ impl GuiApp {
             show_token: false,
             logo,
             taskbar,
+            feature_page: None,
+            taskbar_draft: None,
             theme_key: Some((pal, grad, st.theme_blur)),
             tray,
             quitting: false,
@@ -725,117 +732,6 @@ impl GuiApp {
                 body(self, ui);
             }
         });
-    }
-
-    fn features(&mut self, ui: &mut egui::Ui, view: &View) {
-        title(ui, crate::i18n::ts("Fonctionnalités"));
-        let s = self.mgr.settings();
-        self.feature_card(
-            ui,
-            "Discord Rich Presence",
-            crate::i18n::ts("Affiche la musique en cours dans ton statut Discord."),
-            s.discord_enabled,
-            Some(discord_chip(view)),
-            |m, on| m.set_feature(Feature::Discord, on),
-            |this, ui| this.discord_settings(ui),
-        );
-        self.feature_row(
-            ui,
-            crate::i18n::ts("Intégration Minecraft"),
-            "",
-            s.minecraft_enabled,
-            Some(minecraft_chip(view)),
-            |m, on| m.set_feature(Feature::Minecraft, on),
-        );
-        ui.add_space(8.0);
-        kit::section(ui, kit::lc::MONITOR, &crate::i18n::tr("Affichage sur Windows"));
-        let np = overlay::now_playing(view);
-        let overlay_chip = if !s.overlay_enabled {
-            Chip { color: GREY, label: crate::i18n::ts("Désactivé"), detail: "" }
-        } else if self.overlay.is_interactive() {
-            Chip { color: ORANGE, label: crate::i18n::ts("Déplacement en cours"), detail: "" }
-        } else if np.is_none() && s.overlay.only_when_playing {
-            Chip { color: GREEN, label: crate::i18n::ts("Prêt (rien en lecture)"), detail: "" }
-        } else {
-            Chip { color: GREEN, label: crate::i18n::ts("Affiché"), detail: "" }
-        };
-        self.feature_card(
-            ui,
-            crate::i18n::ts("Overlay musical permanent"),
-            "",
-            s.overlay_enabled,
-            Some(overlay_chip),
-            |m, on| m.set_feature(Feature::Overlay, on),
-            |this, ui| this.overlay_settings(ui, view),
-        );
-        let np_present = np.is_some();
-        let media_chip = if !s.taskbar_enabled {
-            Chip { color: GREY, label: crate::i18n::ts("Désactivé"), detail: "" }
-        } else if !view.flags.running {
-            Chip { color: GREY, label: crate::i18n::ts("Services arrêtés"), detail: "" }
-        } else if matches!(self.mgr.media_status(), MediaStatus::Failed(_)) {
-            Chip { color: RED, label: crate::i18n::ts("Erreur touches média (voir Journal)"), detail: "" }
-        } else if self.taskbar.is_shown() {
-            Chip { color: GREEN, label: crate::i18n::ts("Panneau affiché"), detail: "" }
-        } else if !np_present {
-            Chip { color: GREEN, label: crate::i18n::ts("Prêt (rien en lecture)"), detail: "" }
-        } else {
-            match self.taskbar.hidden_reason() {
-                taskbar::Hidden::Fullscreen => Chip { color: ORANGE, label: crate::i18n::ts("Masqué : plein écran"), detail: "" },
-                taskbar::Hidden::NoRoom => Chip { color: ORANGE, label: crate::i18n::ts("Masqué : barre trop remplie"), detail: "" },
-                _ => Chip { color: ORANGE, label: crate::i18n::ts("Masqué : barre introuvable"), detail: "" },
-            }
-        };
-        self.feature_card(
-            ui,
-            crate::i18n::ts("Panneau dans la barre des tâches Windows"),
-            "",
-            s.taskbar_enabled,
-            Some(media_chip),
-            |m, on| m.set_feature(Feature::Taskbar, on),
-            |this, ui| this.taskbar_settings(ui),
-        );
-        ui.add_space(8.0);
-        kit::section(ui, kit::lc::PHONE, &crate::i18n::tr("Téléphone"));
-        let phone_chip = if !s.phonebox_enabled {
-            Chip { color: GREY, label: crate::i18n::ts("Désactivé"), detail: "" }
-        } else if !view.flags.running {
-            Chip { color: GREY, label: crate::i18n::ts("Services arrêtés"), detail: "" }
-        } else if self.mgr.phone.lock().is_ok_and(|p| p.link_error.is_some()) {
-            Chip { color: RED, label: crate::i18n::ts("Erreur (voir ci-dessous)"), detail: "" }
-        } else {
-            Chip { color: GREEN, label: crate::i18n::ts("Activé"), detail: "" }
-        };
-        self.feature_card(
-            ui,
-            "PhoneBox",
-            crate::i18n::ts("Un vieux téléphone Android commande toute l'application, comme un Stream Deck."),
-            s.phonebox_enabled,
-            Some(phone_chip),
-            |m, on| m.set_phonebox(on),
-            |this, ui| this.phonebox_settings(ui),
-        );
-        // à l'activation, la page est ajoutée toute seule
-        if !s.phonebox_enabled && self.mgr.settings().phonebox_enabled {
-            self.phonebox_connect(ui.ctx());
-        }
-        ui.add_space(8.0);
-        kit::section(ui, kit::lc::CAST, &crate::i18n::tr("Streaming"));
-        let stream_chip = match self.mgr.stream_status() {
-            StreamStatus::On(_) => Chip { color: GREEN, label: crate::i18n::ts("Page disponible"), detail: "" },
-            StreamStatus::Failed(_) => Chip { color: RED, label: crate::i18n::ts("Erreur (voir ci-dessous)"), detail: "" },
-            StreamStatus::Off if s.stream_enabled && !view.flags.running => Chip { color: GREY, label: crate::i18n::ts("Services arrêtés"), detail: "" },
-            StreamStatus::Off => Chip { color: GREY, label: crate::i18n::ts("Désactivé"), detail: "" },
-        };
-        self.feature_card(
-            ui,
-            crate::i18n::ts("Overlay pour les streams (OBS)"),
-            crate::i18n::ts("Une page web locale à ajouter comme « Source navigateur » dans OBS ou un autre logiciel de stream."),
-            s.stream_enabled,
-            Some(stream_chip),
-            |m, on| m.set_feature(Feature::Stream, on),
-            |this, ui| this.stream_settings(ui),
-        );
     }
 
     /// Ajoute la page « Music Compagnon » dans PhoneBox, sans bloquer l'interface.
@@ -1482,40 +1378,6 @@ impl GuiApp {
                 });
             }
         });
-    }
-
-    /// Réglages du panneau de la barre des tâches : côté, distance au bord, ligne de progression.
-    fn taskbar_settings(&mut self, ui: &mut egui::Ui) {
-        use crate::config::TaskbarSide;
-        let s = self.mgr.settings();
-        let mut n = s.taskbar.clone();
-        {
-            if s.taskbar_enabled && self.taskbar.hidden_reason() == taskbar::Hidden::NoRoom {
-                ui.label(
-                    RichText::new(crate::i18n::tr("Pas assez de place dans la barre des tâches, même en réduisant le panneau : ferme ou regroupe quelques icônes, ou réduis la distance au bord."))
-                        .color(ORANGE),
-                );
-            }
-            ui.horizontal(|ui| {
-                ui.label(crate::i18n::tr("Côté :"));
-                ui.selectable_value(&mut n.side, TaskbarSide::Left, crate::i18n::ts("Gauche"));
-                ui.selectable_value(&mut n.side, TaskbarSide::Right, crate::i18n::ts("Droite (avant la zone de notification)"));
-            });
-            ui.horizontal(|ui| {
-                ui.label(crate::i18n::tr("Distance au bord :"));
-                ui.add(egui::DragValue::new(&mut n.offset).range(0..=1500).suffix(" px"));
-            });
-            ui.checkbox(&mut n.show_progress, crate::i18n::tr("Ligne de progression sous le panneau"));
-            ui.horizontal(|ui| {
-                ui.checkbox(&mut n.show_visualizer, crate::i18n::tr("Visualiseur audio")).on_hover_text(crate::i18n::tr("Animation à droite des boutons, d'après le son que joue l'ordinateur. Aussi dans le menu de l'icône de notification."));
-                if n.show_visualizer {
-                    viz_style_picker(ui, "viz-taskbar", &mut n.visualizer_style);
-                }
-            });
-        }
-        if n != s.taskbar {
-            self.mgr.update_overlay(|st| st.taskbar = n.clone());
-        }
     }
 
     /// Réglages de l'overlay Windows : les mêmes que ceux de l'overlay Minecraft. Les curseurs n'enregistrent qu'au relâchement.

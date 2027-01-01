@@ -52,21 +52,6 @@ impl Palette {
         }
     }
 
-    /// Palette « thème Windows » : gris neutres des fenêtres Windows 11 sombres, sans teinte de couleur.
-    pub fn windows() -> Self {
-        let accent = [0x8C, 0x8C, 0x94];
-        Self {
-            accent,
-            accent_hi: lerp(accent, [255, 255, 255], 0.28),
-            bg: [32, 32, 32],
-            panel: [43, 43, 43],
-            panel_hi: [58, 58, 58],
-            border: [70, 70, 70],
-            track: [74, 74, 74],
-            on_accent: if luminance(accent) > 0.58 { [0x11, 0x11, 0x16] } else { [255, 255, 255] },
-        }
-    }
-
     /// Palette de la fenêtre (style « Studio ») : fonds presque neutres, l'accent ne colore que ce qui est actif.
     /// L'overlay et le mod Minecraft gardent `derive`.
     pub fn studio(accent: [u8; 3]) -> Self {

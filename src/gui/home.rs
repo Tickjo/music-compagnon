@@ -69,6 +69,7 @@ impl GuiApp {
                 let clicked = if tab == Tab::Voice { rail_image(ui, icons::Icon::Discord, label, self.tab == tab) } else { rail_item(ui, icon, label, self.tab == tab) };
                 if clicked {
                     self.tab = tab;
+                    self.feature_page = None;
                 }
             }
         });
